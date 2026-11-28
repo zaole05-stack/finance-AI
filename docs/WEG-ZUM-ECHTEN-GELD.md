@@ -206,6 +206,41 @@ Quellen: [Trading 212 API-Doku](https://docs.trading212.com/api.md),
 [Alpaca Europe Kontoeröffnung](https://docs.alpaca.markets/eu/docs/account-opening),
 [Business Wire zu Alpaca Europe](https://www.businesswire.com/news/home/20260421441080/en/Alpaca-Expands-into-Europe-with-WealthKernel-Acquisition-and-Launch-of-European-Equities-Trading)
 
+### 8. Vorgemerkt: zwei Modi, langfristig und Day Trading
+
+Die KI-Strategie soll langfristig **zwei Modi** haben:
+
+- **Langfristig:** die Insider-Strategie dieses Dokuments mit fester
+  Haltedauer. Sie ist der Weg zum ersten echten Euro.
+- **Day Trading:** Die KI wertet laufend Nachrichten und Social Media aus und
+  handelt innerhalb eines Tages.
+
+Der Day-Trading-Modus ist eine **Idee, kein Beschluss**. Bevor er Geld
+bekommt, muss er dieselben Hürden nehmen wie der langfristige Modus:
+
+1. **Begründung:** Was sieht die KI, das der Markt in den ersten Minuten noch
+   nicht eingepreist hat? Mit Beleg aus einer Studie, wie bei jeder Regel.
+2. **Eigener Testlauf** mit eigenem Portfolio und eigener Schatten-Bewertung.
+   Er misst sich am ETF, nicht am langfristigen Modus.
+3. **Eigener Backtest** mit Kursen in Minuten-Auflösung, nach Kosten und
+   Spreads. Diese Daten sind nicht kostenlos. Das KONZEPT müsste dafür
+   bezahlte Daten erlauben.
+4. **Eigenes Budget** und eigene Grenze für das Abschalten. Er darf das Konto
+   des langfristigen Modus nicht gefährden.
+
+Er verzögert den langfristigen Modus nicht. Der Weg oben gilt unverändert.
+
+Dagegen spricht bisher: Die Studien zu Day Trading von Privatanlegern finden
+fast nur Verluste. In Taiwan erzielte weniger als 1 % der Day Trader nach
+Kosten verlässlich Gewinne (Barber, Lee, Liu & Odean, *Journal of Financial
+Markets*, 2014). In Brasilien verloren 97 % der Day Trader, die mindestens
+300 Tage handelten (Chague, De-Losso & Giovannetti, Arbeitspapier 2019). Auch
+das KONZEPT hält fest, dass Nachrichten in Sekunden eingepreist werden.
+
+Ein Teil der Idee lässt sich schon im langfristigen Modus prüfen: Die KI liest
+während der Haltedauer laufend Nachrichten zur Firma und verkauft früher, wenn
+etwas Schlechtes passiert. Auch das braucht vorher einen Studienbeleg.
+
 ## Was sich im KONZEPT ändert
 
 | KONZEPT heute | Neu |
