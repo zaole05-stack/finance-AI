@@ -3,6 +3,9 @@
     python -m finance_ai.betrieb testlauf-anlegen --id insider-91d --name "…" --owner …
     python -m finance_ai.betrieb lauf --testlauf insider-91d
     python -m finance_ai.betrieb protokoll --testlauf insider-91d
+    python -m finance_ai.betrieb bugfix --testlauf insider-91d --regel … --grund … --commit …
+    python -m finance_ai.betrieb testlauf-beenden --testlauf insider-91d --bestaetigen
+    python -m finance_ai.betrieb backup-pruefen
 
 `lauf` ist für den stündlichen Aufruf durch die Windows-Aufgabenplanung
 gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
@@ -26,16 +29,24 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from finance_ai.core import storage
-from finance_ai.core.backup import backup_if_due
+from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
+from finance_ai.core.bugfixes import BugFix, list_bugfixes, save_bugfix
 from finance_ai.core.models import Signal
 from finance_ai.core.settings import load_settings
-from finance_ai.core.testrun import TestRun, create_test_run, default_portfolios, get_test_run
+from finance_ai.core.testrun import (
+    TestRun,
+    create_test_run,
+    default_portfolios,
+    end_test_run,
+    get_test_run,
+)
 from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
@@ -252,6 +263,49 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
     return 0 if result.ok else 1
 
 
+def _bugfix(conn: sqlite3.Connection, args, now: datetime) -> int:
+    run = _require_run(conn, args.testlauf)
+    try:
+        save_bugfix(conn, BugFix(run.id, now, args.regel, args.grund, args.commit))
+    except (ValueError, sqlite3.IntegrityError) as error:
+        raise SystemExit(f"Nicht gespeichert: {error}") from error
+    print(f"Bug-Fix an {args.regel} für {run.id} protokolliert.")
+    return 0
+
+
+def _end(conn: sqlite3.Connection, args, now: datetime) -> int:
+    run = _require_run(conn, args.testlauf)
+    if not args.bestaetigen:
+        raise SystemExit(
+            "Das Ende lässt sich nicht zurücknehmen. Zum Beenden --bestaetigen anhängen."
+        )
+    try:
+        end_test_run(conn, run.id, now)
+    except sqlite3.IntegrityError as error:
+        raise SystemExit(f"Nicht beendet: {error}") from error
+    print(f"Testlauf {run.id} beendet, Ende {now:%Y-%m-%d %H:%M} UTC.")
+    return 0
+
+
+def _check_backup(backup_dir: Path) -> int:
+    """Probelauf: jüngste Kopie in einen Wegwerf-Ordner zurückspielen und prüfen."""
+    path = latest_backup(backup_dir)
+    if path is None:
+        raise SystemExit(f"Keine Kopie in {backup_dir}.")
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "restore.sqlite"
+        try:
+            counts = restore(path, target)
+            storage.connect(target).close()  # Auch dieses Programm muss sie öffnen können.
+        except (BackupError, storage.SchemaTooNewError, sqlite3.Error) as error:
+            print(f"FEHLER {path.name}: {error}")
+            return 1
+    print(f"{path.name} lässt sich zurückspielen.")
+    for table, rows in counts.items():
+        print(f"  {table}: {rows} Zeilen")
+    return 0
+
+
 def _line(r: OperationRun) -> str:
     scan = "Scan fehlgeschlagen" if r.scan_until is None else f"{r.new_signals} neue Signale"
     parts = [f"{r.started_at:%Y-%m-%d %H:%M} UTC", scan, f"{r.orders} Orders"]
@@ -278,11 +332,23 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     log = sub.add_parser("protokoll", help="Die letzten Läufe anzeigen")
     log.add_argument("--testlauf", required=True)
     log.add_argument("--anzahl", type=int, default=20)
+    fix = sub.add_parser("bugfix", help="Bug-Fix am laufenden Testlauf protokollieren")
+    fix.add_argument("--testlauf", required=True)
+    fix.add_argument("--regel", required=True, help="betroffene Regel, z. B. Insider.Mindestbetrag")
+    fix.add_argument("--grund", required=True, help="Was tat der Code anders als die Regel?")
+    fix.add_argument("--commit", required=True, help="Hash des Commits mit der Korrektur")
+    end = sub.add_parser("testlauf-beenden", help="Testlauf endgültig beenden")
+    end.add_argument("--testlauf", required=True)
+    end.add_argument("--bestaetigen", action="store_true")
+    sub.add_parser("backup-pruefen", help="Jüngste Kopie probeweise zurückspielen")
     args = parser.parse_args(argv)
 
     import finance_ai.config  # noqa: F401  lädt die .env, auch FINANCE_AI_BACKUP_DIR
 
     db, backup_dir = _paths(args)
+    if args.command == "backup-pruefen":
+        # Ohne die laufende Datenbank: Die kann im Ernstfall gerade fehlen.
+        return _check_backup(backup_dir)
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
     try:
@@ -290,9 +356,18 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
             return _create(conn, args, clock())
         if args.command == "lauf":
             return _run(conn, args, backup_dir)
+        if args.command == "bugfix":
+            return _bugfix(conn, args, clock())
+        if args.command == "testlauf-beenden":
+            return _end(conn, args, clock())
         _require_run(conn, args.testlauf)
         for entry in list_operation_runs(conn, args.testlauf, args.anzahl):
             print(_line(entry))
+        for bug in list_bugfixes(conn, args.testlauf):
+            print(
+                f"Bug-Fix {bug.fixed_at:%Y-%m-%d %H:%M} UTC · {bug.rule} · {bug.reason} "
+                f"({bug.commit[:7]})"
+            )
         return 0
     finally:
         conn.close()
