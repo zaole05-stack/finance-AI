@@ -188,8 +188,8 @@ fehlschlägt, dann die kleinste Umsetzung, dann aufräumen.
 ### 0. Vorher
 
 - [x] Atom-Feed-Arbeit committet und gepusht (`feat/insider-atom-feed`).
-- [ ] PR für den Atom-Feed öffnen.
-- [ ] `.env` mit `SEC_USER_AGENT` anlegen (Name und E-Mail). Ohne sie lehnt die
+- [x] PR für den Atom-Feed öffnen (#12, gemergt).
+- [x] `.env` mit `SEC_USER_AGENT` anlegen (Name und E-Mail). Ohne sie lehnt die
       SEC automatische Downloads ab.
 - [x] Branch `feat/insider-backtest` von aktuellem `main`.
 - [x] `/data/` in `.gitignore`.
@@ -220,8 +220,10 @@ fehlschlägt, dann die kleinste Umsetzung, dann aufräumen.
 - [x] Fixture: kleiner echter Ausschnitt aus einem Quartal mit einem bekannten
       Kauf. Prüfung: Er ergibt dasselbe Signal wie dieselbe Meldung über das XML.
       Abweichung: Die Datensätze runden Preise auf 2 Stellen.
-- [ ] Vor dem vollen Lauf prüfen, wie viele Signale durch die Rundung über
+- [x] Vor dem vollen Lauf prüfen, wie viele Signale durch die Rundung über
       oder unter die 25.000-USD-Schwelle rutschen. Im Bericht nennen.
+      Höchstens 1,3 % (2008) und 1,1 % (2015), siehe
+      [Befunde](2026-11-28-datencheck-befunde.md).
 
 ### 3. Firmendaten
 
@@ -233,8 +235,10 @@ fehlschlägt, dann die kleinste Umsetzung, dann aufräumen.
 - [x] Ereignisse je Firma für Schritt 4: Delisting (25, 25-NSE, 15-…),
       Übernahme (DEFM14A, SC TO-T, SC 14D9 …), Insolvenz (8-K Punkt 1.03).
       S-4 und 425 zählen nicht, die reicht oft der Käufer ein.
-- [ ] Aktienzahl gilt vor späteren Splits: Börsenwert mit dem damaligen,
-      nicht split-bereinigten Kurs rechnen (Schritt 4).
+- [x] Aktienzahl gilt vor späteren Splits: Börsenwert mit dem damaligen,
+      nicht split-bereinigten Kurs rechnen (Schritt 4). `_market_cap` nimmt
+      `raw_close` (Split-Bereinigung zurückgerechnet), ohne Kurs den
+      gemeldeten Kaufpreis.
 - [x] XBRL-Aktienzahlen gibt es erst ab 2010 (große) bzw. Mitte 2011 (kleine
       Firmen). Entschieden: 2006 bis Mitte 2011 läuft als Stresstest ohne
       Börsenwert-Grenze und zählt nicht fürs Urteil (siehe „Zeitraum“).
@@ -262,14 +266,14 @@ Schritte 5–9 beginnen erst, wenn dieser Check bestanden ist. Er braucht das
 Regelwerk noch nicht. Anleitung zum Ausführen:
 [2026-11-26-datencheck-uebergabe.md](2026-11-26-datencheck-uebergabe.md).
 
-- [ ] Insider-Grundregeln für **2008** (Finanzkrise, härtester Fall, aus dem
+- [x] Insider-Grundregeln für **2008** (Finanzkrise, härtester Fall, aus dem
       Stresstest) und **2015** (ruhiges Jahr, aus dem Urteilsabschnitt).
-- [ ] Gemessen wird nur die Datenqualität, **keine Renditen**:
+- [x] Gemessen wird nur die Datenqualität, **keine Renditen**:
   - Signale pro Woche und pro Jahr;
   - Anteil mit Kurs;
   - Anteil, der erst über das heutige Kürzel gefunden wird;
   - Anteil ohne Kurs, aufgeteilt nach den fünf Fällen aus „Methode“.
-- [ ] Entscheidung nach dem Anteil, der in der mittleren Stufe mit −55 %
+- [x] Entscheidung nach dem Anteil, der in der mittleren Stufe mit −55 %
       eingeht (Pleite, Grund unbekannt, keine Meldung), im schlechteren der
       beiden Jahre:
 
@@ -283,46 +287,89 @@ Grund für die Schwellen: Der Anteil *p*, der mit −55 % eingeht, verschiebt de
 mittleren Vorsprung um etwa 0,55 × *p*. Bei 10 % sind das rund 5,5 Punkte.
 Mehr sollte die Annahme nicht bewegen, sonst entscheidet sie statt des Signals.
 
+  Ergebnis: 4,4 % (2008) und 3,3 % (2015) gehen mit −55 % ein, also
+  „weiter“. Die eigentliche Lücke sind aber die wegfallenden Signale, siehe
+  [Befunde](2026-11-28-datencheck-befunde.md), Abschnitt 1.
+
 - [ ] Ergebnis an A geben. Die Signale pro Woche beantworten A's Frage aus
       BEREICH-A.md, Punkt 4: Füllen sich die Plätze überhaupt?
 
 ### 5. Signale
 
-- [ ] Signale aus allen Quartalen über die Regeln aus Aufgabe 1, mit Status: ok,
-      kein Kurs, Kurs passt nicht, Börsenwert unbekannt.
-- [ ] Für jedes Kriterium, das Historie braucht, ein Test, der einen Blick in
-      die Zukunft entlarven würde.
+- [x] Signale aus allen Quartalen über die Regeln aus Aufgabe 1, mit Status: ok,
+      kein Kurs, Kurs passt nicht, Börsenwert unbekannt (`evaluation/backtest.py`).
+      Auch Signale ohne Kurs bekommen einen Börsenwert (Aktienzahl × gemeldeter
+      Kaufpreis), damit die Grenze für alle drei Stufen gilt.
+- [x] Vor Schritt 6: Entscheidung zu den 50–63 % Signalen, die in der
+      mittleren Stufe wegfallen ([Befunde](2026-11-28-datencheck-befunde.md),
+      Abschnitt 1). Entschieden am 2026-11-28, ohne Kenntnis von Renditen:
+      **weiter mit Yahoo, Lücke offen ausweisen.** Laut Datenbankliste hat die
+      HWR kein WRDS/CRSP. Folgen für Bericht und Dashboard stehen in Schritt 8.
+      Das Team (B) bestätigt das im PR.
+- [x] Für jedes Kriterium, das Historie braucht, ein Test, der einen Blick in
+      die Zukunft entlarven würde (Aktienzahl, Kurs für den Börsenwert,
+      Abschnitt). Für Routinekäufer folgt er mit dem Kriterium.
 
 ### 6. Messung
 
-- [ ] Vorsprung je Einzelsignal in drei Stufen, gegen den ETF aus dem Regelwerk
-      (bis dahin IWM, IWC als Zweitwert).
-- [ ] Portfolio über `decide()` und `simulate()` mit den Regeln aus dem
-      Regelwerk, Lauf je Handelstag. Im Stresstest ohne Börsenwert-Funktion
-      (`market_cap=None`), sonst unverändert.
-- [ ] 6-Monats-Fenster mit monatlichem Start: Mittelwert und Anteil der Fenster
-      vor dem ETF. Getrennt für Stresstest, Urteilsabschnitt und dessen
-      beide Hälften.
-- [ ] Test: Das Urteil nutzt keine Signale vor dem 1.7.2011.
-- [ ] Block-Bootstrap nach Kalendermonat für das 95-%-Intervall.
-- [ ] Rechnung mit doppelter Slippage.
-- [ ] Prüfung: Für einen kleinen Fall mit festen Kursen stimmen die Zahlen mit
-      einer Rechnung von Hand überein.
+Umgesetzt in `evaluation/measure.py`, getestet nur mit festen Kursen
+(`tests/test_measure.py`). Auf echten Daten ist noch nichts gelaufen.
+
+- [x] Vorsprung je Einzelsignal in drei Stufen, gegen den ETF aus dem Regelwerk
+      (bis dahin IWM, IWC als Zweitwert). Die Steuer wirkt beidseitig
+      (Verlusttopf). Damit ist der Vorsprung der Vorsprung vor Steuer mal
+      (1 − Steuersatz), Kriterium 2 hängt nicht an der Steuer.
+- [x] Portfolio über `decide()` mit den Regeln aus dem Regelwerk, Lauf je
+      Handelstag zur Eröffnung. Im Stresstest ohne Börsenwert-Funktion
+      (`market_cap=None`), sonst unverändert. Ausgeführt wird über
+      `Account.execute()` wie in `simulate()`, weil `simulate()` abgelehnte
+      Käufe nicht an `decide()` zurückmeldet. Ein Test prüft, dass
+      `simulate()` mit denselben Orders dasselbe Ergebnis liefert.
+- [x] 6-Monats-Fenster mit monatlichem Start, jedes mit frischem Startkapital
+      wie im Paper Trading: Mittelwert und Anteil der Fenster vor dem ETF.
+      Getrennt für Stresstest, Urteilsabschnitt und dessen beide Hälften.
+      Ein Fenster zählt nur, wenn es ganz im Abschnitt bzw. in der Hälfte liegt.
+- [x] Test: Das Urteil nutzt keine Signale vor dem 1.7.2011.
+- [x] Block-Bootstrap nach Kalendermonat für das 95-%-Intervall.
+- [x] Rechnung mit doppelter Slippage (`double_slippage`).
+- [x] Prüfung: Für einen kleinen Fall mit festen Kursen stimmen die Zahlen mit
+      einer Rechnung von Hand überein (Einzelsignal und Fenster).
+- [x] Signale ohne Kurs: eigener Schlüssel im Portfolio, Kurs bis Ende der
+      Haltedauer der gemeldete Kaufpreis, danach der feste Wert der Stufe.
 
 ### 7. Lauf und Neulauf
 
-- [ ] `python -m finance_ai.evaluation.backtest run` liest das Regelwerk,
-      rechnet und speichert Urteil, Zeitstempel und Fingerabdruck des
-      Regelwerks.
-- [ ] Ein zweiter Lauf verlangt `--rerun "<Begründung>"` und verweigert sich,
-      wenn der Fingerabdruck abweicht.
-- [ ] Tests: Ohne `--rerun` wird ein zweiter Lauf verweigert. Mit `--rerun`
+Umgesetzt in `evaluation/backtest_runs.py` (`tests/test_backtest_runs.py`).
+Der volle Lauf ist noch nicht gestartet.
+
+- [x] `python -m finance_ai.evaluation.backtest run --fenster-regel <vor-etf|5pp>`
+      liest das Regelwerk, rechnet und speichert Urteil, Zeitstempel und
+      Fingerabdruck des Regelwerks in `data/backtest.sqlite`.
+      - Das Regelwerk kommt aus denselben Einstellungen wie der Testlauf, also
+        aus der Haupt-Datenbank.
+      - Aus dem Code liest der Lauf dazu die Insider-Regeln, den Zeitraum und
+        die mittlere Stufe.
+      - Die Lesart von Kriterium 1 (`--fenster-regel`) ist Pflicht und steckt
+        im Fingerabdruck.
+- [x] Ein zweiter Lauf verlangt `--rerun "<Begründung>"` und verweigert sich,
+      wenn der Fingerabdruck abweicht. Die Sperre greift, bevor Daten geladen
+      werden.
+- [x] Tests: Ohne `--rerun` wird ein zweiter Lauf verweigert. Mit `--rerun`
       und geändertem Regelwerk ebenfalls. Mit `--rerun` und gleichem
       Regelwerk steht der Lauf in der Liste.
+- [x] Urteil wie unter „Erfolgskriterium“, berechnet aus der mittleren Stufe
+      im Urteilsabschnitt. Ist Kriterium 1 erfüllt und Kriterium 2 nicht, das
+      Portfolio aber im Mittel vorn, lautet es „knapp“. Der Plan nennt diesen
+      Fall nicht ausdrücklich, B bestätigt die Lesart.
 
 ### 8. Bericht
 
-- [ ] `docs/BACKTEST.md` erzeugen. Inhalt:
+- [x] `docs/BACKTEST.md` erzeugen. Inhalt:
+  - ganz oben: „Das Urteil gilt nur für Signale, deren Aktie Yahoo bis heute
+    führt.“ Dazu der Anteil messbarer Signale je Abschnitt und im Zielsegment
+    (Börsenwert ≤ Grenze), getrennt nach Börsenwert-Klassen;
+  - wie sich messbare und weggefallene Signale unterscheiden (spätere
+    Insolvenz, spätere Übernahme), ohne Renditen der Weggefallenen;
   - geprüftes Regelwerk mit Fingerabdruck;
   - Urteil mit den Prüfwerten;
   - drei Stufen und Anteil ohne Kurs;
@@ -332,20 +379,36 @@ Mehr sollte die Annahme nicht bewegen, sonst entscheidet sie statt des Signals.
   - alle Läufe;
   - bekannte Lücken: 10b5-1 vor 2023, heutiger SIC, Yahoo.
 
+  Umgesetzt in `backtest_report.py`; der Bericht rechnet nichts selbst, er
+  liest nur `data/backtest.sqlite`. `run` schreibt ihn nach jedem Lauf neu,
+  `python -m finance_ai.evaluation.backtest report` erzeugt ihn auch so.
+  Zusätzlich: Warnung ganz oben, wenn der schlimmste Fall das Urteil kippt;
+  der Vergleich messbar/weggefallen braucht dafür neue Felder am Signal
+  (`later_bankruptcy`, `later_takeover`, `reported_price`). Die Datei selbst
+  entsteht erst mit dem echten Lauf.
+
 ### 9. Dashboard-Tab „Backtest“
 
-- [ ] Liest nur `data/backtest.sqlite`, rechnet nichts selbst.
-- [ ] Regelwerk, Urteil, drei Stufen, beide Hälften.
-- [ ] Stresstest Finanzkrise als eigener Abschnitt, deutlich als
+- [x] Liest nur `data/backtest.sqlite`, rechnet nichts selbst.
+- [x] Regelwerk, Urteil, drei Stufen, beide Hälften.
+- [x] Hinweis zur Yahoo-Lücke und Anteil messbarer Signale direkt beim Urteil.
+- [x] Stresstest Finanzkrise als eigener Abschnitt, deutlich als
       „zählt nicht fürs Urteil, ohne Börsenwert-Grenze“ gekennzeichnet.
-- [ ] Vorsprung je 6-Monats-Fenster als Diagramm.
-- [ ] Einzelsignale mit Quellenlink und Status.
-- [ ] Liste aller Läufe mit Begründung.
-- [ ] Ohne Backtest-Datei ein Hinweis, wie man ihn startet.
+- [x] Vorsprung je 6-Monats-Fenster als Diagramm.
+- [x] Einzelsignale mit Quellenlink und Status.
+- [x] Liste aller Läufe mit Begründung.
+- [x] Ohne Backtest-Datei ein Hinweis, wie man ihn startet.
+
+  Umgesetzt in `dashboard/backtest_view.py` (ohne Streamlit, getestet) und
+  `page_backtest` in `app.py`. Tabellen und Prüfwerte kommen aus denselben
+  Funktionen wie `docs/BACKTEST.md`. Für Diagramm und Signalliste speichert
+  der Lauf zusätzlich `Fensterverlauf` und `Einzelsignale` (nur mittlere
+  Stufe). Pfad: neben `FINANCE_AI_DB`, oder `FINANCE_AI_BACKTEST_DB`.
 
 ### 10. Abschluss
 
-- [ ] CODEOWNERS: neue Dateien unter B eintragen.
+- [x] CODEOWNERS: neue Dateien unter B eintragen. `daily_prices.py` gemeinsam
+      mit A, weil A die Kursquellen betreibt.
 - [ ] Voller Lauf, sobald das Regelwerk feststeht.
 - [ ] PR mit Bericht. Reviewer: A, weil CODEOWNERS und `docs/` betroffen sind.
 - [ ] Ergebnis und Folge (Tabelle oben) im Team besprechen. `KONZEPT.md` und
@@ -372,11 +435,28 @@ Schritt 1–5 und der Datencheck laufen ohne diese Entscheidungen.
 
 ## Offen
 
+- **Ende des Zeitraums (vor dem Lauf klären):** Signale bis 30.9.2026 haben
+  ihren Ausstieg bis Ende Dezember 2026. Diese Kurse gibt es am 28.11.2026
+  noch nicht. Schritt 5 stuft solche Signale als „Kurse enden in der
+  Haltedauer“ ein. In der mittleren Stufe gingen sie mit −55 % ein. Die Messung
+  bricht in diesem Fall ab, statt zu raten. Entweder läuft der Backtest erst
+  ab Januar 2027, oder `END` wird auf den letzten Meldetag mit vollständiger
+  Haltedauer gelegt. Das entscheidet B, ohne Blick auf Renditen.
+- **Kriterium 1 ist doppeldeutig:** „mindestens 5 Prozentpunkte im Mittel,
+  und das in mindestens 60 % der Fenster“. Gemeint sein kann: 60 % der Fenster
+  vor dem ETF (> 0) oder 60 % mit mindestens 5 Prozentpunkten. Die Messung
+  liefert beide Anteile (`share_ahead`, `share_5pp`). B legt vor dem Lauf
+  fest, welcher zählt.
+
 - **Weitere Insider-Kriterien aus Studien:** Vorschlag ist, Routinekäufer
   auszuschließen (Cohen, Malloy & Pomorski 2012). Routinekäufer ist, wer in
   jedem der 3 Vorjahre im selben Kalendermonat gekauft hat. Die Historie dafür
   liefern die Quartalsdaten auch live. B entscheidet vor dem vollen Lauf, A
-  hat dafür schon einen Tag „opportunistischer Käufer“ vorgesehen.
+  hat dafür schon einen Tag „opportunistischer Käufer“ vorgesehen. Die Definition im
+  Papier verlangt drei Jahre Historie, siehe [Befunde](2026-11-28-datencheck-befunde.md),
+  Abschnitt 3.
 - **Wert −55 %:** in Shumway & Warther (1999) nachprüfen, bevor er im Code steht.
+  Geprüft, mit Einschränkung: [Befunde](2026-11-28-datencheck-befunde.md),
+  Abschnitt 2.
 - **Laufzeit:** Wie lange der Yahoo-Abruf für einige Tausend Ticker dauert und
   ob Yahoo ihn drosselt. Das zeigt sich erst in Schritt 4.
