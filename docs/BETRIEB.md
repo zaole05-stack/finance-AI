@@ -53,6 +53,40 @@ Testlauf oder die Änderung wird zurückgenommen.
 python -m finance_ai.betrieb protokoll --testlauf insider-91d
 ```
 
+Zeigt die letzten Läufe und alle Bug-Fixes des Testlaufs.
+
+## Bug-Fix am laufenden Test
+
+Tut der Code nicht, was die Regel sagt, darf er korrigiert werden (BEREICH-A.md,
+Beschluss 2). Jede Korrektur kommt ins Protokoll:
+
+```
+python -m finance_ai.betrieb bugfix --testlauf insider-91d --regel Insider.Mindestbetrag --grund "Meldung in EUR als USD gerechnet" --commit 1a2b3c4
+```
+
+Einträge lassen sich nicht ändern oder löschen. Ein Eintrag hebt die Sperre bei
+geänderten Regeln im Code **nicht** auf: Wer die Regel selbst ändert, braucht
+einen neuen Testlauf.
+
+## Backup prüfen
+
+```
+python -m finance_ai.betrieb backup-pruefen
+```
+
+Spielt die jüngste Kopie aus `FINANCE_AI_BACKUP_DIR` in einen Wegwerf-Ordner
+zurück und prüft sie. Die laufende Datenbank wird nicht berührt. Einmal vor dem
+Teststart mit der OneDrive-Kopie ausführen (BEREICH-A.md, Offen 8).
+
+## Testlauf beenden
+
+```
+python -m finance_ai.betrieb testlauf-beenden --testlauf insider-91d --bestaetigen
+```
+
+Endgültig. Danach gibt es keine Entscheidungen mehr. Die Aufgabe in der
+Windows-Aufgabenplanung muss A selbst abschalten.
+
 ## Bekannte Lücken
 
 - Routine-Ausschluss wirkt noch nicht: `insider.py` setzt keine Tags, und
