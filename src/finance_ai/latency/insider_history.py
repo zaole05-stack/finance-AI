@@ -77,6 +77,8 @@ def parse_form345(data: bytes) -> list[HistoryTrade]:
             issuer, filed = filings[acc]
             day = _date(r["TRANS_DATE"])
             trades.extend(HistoryTrade(o, issuer, day, filed, code) for o in owners[acc])
+    if not trades:  # echte Quartale haben Zehntausende; leer heißt: Format geändert
+        raise ValueError("keine Käufe oder Verkäufe aus Form 4 erkannt (Format geändert?)")
     return trades
 
 

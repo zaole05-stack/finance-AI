@@ -172,3 +172,34 @@ def test_cli_history_loads_missing_quarters_only(tmp_path, monkeypatch, capsys):
     assert "2025q2" in out and "nicht gefunden" in out
     main(["history", "--from", "2025q1", "--to", "2025q2", "--db", str(db)])
     assert calls == ["2025q1", "2025q2", "2025q2"]
+
+
+def test_parse_rejects_quarter_without_trades():
+    """Ändert die SEC ein Format, darf ein leeres Quartal nicht als geladen gelten (Review I2)."""
+    data = make_zip([sub("a1", "FORM 4")], [own("a1")], [tr("a1")])
+    with pytest.raises(ValueError, match="keine Käufe oder Verkäufe"):
+        parse_form345(data)
+
+
+def test_cli_history_survives_corrupt_download(tmp_path, monkeypatch, capsys):
+    """Abgebrochene oder kaputte Zip bricht die übrigen Quartale nicht ab (Review I1)."""
+    import http.client
+
+    import finance_ai.config
+    import finance_ai.latency.insider_history as history
+    from finance_ai.latency.__main__ import main
+
+    def fake_download(quarter, user_agent, opener=None):
+        if quarter == "2025q1":
+            return b"not a zip"
+        if quarter == "2025q2":
+            raise http.client.IncompleteRead(b"abc")
+        return make_zip([sub("a1")], [own("a1")], [tr("a1")])
+
+    monkeypatch.setattr(history, "download_quarter", fake_download)
+    monkeypatch.setattr(finance_ai.config, "sec_user_agent", lambda: "Test test@example.org")
+    db = tmp_path / "l.sqlite"
+    main(["history", "--from", "2025q1", "--to", "2025q3", "--db", str(db)])
+    out = capsys.readouterr().out
+    assert out.count("Fehler") == 2
+    assert "2025q3  1 Trades" in out

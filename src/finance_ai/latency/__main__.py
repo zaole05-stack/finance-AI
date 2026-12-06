@@ -10,7 +10,10 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import http.client
 import logging
+import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -78,7 +81,8 @@ def _history(args: argparse.Namespace) -> None:
                 continue
             try:
                 trades = history.parse_form345(history.download_quarter(quarter, user_agent))
-            except (OSError, ValueError, KeyError) as err:  # fehlendes Quartal bricht die anderen nicht ab
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile, http.client.HTTPException,
+                    csv.Error) as err:  # fehlendes oder kaputtes Quartal bricht die anderen nicht ab
                 print(f"{quarter}  Fehler: {err}")
                 continue
             print(f"{quarter}  {len(trades)} Trades, {history.save_quarter(conn, quarter, trades)} neu")
