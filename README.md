@@ -38,3 +38,32 @@ Tests mit Internetzugriff (Yahoo Finance, SEC EDGAR) laufen nur auf Wunsch:
 ```powershell
 .venv\Scripts\python -m pytest -m network
 ```
+
+## Latenz-Messung
+
+Misst vier Wochen lang, wie schnell Insider-Käufe aus dem Atom-Feed der SEC bei
+uns ankommen und wie sich der Kurs danach bewegt. Das Urteil (WEITER,
+VERWORFEN oder OFFEN) ist vorab festgelegt:
+[Plan](docs/plans/2026-12-06-latenz-messung.md).
+
+An jedem Handelstag von 09:25 bis 16:05 ET (15:25–22:05 MEZ):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency poll
+```
+
+Nach 16:10 ET am selben Tag (Yahoo hat Minutenkurse nur für kurze Zeit):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency prices
+```
+
+Nach vier Wochen, schreibt `docs/LATENZ-MESSUNG.md`:
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency report
+```
+
+Rechner und Netz müssen während `poll` durchlaufen, Energiesparmodus aus.
+`poll` prüft beim Start die Uhr gegen die SEC und bricht ab, wenn sie mehr als
+2 s abweicht. Die Daten liegen in `data/latency.sqlite` (nicht committet).
