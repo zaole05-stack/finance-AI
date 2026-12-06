@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS gaps (
     seen_at       TEXT NOT NULL,
     page_size     INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS polls (
+    started_at    TEXT NOT NULL,
+    duration_s    REAL NOT NULL,
+    status        TEXT NOT NULL,
+    new_entries   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     started_at    TEXT NOT NULL,
     clock_offset_s REAL NOT NULL

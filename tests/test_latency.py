@@ -36,7 +36,7 @@ from finance_ai.latency.minute_prices import (
     load_bars,
     save_bars,
 )
-from finance_ai.latency.poll import poll_once, run
+from finance_ai.latency.poll import FeedResult, Recorder, poll_once, run
 from finance_ai.latency.sightings import (
     Sighting,
     classify,
@@ -52,6 +52,7 @@ ALDX = "0001193125-26-473131"  # CEO kauft ~243.000 USD, erfüllt die Regeln
 CBK = "0000898432-26-000808"  # Kauf unter 25.000 USD
 SEEN = datetime(2026, 11, 24, 12, 0, 5, tzinfo=UTC)
 ATOM = (FIXTURES / "current_form4_20261126.atom").read_text(encoding="iso-8859-1")
+N_ATOM = len(parse_current_feed(ATOM).entries)
 
 
 def index_refs() -> dict[str, FilingRef]:
@@ -209,11 +210,53 @@ def test_run_survives_truncated_feed_response():
                 return "<feed><entry>"  # abgeschnittene Antwort
             return super().get(url)
 
+    conn, client = connect(), Truncated(feed=ATOM, filings={})
+    run_until(conn, [client], client, lambda: len(list_sightings(conn)) == N_ATOM)
+    assert len(list_sightings(conn)) == N_ATOM
+    assert polls(conn)[0][2].startswith("ValueError")
+
+
+def polls(conn):
+    return conn.execute("SELECT started_at, duration_s, status, new_entries FROM polls").fetchall()
+
+
+def test_poll_once_records_poll_with_status_and_new_entries():
     conn = connect()
-    stops = iter([False, False, True])
-    run(Truncated(feed=ATOM, filings={}), conn, 0.0, FixedClock(SEEN),
-        stop=lambda: next(stops), measure_offset=lambda: timedelta(0))
-    assert len(list_sightings(conn)) == len(parse_current_feed(ATOM).entries)
+    n = poll_once(FakeClient(feed=ATOM, filings={}), conn, FixedClock(SEEN))
+    [(started, duration, status, new)] = polls(conn)
+    assert (status, new) == ("ok", n)
+    assert duration >= 0 and started <= to_db_time(SEEN)
+
+
+def test_truncated_feed_is_recorded_as_failed_poll():
+    conn = connect()
+    assert poll_once(FakeClient(feed="<feed><entry>", filings={}), conn, FixedClock(SEEN)) == 0
+    assert polls(conn)[0][2].startswith("ValueError")
+
+
+def test_recorder_records_fetch_error_of_feed():
+    conn = connect()
+    fresh = Recorder(conn).feed(FeedResult(SEEN, 2.0, None, "TimeoutError: timed out"))
+    assert fresh == []
+    assert polls(conn)[0][1:] == (2.0, "TimeoutError: timed out", 0)
+
+
+def test_recorder_hands_out_each_entry_once_while_in_flight():
+    conn = connect()
+    recorder = Recorder(conn)
+    first = recorder.feed(FeedResult(SEEN, 0.1, ATOM, None))
+    assert len(first) == len(parse_current_feed(ATOM).entries)
+    assert {seen for _, seen in first} == {SEEN}
+    assert recorder.feed(FeedResult(SEEN, 0.1, ATOM, None)) == []  # .txt noch nicht geladen
+
+
+def test_recorder_checks_gaps_only_after_first_successful_page():
+    conn = connect()
+    save_sighting(conn, old_sighting("0000000000-26-000001"))
+    recorder = Recorder(conn)
+    recorder.feed(FeedResult(SEEN, 0.1, None, "TimeoutError"))
+    recorder.feed(FeedResult(SEEN, 0.1, ATOM, None))  # erste gelesene Seite: Rückstand, keine Lücke
+    assert conn.execute("SELECT COUNT(*) FROM gaps").fetchone()[0] == 0
 
 
 def test_gap_is_recorded_when_no_known_entry_on_page():
@@ -230,28 +273,65 @@ def test_no_gap_when_page_overlaps_known():
     assert conn.execute("SELECT COUNT(*) FROM gaps").fetchone()[0] == 0
 
 
+def run_until(conn, feed_clients, filing_client, done, interval=0.01, limit=5.0, offset=0.0):
+    """Startet `run`, bis `done()` zutrifft oder `limit` Sekunden um sind."""
+    import time as _time
+
+    deadline = _time.monotonic() + limit
+    run(conn, feed_clients, filing_client, interval, FixedClock(SEEN),
+        stop=lambda: done() or _time.monotonic() > deadline,
+        measure_offset=lambda: timedelta(seconds=offset))
+
+
+class SlowClient(FakeClient):
+    """Feed sofort, jede `.txt` (oder jeder Feed-Abruf) mit Verzögerung."""
+
+    def __init__(self, feed, delay, slow_feed=False):
+        super().__init__(feed=feed, filings={})
+        self.delay, self.slow_feed = delay, slow_feed
+
+    def get(self, url):
+        import time as _time
+
+        if self.slow_feed or "getcurrent" not in url:
+            _time.sleep(self.delay)
+        return super().get(url)
+
+
 def test_run_refuses_to_start_with_clock_off_by_more_than_two_seconds():
+    client = FakeClient(feed=ATOM, filings={})
     with pytest.raises(RuntimeError, match="Uhr"):
-        run(FakeClient(feed=ATOM, filings={}), connect(), 1.0, FixedClock(SEEN),
+        run(connect(), [client], client, 1.0, FixedClock(SEEN),
             stop=lambda: True, measure_offset=lambda: timedelta(seconds=3))
 
 
-def test_run_records_clock_offset_and_polls_until_stop():
+def test_run_records_clock_offset_and_collects_all_sightings():
     conn, client = connect(), FakeClient(feed=ATOM, filings={})
-    stops = iter([False, True])
-    run(client, conn, 0.0, FixedClock(SEEN), stop=lambda: next(stops),
-        measure_offset=lambda: timedelta(seconds=-0.4))
+    run_until(conn, [client], client, lambda: len(list_sightings(conn)) == N_ATOM, offset=-0.4)
     assert conn.execute("SELECT clock_offset_s FROM runs").fetchone()[0] == -0.4
-    assert len(list_sightings(conn)) == len(parse_current_feed(ATOM).entries)
+    assert len(list_sightings(conn)) == N_ATOM
 
 
 def test_run_first_poll_does_not_count_gap_from_previous_session():
     conn = connect()
     save_sighting(conn, old_sighting("0000000000-26-000001"))  # Meldung vom Vortag
-    stops = iter([False, True])
-    run(FakeClient(feed=ATOM, filings={}), conn, 0.0, FixedClock(SEEN),
-        stop=lambda: next(stops), measure_offset=lambda: timedelta(0))
+    client = FakeClient(feed=ATOM, filings={})
+    run_until(conn, [client], client, lambda: len(list_sightings(conn)) == N_ATOM + 1)
     assert conn.execute("SELECT COUNT(*) FROM gaps").fetchone()[0] == 0
+
+
+def test_run_slow_filing_downloads_do_not_hold_up_feed_polls():
+    conn = connect()
+    feed, filings = FakeClient(feed=ATOM, filings={}), SlowClient(ATOM, delay=0.2)
+    run_until(conn, [feed], filings, lambda: False, interval=0.05, limit=0.6)
+    assert len(polls(conn)) >= 5  # nacheinander wäre es ein einziger Abruf
+
+
+def test_run_keeps_polling_while_other_feed_request_hangs():
+    conn = connect()
+    hanging, fast = SlowClient(ATOM, delay=1.0, slow_feed=True), FakeClient(feed=ATOM, filings={})
+    run_until(conn, [hanging, fast], fast, lambda: False, interval=0.05, limit=0.6)
+    assert len(polls(conn)) >= 4
 
 
 # --- Aufgabe 3: Minutenkurse --------------------------------------------------------
@@ -451,3 +531,29 @@ def test_report_counts_every_group():
     assert "| außerhalb der Handelszeit | 1 |" in text  # LATE
     assert "| Rückstand beim Start | 1 |" in text  # OLD, erster Abruf des Laufs
     assert "OFFEN" in text  # n = 1 < 30
+
+
+def test_report_shows_polls_failures_and_longest_pause_within_a_run():
+    conn = connect()
+    day1, day2 = datetime(2026, 12, 7, 14, 30, tzinfo=UTC), datetime(2026, 12, 8, 14, 30, tzinfo=UTC)
+    with conn:
+        conn.executemany("INSERT INTO runs VALUES (?, ?)", [(to_db_time(day1), 0.1), (to_db_time(day2), 0.2)])
+        conn.executemany("INSERT INTO polls VALUES (?, ?, ?, ?)", [
+            (to_db_time(day1 + timedelta(seconds=1)), 0.1, "ok", 0),
+            (to_db_time(day1 + timedelta(seconds=2)), 0.1, "ok", 0),
+            (to_db_time(day1 + timedelta(seconds=3)), 2.0, "TimeoutError: timed out", 0),
+            (to_db_time(day1 + timedelta(seconds=6)), 0.1, "ok", 0),  # Pause 4,0 s
+            (to_db_time(day2 + timedelta(seconds=1)), 0.3, "ok", 0),  # neuer Lauf: keine Pause über Nacht
+        ])
+    text = render_report(conn)
+    assert "| Abrufe | 5 |" in text
+    assert "| fehlgeschlagen | 1 (TimeoutError 1) |" in text
+    assert "| längste Pause zwischen erfolgreichen Abrufen | 4.0 s |" in text
+    assert "| Dauer | 0.1 s | 0.3 s | 2.0 s |" in text
+
+
+def test_cli_refuses_poll_rate_above_sec_limit():
+    from finance_ai.latency.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(["poll", "--workers", "4", "--interval", "1"])

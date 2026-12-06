@@ -9,7 +9,7 @@ from __future__ import annotations
 import random
 import sqlite3
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -170,6 +170,34 @@ def _moves(outcomes: list[Outcome]) -> str:
             f"{_pct(statistics.mean(after))} | {_pct(statistics.median(after))}")
 
 
+def _polls(conn: sqlite3.Connection) -> str:
+    """Abrufe des Feeds: Dauer, Fehler und längste Pause ohne erfolgreichen Abruf.
+
+    Die Pause zählt nur innerhalb eines Laufs, nicht über Nacht.
+    """
+    starts = sorted(from_db_time(r[0]) for r in conn.execute("SELECT started_at FROM runs"))
+    rows = [(from_db_time(s), d, status) for s, d, status in
+            conn.execute("SELECT started_at, duration_s, status FROM polls ORDER BY started_at")]
+    failures = Counter(status.split(":")[0] for _, _, status in rows if status != "ok")
+    failed = sum(failures.values())
+    detail = f" ({', '.join(f'{k} {v}' for k, v in failures.most_common())})" if failed else ""
+    longest = 0.0
+    for i, run_start in enumerate(starts):
+        run_end = starts[i + 1] if i + 1 < len(starts) else None
+        done = [s + timedelta(seconds=d) for s, d, status in rows
+                if status == "ok" and s >= run_start and (run_end is None or s < run_end)]
+        longest = max([longest] + [(b - a).total_seconds() for a, b in zip(done, done[1:])])
+    return f"""| Kennzahl | Wert |
+|---|---|
+| Abrufe | {len(rows)} |
+| fehlgeschlagen | {failed}{detail} |
+| längste Pause zwischen erfolgreichen Abrufen | {longest:.1f} s |
+
+| Abstand | Median | 90. Perzentil | Maximum |
+|---|---|---|---|
+| Dauer | {_delays([d for _, d, _ in rows])} |"""
+
+
 def render_report(conn: sqlite3.Connection) -> str:
     """Bericht als Markdown: Zählungen, Verzögerungen, Kursbewegungen, Urteil."""
     sightings = list_sightings(conn)
@@ -226,6 +254,13 @@ die Werte sind also auf ±1 s genau. Uhr gegen SEC: {clock}.
 |---|---|---|---|
 | seen_at − accepted_at | {_delays(seen_delay)} |
 | feed_updated − accepted_at | {_delays(feed_delay)} |
+
+## Abrufe
+
+Ein Abruf, der länger als der Timeout hängt, wird abgebrochen und zählt als
+fehlgeschlagen. Lange Pausen zeigen, wann wir blind waren.
+
+{_polls(conn)}
 
 ## Kursbewegung
 

@@ -503,6 +503,20 @@ git add README.md
 git commit -m "Latenz-Messung: Betrieb dokumentiert"
 ```
 
+## Nachtrag 06.12.2026: schnellerer Poller (vor dem ersten Messtag)
+
+Probeabrufe von diesem Rechner: neue Verbindung je Abruf 140–330 ms, gehaltene
+Verbindung 40–60 ms, einzelne Abrufe hingen 2,7–17,9 s. Der Poller fragte
+nacheinander ab (30 s Timeout mit Wiederholungen), ein Hänger machte uns also
+blind. Geändert, das vorab festgelegte Urteil bleibt unverändert:
+
+- `latency/keepalive.py`: gehaltene Verbindung, Timeout 2 s, keine Wiederholung
+  beim Feed.
+- Zwei Feed-Threads, je 1 s, um 0,5 s versetzt; `.txt` in eigenem Thread
+  (höchstens 5/s). Zusammen höchstens 7 Abrufe/s, die SEC erlaubt 10.
+- Tabelle `polls` (Beginn, Dauer, Status, neue Meldungen); der Bericht zeigt
+  Fehler, Dauer und die längste Pause ohne erfolgreichen Abruf.
+
 ## Nicht Teil dieses Plans
 
 - Die Zeit des LLM und der Order-Ausführung. Erst sinnvoll, wenn das Urteil

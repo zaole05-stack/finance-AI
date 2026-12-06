@@ -1,6 +1,6 @@
 """Kommandozeile der Latenz-Messung.
 
-    python -m finance_ai.latency poll   [--interval 1.0] [--db data/latency.sqlite]
+    python -m finance_ai.latency poll   [--interval 1.0] [--workers 2] [--timeout 2.0] [--db ...]
     python -m finance_ai.latency prices [--day YYYY-MM-DD] [--db data/latency.sqlite]
     python -m finance_ai.latency report [--db data/latency.sqlite] [--out docs/LATENZ-MESSUNG.md]
 """
@@ -13,11 +13,13 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 DEFAULT_DB = Path("data/latency.sqlite")
+SEC_MAX_RATE = 10.0  # Abrufe pro Sekunde, Vorgabe der SEC
+FILING_INTERVAL = 0.2  # .txt-Abrufe: höchstens 5 pro Sekunde
 
 
 def _poll(args: argparse.Namespace) -> None:
     from finance_ai.config import sec_user_agent
-    from finance_ai.data.sec_edgar import EdgarClient
+    from finance_ai.latency.keepalive import KeepAliveClient
     from finance_ai.latency.poll import clock_offset, run
     from finance_ai.latency.sightings import connect
 
@@ -26,8 +28,10 @@ def _poll(args: argparse.Namespace) -> None:
     conn = connect(args.db)
     try:
         run(
-            EdgarClient(user_agent),
             conn,
+            [KeepAliveClient(user_agent, timeout=args.timeout, min_interval=0)
+             for _ in range(args.workers)],
+            KeepAliveClient(user_agent, timeout=10.0, min_interval=FILING_INTERVAL, retries=1),
             args.interval,
             clock=lambda: datetime.now(UTC),
             stop=lambda: False,
@@ -72,7 +76,11 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m finance_ai.latency")
     sub = parser.add_subparsers(dest="command", required=True)
     poll = sub.add_parser("poll", help="Atom-Feed der SEC abfragen (Strg+C beendet)")
-    poll.add_argument("--interval", type=float, default=1.0, help="Sekunden zwischen Abrufen")
+    poll.add_argument("--interval", type=float, default=1.0,
+                      help="Sekunden zwischen zwei Abrufen eines Threads")
+    poll.add_argument("--workers", type=int, default=2,
+                      help="Feed-Threads, gegeneinander versetzt (2 → alle 0,5 s ein Abruf)")
+    poll.add_argument("--timeout", type=float, default=2.0, help="Abbruch hängender Feed-Abrufe (s)")
     poll.add_argument("--db", type=Path, default=DEFAULT_DB)
     poll.set_defaults(handler=_poll)
     prices = sub.add_parser("prices", help="Minutenkurse für die Sichtungen eines Tages laden")
@@ -84,6 +92,11 @@ def main(argv: list[str] | None = None) -> None:
     report.add_argument("--out", type=Path, default=Path("docs/LATENZ-MESSUNG.md"))
     report.set_defaults(handler=_report)
     args = parser.parse_args(argv)
+    if args.command == "poll" and (
+        args.workers < 1 or args.interval <= 0
+        or args.workers / args.interval + 1 / FILING_INTERVAL > SEC_MAX_RATE - 2
+    ):
+        parser.error("zu viele Abrufe pro Sekunde für die SEC (höchstens 10/s, wir halten 2 Abstand)")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args.handler(args)
 

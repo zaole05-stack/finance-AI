@@ -66,4 +66,5 @@ Nach vier Wochen, schreibt `docs/LATENZ-MESSUNG.md`:
 
 Rechner und Netz müssen während `poll` durchlaufen, Energiesparmodus aus.
 `poll` prüft beim Start die Uhr gegen die SEC und bricht ab, wenn sie mehr als
-2 s abweicht. Die Daten liegen in `data/latency.sqlite` (nicht committet).
+2 s abweicht (vorher `w32tm /resync` als Administrator hilft). Zwei Threads
+fragen versetzt ab, zusammen alle 0,5 s; hängende Abrufe brechen nach 2 s ab. Die Daten liegen in `data/latency.sqlite` (nicht committet).
