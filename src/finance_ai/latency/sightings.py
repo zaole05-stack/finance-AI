@@ -53,6 +53,16 @@ CREATE TABLE IF NOT EXISTS insider_trades (
 CREATE TABLE IF NOT EXISTS history_quarters (
     quarter       TEXT PRIMARY KEY
 );
+CREATE TABLE IF NOT EXISTS sighting_owners (
+    accession     TEXT NOT NULL,
+    owner_cik     TEXT NOT NULL,
+    issuer_cik    TEXT NOT NULL,
+    PRIMARY KEY (accession, owner_cik)
+);
+CREATE TABLE IF NOT EXISTS owner_lookups (
+    accession     TEXT PRIMARY KEY,
+    error         TEXT
+);
 CREATE TABLE IF NOT EXISTS minute_bars (
     ticker        TEXT NOT NULL,
     bar_start     TEXT NOT NULL,

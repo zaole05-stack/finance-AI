@@ -3,6 +3,7 @@
     python -m finance_ai.latency poll   [--interval 1.0] [--workers 2] [--timeout 2.0] [--db ...]
     python -m finance_ai.latency history --from 2023q1 --to 2026q3 [--db ...]
     python -m finance_ai.latency prices [--day YYYY-MM-DD] [--db data/latency.sqlite]
+    python -m finance_ai.latency owners [--db data/latency.sqlite]
     python -m finance_ai.latency report [--db data/latency.sqlite] [--out docs/LATENZ-MESSUNG.md]
 """
 
@@ -16,6 +17,7 @@ from pathlib import Path
 DEFAULT_DB = Path("data/latency.sqlite")
 SEC_MAX_RATE = 10.0  # Abrufe pro Sekunde, Vorgabe der SEC
 FILING_INTERVAL = 0.2  # .txt-Abrufe: höchstens 5 pro Sekunde
+OWNER_INTERVAL = 0.5  # Eigentümer nachladen: höchstens 2 pro Sekunde
 
 
 def _poll(args: argparse.Namespace) -> None:
@@ -84,6 +86,25 @@ def _history(args: argparse.Namespace) -> None:
         conn.close()
 
 
+def _owners(args: argparse.Namespace) -> None:
+    from finance_ai import config
+    from finance_ai.latency import keepalive, owners
+    from finance_ai.latency.sightings import connect
+
+    # Höchstens 2 Abrufe/s: Mit dem Poller (7/s) zusammen bleiben wir unter 10/s.
+    client = keepalive.KeepAliveClient(config.sec_user_agent(), timeout=10.0,
+                                       min_interval=OWNER_INTERVAL, retries=1)
+    conn = connect(args.db)
+    try:
+        result = owners.backfill_owners(conn, client)
+    finally:
+        client.close()
+        conn.close()
+    for accession, outcome in result.items():
+        print(f"{accession}  {outcome}")
+    print(f"{len(result)} Meldungen abgefragt")
+
+
 def _report(args: argparse.Namespace) -> None:
     from finance_ai.latency.analysis import render_report
     from finance_ai.latency.sightings import connect
@@ -117,6 +138,9 @@ def main(argv: list[str] | None = None) -> None:
     history.add_argument("--to", dest="last", required=True, help="letztes Quartal, z. B. 2026q3")
     history.add_argument("--db", type=Path, default=DEFAULT_DB)
     history.set_defaults(handler=_history)
+    owners = sub.add_parser("owners", help="Insider-CIKs der Käufe nachladen (nach Börsenschluss)")
+    owners.add_argument("--db", type=Path, default=DEFAULT_DB)
+    owners.set_defaults(handler=_owners)
     report = sub.add_parser("report", help="Bericht mit vorab festgelegtem Urteil schreiben")
     report.add_argument("--db", type=Path, default=DEFAULT_DB)
     report.add_argument("--out", type=Path, default=Path("docs/LATENZ-MESSUNG.md"))
