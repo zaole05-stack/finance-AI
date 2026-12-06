@@ -1,11 +1,13 @@
 """Tests für die Latenz-Messung am SEC-Atom-Feed (docs/plans/2026-12-06-latenz-messung.md)."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
+from finance_ai.paper_trading.market_data import Bar
 from finance_ai.data.sec_edgar import (
     EASTERN,
     FeedEntry,
@@ -13,6 +15,13 @@ from finance_ai.data.sec_edgar import (
     parse_current_feed,
     parse_form4_index,
     parse_submission,
+)
+from finance_ai.latency.minute_prices import (
+    MINUTE,
+    download_day,
+    fetch_yahoo_minutes,
+    load_bars,
+    save_bars,
 )
 from finance_ai.latency.poll import poll_once, run
 from finance_ai.latency.sightings import (
@@ -201,3 +210,83 @@ def test_run_first_poll_does_not_count_gap_from_previous_session():
     run(FakeClient(feed=ATOM, filings={}), conn, 0.0, FixedClock(SEEN),
         stop=lambda: next(stops), measure_offset=lambda: timedelta(0))
     assert conn.execute("SELECT COUNT(*) FROM gaps").fetchone()[0] == 0
+
+
+# --- Aufgabe 3: Minutenkurse --------------------------------------------------------
+
+
+def et(*args) -> datetime:
+    return datetime(*args, tzinfo=EASTERN)
+
+
+def sighting(ticker: str, accepted: datetime, seen: datetime | None = None,
+             passes_rules: bool = True, is_p_buy: bool = True, error: str | None = None,
+             accession: str | None = None) -> Sighting:
+    seen = seen or accepted + timedelta(seconds=5)
+    return Sighting(accession or f"{ticker}-{accepted.isoformat()}", "1", accepted, seen,
+                    accepted, ticker, is_p_buy, passes_rules, error)
+
+
+def bar(ticker: str, start: datetime, open_: str, close: str) -> Bar:
+    return Bar(ticker, start, start + MINUTE, Decimal(open_), Decimal(close))
+
+
+def test_download_day_stores_bars_only_for_tickers_seen_that_day():
+    conn = connect()
+    save_sighting(conn, sighting("ALDX", accepted=et(2026, 11, 24, 10, 0)))
+    save_sighting(conn, sighting("OTHER", accepted=et(2026, 11, 25, 10, 0)))
+    calls = []
+
+    def fetch(t, s, e):
+        calls.append((t, s, e))
+        return [bar("ALDX", et(2026, 11, 24, 10, 0), "1.00", "1.01")]
+
+    assert download_day(conn, date(2026, 11, 24), fetch) == {"ALDX": 1}
+    assert calls == [("ALDX", et(2026, 11, 24, 9, 30), et(2026, 11, 24, 16, 0))]
+    assert load_bars(conn, "ALDX", date(2026, 11, 24))[0].close == Decimal("1.01")
+
+
+def test_download_day_records_fetch_error_and_continues():
+    conn = connect()
+    for t in ("AAA", "BBB"):
+        save_sighting(conn, sighting(t, accepted=et(2026, 11, 24, 10, 0)))
+
+    def fetch(t, s, e):
+        if t == "AAA":
+            raise OSError("timeout")
+        return [bar(t, et(2026, 11, 24, 10, 0), "1", "1")]
+
+    result = download_day(conn, date(2026, 11, 24), fetch)
+    assert "timeout" in result["AAA"] and result["BBB"] == 1
+
+
+def test_download_day_skips_sightings_without_ticker():
+    conn = connect()
+    save_sighting(conn, replace(sighting("X", accepted=et(2026, 11, 24, 10, 0)), ticker=None))
+    assert download_day(conn, date(2026, 11, 24), lambda t, s, e: []) == {}
+
+
+def test_save_bars_overwrites_same_minute():
+    conn = connect()
+    save_bars(conn, [bar("X", et(2026, 11, 24, 10, 0), "1", "1")])
+    save_bars(conn, [bar("X", et(2026, 11, 24, 10, 0), "1", "2")])
+    assert [b.close for b in load_bars(conn, "X", date(2026, 11, 24))] == [Decimal("2")]
+
+
+def test_load_bars_only_returns_that_day_sorted():
+    conn = connect()
+    save_bars(conn, [bar("X", et(2026, 11, 24, 10, 1), "1", "2"),
+                     bar("X", et(2026, 11, 24, 10, 0), "1", "1"),
+                     bar("X", et(2026, 11, 25, 10, 0), "1", "3")])
+    assert [b.close for b in load_bars(conn, "X", date(2026, 11, 24))] == [Decimal("1"), Decimal("2")]
+
+
+@pytest.mark.network
+def test_yahoo_returns_minute_bars_for_spy_last_trading_day():
+    today = datetime.now(EASTERN).date()
+    day = today - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    start = datetime.combine(day, datetime.min.time(), EASTERN).replace(hour=9, minute=30)
+    bars = fetch_yahoo_minutes("SPY", start, start.replace(hour=16, minute=0))
+    assert len(bars) > 300 and all(b.end - b.start == MINUTE for b in bars)
