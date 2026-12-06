@@ -557,3 +557,69 @@ def test_cli_refuses_poll_rate_above_sec_limit():
 
     with pytest.raises(SystemExit):
         main(["poll", "--workers", "4", "--interval", "1"])
+
+
+# --- Insider-Typ (docs/plans/2026-12-06-insider-typ.md, Aufgabe 4) ------------------
+
+
+def conn_with_typed_sightings(counts: dict[str, int], after: dict[str, str]):
+    """Messgruppe am 07.12.2026, je Sichtung eigener Ticker und Insider.
+
+    `counts`: Anzahl je Typ ("routine", "opp", "none" = ohne Abfrage).
+    `after`: Ausstiegskurs je Typ bei Einstieg 1.00.
+    """
+    from finance_ai.latency.insider_history import HistoryTrade, quarters, save_quarter
+
+    conn = connect()
+    for q in quarters("2023q1", "2025q4"):
+        save_quarter(conn, q, [])
+    accepted = et(2026, 12, 7, 10, 0)
+    n = 0
+    for kind, count in counts.items():
+        for _ in range(count):
+            n += 1
+            ticker, owner = f"T{n}", str(1000 + n)
+            s = sighting(ticker, accepted=accepted)
+            save_sighting(conn, s)
+            save_bars(conn, [bar(ticker, et(2026, 12, 7, 9, 59), "1.00", "1.00"),
+                             bar(ticker, et(2026, 12, 7, 10, 1), "1.00", "1.00"),
+                             bar(ticker, et(2026, 12, 7, 10, 30), after[kind], after[kind])])
+            if kind == "none":
+                continue
+            months = (3, 3, 3) if kind == "routine" else (3, 6, 9)
+            save_quarter(conn, "2023q1", [
+                HistoryTrade(owner, "111", date(y, m, 10), date(y, m, 12), "P")
+                for y, m in zip((2023, 2024, 2025), months)])
+            conn.execute("INSERT INTO sighting_owners VALUES (?, ?, ?)", (s.accession, owner, "111"))
+            conn.execute("INSERT INTO owner_lookups VALUES (?, NULL)", (s.accession,))
+    return conn
+
+
+def test_report_insider_type_section():
+    text = render_report(conn_with_typed_sightings({"routine": 1, "opp": 1, "none": 1},
+                                                   {"routine": "1.01", "opp": "1.05", "none": "1.00"}))
+    assert "## Insider-Typ (Nebenauswertung)" in text
+    assert "| Routine | 1 |" in text
+    assert "| opportunistisch | 1 | +0.00 % | +0.00 % | +5.00 % | +5.00 % |" in text
+    assert "| ohne Eigentümer-Abfrage | 1 |" in text
+    assert "| ohne Historie | 0 |" in text
+    assert "**OFFEN** für opportunistische Käufe: n = 1" in text
+    assert "Cohen, Malloy & Pomorski" in text
+
+
+def test_side_verdict_uses_only_opportunistic():
+    text = render_report(conn_with_typed_sightings({"routine": 30, "opp": 30},
+                                                   {"routine": "0.97", "opp": "1.03"}))
+    assert "**WEITER** für opportunistische Käufe: n = 30" in text
+    assert "**VERWORFEN**: n = 60" in text
+
+
+def test_main_verdict_unchanged_by_types():
+    conn = conn_with_typed_sightings({"opp": 2, "none": 1}, {"opp": "1.05", "none": "1.00"})
+    with_types = render_report(conn)
+    with conn:
+        conn.execute("DELETE FROM sighting_owners")
+        conn.execute("DELETE FROM owner_lookups")
+    without = render_report(conn)
+    head = lambda t: t.split("## Zählungen")[0]
+    assert head(with_types) == head(without)

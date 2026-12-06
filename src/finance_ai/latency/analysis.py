@@ -18,6 +18,7 @@ from enum import Enum
 
 from finance_ai.core.storage import from_db_time
 from finance_ai.data.sec_edgar import EASTERN
+from finance_ai.latency.insider_type import InsiderType, sighting_type
 from finance_ai.latency.minute_prices import load_bars
 from finance_ai.latency.sightings import Sighting, list_sightings
 from finance_ai.paper_trading.costs import CostModel
@@ -198,6 +199,25 @@ def _polls(conn: sqlite3.Connection) -> str:
 | Dauer | {_delays([d for _, d, _ in rows])} |"""
 
 
+def _insider_types(conn: sqlite3.Connection, results: list[Outcome], h: Decimal) -> str:
+    """Messgruppe nach Insider-Typ, mit vorab festgelegtem Nebenurteil für opportunistische Käufe."""
+    groups: dict[InsiderType | None, list[Outcome]] = defaultdict(list)
+    for o in results:
+        year = o.sighting.accepted_at.astimezone(EASTERN).year
+        groups[sighting_type(conn, o.sighting.accession, year)].append(o)
+    opportunistic = groups[InsiderType.OPPORTUNISTISCH]
+    decision, ci = verdict(opportunistic, h)
+    ci_text = f"{_pct(ci[0])} bis {_pct(ci[1])}" if ci else "nicht berechnet (n < 30)"
+    labels = [(t, t.value) for t in InsiderType] + [(None, "ohne Eigentümer-Abfrage")]
+    rows = "\n".join(f"| {label} | {len(groups[t])} | {_moves(groups[t])} |" for t, label in labels)
+    return f"""**{decision.value}** für opportunistische Käufe: n = {len(opportunistic)}, 90-%-Intervall
+des Mittelwerts von `nachher`: {ci_text}. Das Haupturteil oben hat Vorrang.
+
+| Insider-Typ | Anzahl mit Kurs | vorher Mittel | vorher Median | nachher Mittel | nachher Median |
+|---|---|---|---|---|---|
+{rows}"""
+
+
 def render_report(conn: sqlite3.Connection) -> str:
     """Bericht als Markdown: Zählungen, Verzögerungen, Kursbewegungen, Urteil."""
     sightings = list_sightings(conn)
@@ -271,4 +291,13 @@ nach dem Einstieg / Einstieg − 1. Vor Kosten.
 |---|---|---|---|---|
 | Messgruppe | {_moves(results)} |
 | Vergleichsgruppe | {_moves(compare_results)} |
+
+## Insider-Typ (Nebenauswertung)
+
+Einstufung nach Cohen, Malloy & Pomorski (*Journal of Finance* 2012): Routine =
+in einem Kalendermonat in jedem der drei Vorjahre gehandelt. Das Paper misst
+Monatsrenditen; ob der Unterschied in 30 Minuten auftritt, prüft erst diese
+Messung. Regeln: `docs/plans/2026-12-06-insider-typ.md`.
+
+{_insider_types(conn, results, h)}
 """
