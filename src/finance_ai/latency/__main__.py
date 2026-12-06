@@ -1,6 +1,6 @@
 """Kommandozeile der Latenz-Messung.
 
-    python -m finance_ai.latency poll   [--interval 1.0] [--workers 2] [--timeout 2.0] [--db ...]
+    python -m finance_ai.latency poll   [--interval 1.0] [--workers 2] [--timeout 2.0] [--until 16:05] [--db ...]
     python -m finance_ai.latency history --from 2023q1 --to 2026q3 [--db ...]
     python -m finance_ai.latency prices [--day YYYY-MM-DD] [--db data/latency.sqlite]
     python -m finance_ai.latency owners [--db data/latency.sqlite]
@@ -14,7 +14,8 @@ import csv
 import http.client
 import logging
 import zipfile
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
+from typing import Callable
 from pathlib import Path
 
 DEFAULT_DB = Path("data/latency.sqlite")
@@ -28,6 +29,15 @@ MAX_POLL_RATE = SEC_MAX_RATE - 1 / OWNER_INTERVAL - 1
 def poll_rate(workers: int, interval: float) -> float:
     """Abrufe pro Sekunde des Pollers: Feed plus .txt-Abrufe."""
     return workers / interval + 1 / FILING_INTERVAL
+
+
+def stop_at(until: time | None, clock: Callable[[], datetime]) -> Callable[[], bool]:
+    """Stopp-Bedingung für `poll --until`: wahr ab dieser Uhrzeit in ET. Ohne Zeit nie."""
+    if until is None:
+        return lambda: False
+    from finance_ai.data.sec_edgar import EASTERN
+
+    return lambda: clock().astimezone(EASTERN).time() >= until
 
 
 def _poll(args: argparse.Namespace) -> None:
@@ -47,7 +57,7 @@ def _poll(args: argparse.Namespace) -> None:
             KeepAliveClient(user_agent, timeout=10.0, min_interval=FILING_INTERVAL, retries=1),
             args.interval,
             clock=lambda: datetime.now(UTC),
-            stop=lambda: False,
+            stop=stop_at(args.until, lambda: datetime.now(UTC)),
             measure_offset=lambda: clock_offset(user_agent),
         )
     except KeyboardInterrupt:
@@ -138,6 +148,8 @@ def main(argv: list[str] | None = None) -> None:
     poll.add_argument("--workers", type=int, default=2,
                       help="Feed-Threads, gegeneinander versetzt (2 → alle 0,5 s ein Abruf)")
     poll.add_argument("--timeout", type=float, default=2.0, help="Abbruch hängender Feed-Abrufe (s)")
+    poll.add_argument("--until", type=time.fromisoformat, default=None,
+                      help="Uhrzeit in ET (z. B. 16:05), zu der der Poller selbst endet")
     poll.add_argument("--db", type=Path, default=DEFAULT_DB)
     poll.set_defaults(handler=_poll)
     prices = sub.add_parser("prices", help="Minutenkurse für die Sichtungen eines Tages laden")

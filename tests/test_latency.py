@@ -655,3 +655,17 @@ def test_main_verdict_unchanged_by_types():
     assert "**VERWORFEN**: n = 45" in head(with_types)
     assert "**WEITER** für opportunistische Käufe: n = 30" in with_types
     assert head(with_types) == head(without)
+
+
+def test_poll_stops_at_until_time_et():
+    """`poll --until 16:05` endet selbst um 16:05 ET, für den Betrieb als geplante Aufgabe."""
+    from datetime import time as dtime
+
+    from finance_ai.latency.__main__ import stop_at
+
+    now = [et(2026, 12, 7, 16, 4, 59)]
+    stop = stop_at(dtime(16, 5), lambda: now[0].astimezone(UTC))
+    assert not stop()
+    now[0] = et(2026, 12, 7, 16, 5)
+    assert stop()
+    assert stop_at(None, lambda: now[0])() is False  # ohne --until: läuft bis Strg+C
