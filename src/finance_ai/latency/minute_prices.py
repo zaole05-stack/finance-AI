@@ -32,6 +32,14 @@ def fetch_yahoo_minutes(ticker: str, start: datetime, end: datetime) -> list[Bar
     frame = yf.Ticker(ticker).history(
         start=start, end=end, interval="1m", auto_adjust=True, prepost=False
     )
+    return bars_with_trades(ticker, frame)
+
+
+def bars_with_trades(ticker: str, frame) -> list[Bar]:
+    """Nur Minuten mit Umsatz. Ein Balken mit Volumen 0 trägt einen alten Kurs fort
+    und darf in der Auswertung nicht als frischer Kurs gelten."""
+    if "Volume" in frame.columns:
+        frame = frame[frame["Volume"] > 0]
     return bars_from_frame(ticker, frame, MINUTE)
 
 

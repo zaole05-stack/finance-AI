@@ -7,6 +7,7 @@ frühestmögliche Moment, in dem wir von einer Meldung wissen konnten. Die
 
 from __future__ import annotations
 
+import http.client
 import logging
 import sqlite3
 import time
@@ -27,6 +28,10 @@ from finance_ai.latency.sightings import (
 POLL_PAGE_SIZE = 40
 MAX_CLOCK_OFFSET = timedelta(seconds=2)  # Date-Header hat nur ganze Sekunden
 SEC_HOME = "https://www.sec.gov/"
+
+# Abgebrochene Antworten (IncompleteRead) und Wartungsseiten statt XML (ValueError)
+# dürfen den Poller nicht beenden.
+FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 log = logging.getLogger(__name__)
 Clock = Callable[[], datetime]
@@ -56,7 +61,7 @@ def poll_once(client, conn: sqlite3.Connection, clock: Clock, check_gap: bool = 
             filing = fetch_filing(client, entry.ref)
             if filing is None:
                 error = "Meldung nicht gefunden (404)"
-        except (ValueError, OSError) as err:
+        except FETCH_ERRORS as err:
             error = f"Abruf fehlgeschlagen: {err}"
         save_sighting(conn, classify(entry, seen_at, filing, error))
     return len(fresh)
@@ -100,6 +105,6 @@ def run(
             if n:
                 log.info("%d neue Meldungen", n)
             first = False
-        except OSError as err:  # Netzfehler trotz Wiederholungen: nächster Durchlauf
-            log.warning("Abruf fehlgeschlagen: %s", err)
+        except FETCH_ERRORS as err:  # Netzfehler oder kaputte Antwort: nächster Durchlauf
+            log.warning("Abruf fehlgeschlagen (%s): %s", type(err).__name__, err)
         time.sleep(interval)

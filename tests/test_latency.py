@@ -30,6 +30,7 @@ from finance_ai.latency.analysis import (
 )
 from finance_ai.latency.minute_prices import (
     MINUTE,
+    bars_with_trades,
     download_day,
     fetch_yahoo_minutes,
     load_bars,
@@ -186,6 +187,35 @@ def test_poll_once_fetch_exception_is_stored_as_error():
     assert all("Verbindung abgebrochen" in s.error for s in list_sightings(conn))
 
 
+def test_poll_once_incomplete_read_is_stored_as_error():
+    import http.client
+
+    class Cut(FakeClient):
+        def get(self, url):
+            if "getcurrent" in url:
+                return self.feed
+            raise http.client.IncompleteRead(b"abc")
+
+    conn = connect()
+    poll_once(Cut(feed=ATOM, filings={}), conn, FixedClock(SEEN))
+    assert all(s.error for s in list_sightings(conn))
+
+
+def test_run_survives_truncated_feed_response():
+    class Truncated(FakeClient):
+        def get(self, url):
+            if "getcurrent" in url and self.calls == 0:
+                self.calls += 1
+                return "<feed><entry>"  # abgeschnittene Antwort
+            return super().get(url)
+
+    conn = connect()
+    stops = iter([False, False, True])
+    run(Truncated(feed=ATOM, filings={}), conn, 0.0, FixedClock(SEEN),
+        stop=lambda: next(stops), measure_offset=lambda: timedelta(0))
+    assert len(list_sightings(conn)) == len(parse_current_feed(ATOM).entries)
+
+
 def test_gap_is_recorded_when_no_known_entry_on_page():
     conn = connect()
     save_sighting(conn, old_sighting("0000000000-26-000001"))
@@ -278,6 +308,14 @@ def test_download_day_skips_sightings_without_ticker():
     assert download_day(conn, date(2026, 11, 24), lambda t, s, e: []) == {}
 
 
+def test_bars_with_trades_drops_minutes_without_volume():
+    import pandas as pd
+
+    index = pd.DatetimeIndex([et(2026, 11, 24, 10, 0), et(2026, 11, 24, 10, 1)])
+    frame = pd.DataFrame({"Open": [1.0, 1.0], "Close": [1.0, 1.0], "Volume": [100, 0]}, index=index)
+    assert [b.start for b in bars_with_trades("X", frame)] == [et(2026, 11, 24, 10, 0)]
+
+
 def test_save_bars_overwrites_same_minute():
     conn = connect()
     save_bars(conn, [bar("X", et(2026, 11, 24, 10, 0), "1", "1")])
@@ -343,6 +381,14 @@ def test_in_session_excludes_after_close_and_late_afternoon():
     assert not in_session(sighting("X", accepted=et(2026, 11, 24, 9, 20), seen=et(2026, 11, 24, 9, 31)))
     assert not in_session(replace(sighting("X", accepted=et(2026, 11, 24, 10, 0)), accepted_at=None))
     assert in_session(sighting("X", accepted=et(2026, 11, 24, 10, 0), seen=et(2026, 11, 24, 10, 0, 3)))
+
+
+def test_in_session_respects_nyse_holidays_and_early_close():
+    # 24.12.2026 Schluss 13:00 ET, 25.12.2026 geschlossen (NYSE-Kalender)
+    assert not in_session(sighting("X", accepted=et(2026, 12, 24, 12, 40), seen=et(2026, 12, 24, 12, 40, 3)))
+    assert in_session(sighting("X", accepted=et(2026, 12, 24, 12, 0), seen=et(2026, 12, 24, 12, 0, 3)))
+    assert not in_session(sighting("X", accepted=et(2026, 12, 25, 10, 0), seen=et(2026, 12, 25, 10, 0, 3)))
+    assert not in_session(sighting("X", accepted=et(2027, 1, 18, 10, 0), seen=et(2027, 1, 18, 10, 0, 3)))
 
 
 def outcomes_with_after(values: list[float], days: int) -> list[Outcome]:

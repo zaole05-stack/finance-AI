@@ -31,6 +31,12 @@ DRAWS = 10_000
 OPEN = time(9, 30)
 CLOSE = time(16, 0)
 
+# NYSE-Kalender für den Messzeitraum (ICE/NYSE, „NYSE Group Announces 2026, 2027
+# and 2028 Holiday and Early Closings Calendar“). Bei Messung nach Februar 2027
+# ergänzen.
+HOLIDAYS = {date(2026, 12, 25), date(2027, 1, 1), date(2027, 1, 18), date(2027, 2, 15)}
+EARLY_CLOSE = {date(2026, 11, 27): time(13, 0), date(2026, 12, 24): time(13, 0)}
+
 
 class Verdict(Enum):
     WEITER = "WEITER"
@@ -51,13 +57,15 @@ def hurdle(costs: CostModel = CostModel()) -> Decimal:
 
 
 def in_session(s: Sighting) -> bool:
-    """Reguläre Handelszeit: angenommen ab 09:30 ET, gesehen + 30 min bis 16:00 ET, selber Tag."""
+    """Reguläre Handelszeit: angenommen ab 09:30 ET, gesehen + 30 min bis Börsenschluss, selber Tag."""
     if s.accepted_at is None:
         return False
     accepted, seen = s.accepted_at.astimezone(EASTERN), s.seen_at.astimezone(EASTERN)
-    close = datetime.combine(accepted.date(), CLOSE, EASTERN)
+    day = accepted.date()
+    close = datetime.combine(day, EARLY_CLOSE.get(day, CLOSE), EASTERN)
     return (
         accepted.weekday() < 5
+        and day not in HOLIDAYS
         and accepted.time() >= OPEN
         and seen.date() == accepted.date()
         and seen + HORIZON <= close
