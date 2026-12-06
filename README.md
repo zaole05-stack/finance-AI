@@ -38,3 +38,51 @@ Tests mit Internetzugriff (Yahoo Finance, SEC EDGAR) laufen nur auf Wunsch:
 ```powershell
 .venv\Scripts\python -m pytest -m network
 ```
+
+## Latenz-Messung
+
+Misst vier Wochen lang, wie schnell Insider-Käufe aus dem Atom-Feed der SEC bei
+uns ankommen und wie sich der Kurs danach bewegt. Das Urteil (WEITER,
+VERWORFEN oder OFFEN) ist vorab festgelegt:
+[Plan](docs/plans/2026-12-06-latenz-messung.md).
+
+An jedem Handelstag von 09:25 bis 16:05 ET (15:25–22:05 MEZ):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency poll
+```
+
+Nach 16:10 ET am selben Tag (Yahoo hat Minutenkurse nur für kurze Zeit):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency prices
+```
+
+Danach die Insider der Käufe nachladen (höchstens 2 Abrufe/s, stört `poll`
+nicht):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency owners
+```
+
+Einmalig vor dem Bericht die Vorgeschichte der Insider aus den
+Quartalsdatensätzen der SEC laden (für die Nebenauswertung nach Insider-Typ,
+[Plan](docs/plans/2026-12-06-insider-typ.md)):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency history --from 2023q1 --to 2026q3
+```
+
+Ab Januar 2027 mit `--to 2026q4` wiederholen, sobald die SEC das Quartal
+veröffentlicht. Bis dahin stehen Käufe aus 2027 im Bericht unter „Daten fehlen“.
+
+Nach vier Wochen, schreibt `docs/LATENZ-MESSUNG.md`:
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency report
+```
+
+Rechner und Netz müssen während `poll` durchlaufen, Energiesparmodus aus.
+`poll` prüft beim Start die Uhr gegen die SEC und bricht ab, wenn sie mehr als
+2 s abweicht (vorher `w32tm /resync` als Administrator hilft). Zwei Threads
+fragen versetzt ab, zusammen alle 0,5 s; hängende Abrufe brechen nach 2 s ab. Die Daten liegen in `data/latency.sqlite` (nicht committet).
