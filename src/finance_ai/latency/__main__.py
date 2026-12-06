@@ -1,6 +1,7 @@
 """Kommandozeile der Latenz-Messung.
 
     python -m finance_ai.latency poll   [--interval 1.0] [--workers 2] [--timeout 2.0] [--db ...]
+    python -m finance_ai.latency history --from 2023q1 --to 2026q3 [--db ...]
     python -m finance_ai.latency prices [--day YYYY-MM-DD] [--db data/latency.sqlite]
     python -m finance_ai.latency report [--db data/latency.sqlite] [--out docs/LATENZ-MESSUNG.md]
 """
@@ -59,6 +60,30 @@ def _prices(args: argparse.Namespace) -> None:
     print(f"{len(result)} Ticker für {day}")
 
 
+def _history(args: argparse.Namespace) -> None:
+    from finance_ai import config
+    from finance_ai.latency import insider_history as history
+    from finance_ai.latency.sightings import connect
+
+    user_agent = config.sec_user_agent()
+    args.db.parent.mkdir(parents=True, exist_ok=True)
+    conn = connect(args.db)
+    try:
+        wanted = history.quarters(args.first, args.last)
+        done = history.loaded_quarters(conn)
+        for quarter in wanted:
+            if quarter in done:
+                continue
+            try:
+                trades = history.parse_form345(history.download_quarter(quarter, user_agent))
+            except (OSError, ValueError, KeyError) as err:  # fehlendes Quartal bricht die anderen nicht ab
+                print(f"{quarter}  Fehler: {err}")
+                continue
+            print(f"{quarter}  {len(trades)} Trades, {history.save_quarter(conn, quarter, trades)} neu")
+    finally:
+        conn.close()
+
+
 def _report(args: argparse.Namespace) -> None:
     from finance_ai.latency.analysis import render_report
     from finance_ai.latency.sightings import connect
@@ -87,6 +112,11 @@ def main(argv: list[str] | None = None) -> None:
     prices.add_argument("--day", type=date.fromisoformat, default=None, help="Standard: heute (ET)")
     prices.add_argument("--db", type=Path, default=DEFAULT_DB)
     prices.set_defaults(handler=_prices)
+    history = sub.add_parser("history", help="Insider-Vorgeschichte aus den SEC-Quartalsdatensätzen laden")
+    history.add_argument("--from", dest="first", required=True, help="erstes Quartal, z. B. 2023q1")
+    history.add_argument("--to", dest="last", required=True, help="letztes Quartal, z. B. 2026q3")
+    history.add_argument("--db", type=Path, default=DEFAULT_DB)
+    history.set_defaults(handler=_history)
     report = sub.add_parser("report", help="Bericht mit vorab festgelegtem Urteil schreiben")
     report.add_argument("--db", type=Path, default=DEFAULT_DB)
     report.add_argument("--out", type=Path, default=Path("docs/LATENZ-MESSUNG.md"))

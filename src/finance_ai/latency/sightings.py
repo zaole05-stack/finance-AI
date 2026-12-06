@@ -42,6 +42,17 @@ CREATE TABLE IF NOT EXISTS runs (
     started_at    TEXT NOT NULL,
     clock_offset_s REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS insider_trades (
+    owner_cik     TEXT NOT NULL,
+    issuer_cik    TEXT NOT NULL,
+    trans_date    TEXT NOT NULL,
+    filing_date   TEXT NOT NULL,
+    code          TEXT NOT NULL,
+    PRIMARY KEY (owner_cik, issuer_cik, trans_date, filing_date, code)
+);
+CREATE TABLE IF NOT EXISTS history_quarters (
+    quarter       TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS minute_bars (
     ticker        TEXT NOT NULL,
     bar_start     TEXT NOT NULL,
