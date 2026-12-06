@@ -333,3 +333,11 @@ Inhalt des Abschnitts:
 - **Feinere Varianten aus dem Paper** (gleicher Monat und gleiche Größe,
   Einstufung pro Trade) und andere Rückblicke als drei Jahre.
 - **Verkäufe** als Signal.
+
+## Nachtrag 06.12.2026: erster echter Lauf
+
+- `history --from 2023q1 --to 2026q3` auf einer leeren Probe-Datenbank:
+  15 Quartale in 74 s, 296 664 Zeilen in `insider_trades` (P und S aus
+  Form 4 und 4/A, je Eigentümer), Datenbank danach rund 30 MB.
+- `owners` mit der Meldung 0000898432-26-000808: 1 Abruf in 2,3 s, ein
+  Insider (2087401 bei 1981546), Einstufung für 2026 „ohne Historie“.

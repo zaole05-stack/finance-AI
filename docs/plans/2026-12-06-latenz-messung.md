@@ -517,6 +517,14 @@ blind. Geändert, das vorab festgelegte Urteil bleibt unverändert:
 - Tabelle `polls` (Beginn, Dauer, Status, neue Meldungen); der Bericht zeigt
   Fehler, Dauer und die längste Pause ohne erfolgreichen Abruf.
 
+## Nachtrag 06.12.2026: Nebenauswertung nach Insider-Typ
+
+Vor dem ersten Messtag festgelegt in `docs/plans/2026-12-06-insider-typ.md`:
+Die Messgruppe wird nach Cohen, Malloy & Pomorski (2012) in Routine- und
+opportunistische Insider aufgeteilt, mit einem Nebenurteil für die
+opportunistischen Käufe nach denselben Regeln. Das Urteil oben bleibt
+unverändert und hat Vorrang.
+
 ## Nicht Teil dieses Plans
 
 - Die Zeit des LLM und der Order-Ausführung. Erst sinnvoll, wenn das Urteil

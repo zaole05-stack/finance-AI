@@ -58,6 +58,24 @@ Nach 16:10 ET am selben Tag (Yahoo hat Minutenkurse nur für kurze Zeit):
 .venv\Scripts\python -m finance_ai.latency prices
 ```
 
+Danach die Insider der Käufe nachladen (höchstens 2 Abrufe/s, stört `poll`
+nicht):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency owners
+```
+
+Einmalig vor dem Bericht die Vorgeschichte der Insider aus den
+Quartalsdatensätzen der SEC laden (für die Nebenauswertung nach Insider-Typ,
+[Plan](docs/plans/2026-12-06-insider-typ.md)):
+
+```powershell
+.venv\Scripts\python -m finance_ai.latency history --from 2023q1 --to 2026q3
+```
+
+Ab Januar 2027 mit `--to 2026q4` wiederholen, sobald die SEC das Quartal
+veröffentlicht. Bis dahin stehen Käufe aus 2027 im Bericht unter „Daten fehlen“.
+
 Nach vier Wochen, schreibt `docs/LATENZ-MESSUNG.md`:
 
 ```powershell
