@@ -91,8 +91,9 @@ Latenz-Messung bleibt unverändert und hat Vorrang.
 - Zip-Dateien werden nicht auf der Platte gespeichert, nur die gefilterten
   Zeilen in SQLite.
 - Der Abruf der Eigentümer läuft mit höchstens 2 Anfragen/s
-  (`min_interval=0.5`). Mit dem Poller zusammen sind das höchstens 9/s, auch
-  wenn beide gleichzeitig laufen.
+  (`min_interval=0.5`). Der Poller ist auf höchstens 7/s begrenzt
+  (`MAX_POLL_RATE`, Korrektur nach dem Review: vorher erlaubte er 8/s, zusammen
+  also genau 10/s ohne Reserve). Beide zusammen bleiben bei höchstens 9/s.
 - Arbeitsbranch: `feat/latenz-messung`.
 
 ## Review-Schwerpunkte

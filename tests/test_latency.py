@@ -559,31 +559,48 @@ def test_cli_refuses_poll_rate_above_sec_limit():
         main(["poll", "--workers", "4", "--interval", "1"])
 
 
+def test_cli_poll_leaves_room_for_owners():
+    """Poller höchstens 7/s: mit owners (2/s) bleibt 1/s Reserve unter den 10/s der SEC.
+
+    Startet nie einen echten Poller: nur die Ablehnung wird über main() geprüft.
+    """
+    import finance_ai.latency.__main__ as cli
+
+    # Zuerst die Grenze: Fehlt sie, darf main() gar nicht erst laufen (es würde echt pollen).
+    assert cli.MAX_POLL_RATE == 7.0
+    assert cli.poll_rate(2, 1.0) <= cli.MAX_POLL_RATE  # Vorgabe
+    assert cli.poll_rate(3, 1.0) > cli.MAX_POLL_RATE
+    assert cli.MAX_POLL_RATE + 1 / cli.OWNER_INTERVAL < cli.SEC_MAX_RATE
+    with pytest.raises(SystemExit):
+        cli.main(["poll", "--workers", "3", "--interval", "1"])  # 3 + 5 = 8/s
+
+
 # --- Insider-Typ (docs/plans/2026-12-06-insider-typ.md, Aufgabe 4) ------------------
 
 
-def conn_with_typed_sightings(counts: dict[str, int], after: dict[str, str]):
-    """Messgruppe am 07.12.2026, je Sichtung eigener Ticker und Insider.
+def conn_with_typed_sightings(counts: dict[str, int], after: dict[str, str | list[str]]):
+    """Messgruppe vom 07. bis 11.12.2026 (reihum je Handelstag), je Sichtung eigener Ticker und Insider.
 
     `counts`: Anzahl je Typ ("routine", "opp", "none" = ohne Abfrage).
-    `after`: Ausstiegskurs je Typ bei Einstieg 1.00.
+    `after`: Ausstiegskurs je Typ bei Einstieg 1.00, als Liste reihum je Handelstag.
     """
     from finance_ai.latency.insider_history import HistoryTrade, quarters, save_quarter
 
     conn = connect()
     for q in quarters("2023q1", "2025q4"):
         save_quarter(conn, q, [])
-    accepted = et(2026, 12, 7, 10, 0)
     n = 0
     for kind, count in counts.items():
+        prices = after[kind] if isinstance(after[kind], list) else [after[kind]]
         for _ in range(count):
             n += 1
-            ticker, owner = f"T{n}", str(1000 + n)
-            s = sighting(ticker, accepted=accepted)
+            ticker, owner, day = f"T{n}", str(1000 + n), 7 + (n - 1) % 5
+            s = sighting(ticker, accepted=et(2026, 12, day, 10, 0))
             save_sighting(conn, s)
-            save_bars(conn, [bar(ticker, et(2026, 12, 7, 9, 59), "1.00", "1.00"),
-                             bar(ticker, et(2026, 12, 7, 10, 1), "1.00", "1.00"),
-                             bar(ticker, et(2026, 12, 7, 10, 30), after[kind], after[kind])])
+            price = prices[(day - 7) % len(prices)]  # Tagesmittel unterscheiden sich
+            save_bars(conn, [bar(ticker, et(2026, 12, day, 9, 59), "1.00", "1.00"),
+                             bar(ticker, et(2026, 12, day, 10, 1), "1.00", "1.00"),
+                             bar(ticker, et(2026, 12, day, 10, 30), price, price)])
             if kind == "none":
                 continue
             months = (3, 3, 3) if kind == "routine" else (3, 6, 9)
@@ -607,19 +624,34 @@ def test_report_insider_type_section():
     assert "Cohen, Malloy & Pomorski" in text
 
 
+def _intervals(text: str) -> list[tuple[float, float]]:
+    import re
+
+    return [(float(a), float(b)) for a, b in re.findall(r"([+-]\d+\.\d+) % bis ([+-]\d+\.\d+) %", text)]
+
+
 def test_side_verdict_uses_only_opportunistic():
-    text = render_report(conn_with_typed_sightings({"routine": 30, "opp": 30},
-                                                   {"routine": "0.97", "opp": "1.03"}))
+    """Über fünf Handelstage gestreut, damit der Tages-Bootstrap ein echtes Intervall liefert."""
+    text = render_report(conn_with_typed_sightings(
+        {"routine": 30, "opp": 30},
+        {"routine": ["0.96", "0.97", "0.98"], "opp": ["1.02", "1.03", "1.05"]}))
     assert "**WEITER** für opportunistische Käufe: n = 30" in text
     assert "**VERWORFEN**: n = 60" in text
+    side = _intervals(text.split("## Insider-Typ")[1])[0]
+    assert side[0] < side[1] and side[0] > 1.0  # kein Punkt, ganz über der Hürde
 
 
 def test_main_verdict_unchanged_by_types():
-    conn = conn_with_typed_sightings({"opp": 2, "none": 1}, {"opp": "1.05", "none": "1.00"})
+    """Haupturteil über alle 45 Käufe (VERWORFEN), obwohl die opportunistischen allein WEITER wären."""
+    conn = conn_with_typed_sightings(
+        {"opp": 30, "routine": 15},
+        {"opp": ["1.02", "1.03", "1.04"], "routine": ["0.90", "0.92", "0.94"]})
     with_types = render_report(conn)
     with conn:
         conn.execute("DELETE FROM sighting_owners")
         conn.execute("DELETE FROM owner_lookups")
     without = render_report(conn)
     head = lambda t: t.split("## Zählungen")[0]
+    assert "**VERWORFEN**: n = 45" in head(with_types)
+    assert "**WEITER** für opportunistische Käufe: n = 30" in with_types
     assert head(with_types) == head(without)

@@ -21,6 +21,13 @@ DEFAULT_DB = Path("data/latency.sqlite")
 SEC_MAX_RATE = 10.0  # Abrufe pro Sekunde, Vorgabe der SEC
 FILING_INTERVAL = 0.2  # .txt-Abrufe: höchstens 5 pro Sekunde
 OWNER_INTERVAL = 0.5  # Eigentümer nachladen: höchstens 2 pro Sekunde
+# Poller-Grenze: neben owners (2/s) bleibt 1/s Reserve für Uhrprüfung und history.
+MAX_POLL_RATE = SEC_MAX_RATE - 1 / OWNER_INTERVAL - 1
+
+
+def poll_rate(workers: int, interval: float) -> float:
+    """Abrufe pro Sekunde des Pollers: Feed plus .txt-Abrufe."""
+    return workers / interval + 1 / FILING_INTERVAL
 
 
 def _poll(args: argparse.Namespace) -> None:
@@ -95,7 +102,7 @@ def _owners(args: argparse.Namespace) -> None:
     from finance_ai.latency import keepalive, owners
     from finance_ai.latency.sightings import connect
 
-    # Höchstens 2 Abrufe/s: Mit dem Poller (7/s) zusammen bleiben wir unter 10/s.
+    # Höchstens 2 Abrufe/s: Mit dem Poller (höchstens MAX_POLL_RATE = 7/s) bleiben 1/s Reserve unter 10/s.
     client = keepalive.KeepAliveClient(config.sec_user_agent(), timeout=10.0,
                                        min_interval=OWNER_INTERVAL, retries=1)
     conn = connect(args.db)
@@ -152,9 +159,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "poll" and (
         args.workers < 1 or args.interval <= 0
-        or args.workers / args.interval + 1 / FILING_INTERVAL > SEC_MAX_RATE - 2
+        or poll_rate(args.workers, args.interval) > MAX_POLL_RATE
     ):
-        parser.error("zu viele Abrufe pro Sekunde für die SEC (höchstens 10/s, wir halten 2 Abstand)")
+        parser.error("zu viele Abrufe pro Sekunde für die SEC (Poller höchstens 7/s: 10/s minus 2/s owners minus 1/s Reserve)")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args.handler(args)
 
