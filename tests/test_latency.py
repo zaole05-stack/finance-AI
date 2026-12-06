@@ -16,6 +16,18 @@ from finance_ai.data.sec_edgar import (
     parse_form4_index,
     parse_submission,
 )
+from finance_ai.core.storage import to_db_time
+from finance_ai.latency.analysis import (
+    Outcome,
+    Verdict,
+    backlog,
+    bootstrap_mean_ci,
+    hurdle,
+    in_session,
+    outcome,
+    render_report,
+    verdict,
+)
 from finance_ai.latency.minute_prices import (
     MINUTE,
     download_day,
@@ -290,3 +302,106 @@ def test_yahoo_returns_minute_bars_for_spy_last_trading_day():
     start = datetime.combine(day, datetime.min.time(), EASTERN).replace(hour=9, minute=30)
     bars = fetch_yahoo_minutes("SPY", start, start.replace(hour=16, minute=0))
     assert len(bars) > 300 and all(b.end - b.start == MINUTE for b in bars)
+
+
+# --- Aufgabe 4: Auswertung und Urteil -----------------------------------------------
+
+
+def test_outcome_uses_last_close_before_accept_and_first_open_after_seen():
+    s = sighting("X", accepted=et(2026, 11, 24, 10, 0, 30), seen=et(2026, 11, 24, 10, 0, 50))
+    bars = [bar("X", et(2026, 11, 24, 9, 59), "1.00", "1.00"),    # endet 10:00 → Kurs vorher 1.00
+            bar("X", et(2026, 11, 24, 10, 1), "1.02", "1.02"),    # erster Beginn ≥ seen → Einstieg
+            bar("X", et(2026, 11, 24, 10, 30), "1.05", "1.0302")]  # endet 10:31 = Einstieg + 30 min
+    o = outcome(s, bars)
+    assert o.before == Decimal("0.02") and o.after == Decimal("0.01")
+
+
+def test_outcome_exit_ignores_bars_after_horizon():
+    s = sighting("X", accepted=et(2026, 11, 24, 10, 0), seen=et(2026, 11, 24, 10, 0, 5))
+    bars = [bar("X", et(2026, 11, 24, 9, 59), "1", "1"), bar("X", et(2026, 11, 24, 10, 1), "1", "1"),
+            bar("X", et(2026, 11, 24, 10, 28), "1", "1.1"), bar("X", et(2026, 11, 24, 10, 31), "1", "9")]
+    assert outcome(s, bars).after == Decimal("0.1")
+
+
+def test_outcome_none_when_nearest_bar_is_stale():
+    s = sighting("X", accepted=et(2026, 11, 24, 10, 0), seen=et(2026, 11, 24, 10, 0, 5))
+    bars = [bar("X", et(2026, 11, 24, 9, 40), "1", "1"), bar("X", et(2026, 11, 24, 10, 1), "1", "1"),
+            bar("X", et(2026, 11, 24, 10, 30), "1", "1")]
+    assert outcome(s, bars) is None  # Kurs vorher 19 min alt
+
+
+def test_outcome_none_when_entry_bar_is_stale():
+    s = sighting("X", accepted=et(2026, 11, 24, 10, 0), seen=et(2026, 11, 24, 10, 0, 5))
+    bars = [bar("X", et(2026, 11, 24, 9, 59), "1", "1"), bar("X", et(2026, 11, 24, 10, 20), "1", "1"),
+            bar("X", et(2026, 11, 24, 10, 49), "1", "1")]
+    assert outcome(s, bars) is None  # erster Handel erst 15 min nach unserer Sichtung
+
+
+def test_in_session_excludes_after_close_and_late_afternoon():
+    assert not in_session(sighting("X", accepted=et(2026, 11, 24, 16, 5), seen=et(2026, 11, 24, 16, 5, 3)))
+    assert not in_session(sighting("X", accepted=et(2026, 11, 24, 15, 40), seen=et(2026, 11, 24, 15, 40, 3)))
+    assert not in_session(sighting("X", accepted=et(2026, 11, 24, 9, 20), seen=et(2026, 11, 24, 9, 31)))
+    assert not in_session(replace(sighting("X", accepted=et(2026, 11, 24, 10, 0)), accepted_at=None))
+    assert in_session(sighting("X", accepted=et(2026, 11, 24, 10, 0), seen=et(2026, 11, 24, 10, 0, 3)))
+
+
+def outcomes_with_after(values: list[float], days: int) -> list[Outcome]:
+    return [
+        Outcome(sighting("X", accepted=et(2026, 11, 2 + i % days, 10, 0), accession=f"A{i}"),
+                Decimal(0), Decimal(str(v)))
+        for i, v in enumerate(values)
+    ]
+
+
+def test_verdict_rules():
+    h = Decimal("0.01")
+    assert verdict(outcomes_with_after([0.03] * 29, days=10), h) == (Verdict.OFFEN, None)  # n < 30
+    assert verdict(outcomes_with_after([0.03] * 40, days=10), h)[0] is Verdict.WEITER
+    assert verdict(outcomes_with_after([0.0] * 40, days=10), h)[0] is Verdict.VERWORFEN
+    assert verdict(outcomes_with_after([0.0, 0.03] * 20, days=10), h)[0] is Verdict.OFFEN
+
+
+def test_hurdle_is_twice_the_slippage():
+    assert hurdle() == Decimal("0.010")
+
+
+def test_bootstrap_is_reproducible_and_draws_whole_days():
+    by_day = {date(2026, 11, d): [float(d)] * 3 for d in range(2, 12)}
+    assert bootstrap_mean_ci(by_day) == bootstrap_mean_ci(by_day)
+    lo, hi = bootstrap_mean_ci(by_day)
+    assert 2 <= lo < hi <= 11
+
+
+def conn_with_mixed_sightings():
+    conn = connect()
+    conn.execute("INSERT INTO runs VALUES (?, ?)", (to_db_time(et(2026, 11, 24, 9, 25)), 0.2))
+    conn.execute("INSERT INTO gaps VALUES (?, ?)", (to_db_time(et(2026, 11, 24, 12, 0)), 40))
+    backlog = sighting("OLD", accepted=et(2026, 11, 23, 18, 0), seen=et(2026, 11, 24, 9, 25, 2))
+    for s in (backlog,
+              sighting("GOOD", accepted=et(2026, 11, 24, 10, 0), seen=et(2026, 11, 24, 10, 0, 5)),
+              sighting("NOBARS", accepted=et(2026, 11, 24, 11, 0), seen=et(2026, 11, 24, 11, 0, 5)),
+              sighting("LATE", accepted=et(2026, 11, 24, 17, 0), seen=et(2026, 11, 24, 17, 0, 5)),
+              sighting("SMALL", accepted=et(2026, 11, 24, 10, 0), passes_rules=False),
+              replace(sighting("ERR", accepted=et(2026, 11, 24, 10, 0)), accepted_at=None,
+                      ticker=None, is_p_buy=False, passes_rules=False, error="404")):
+        save_sighting(conn, s)
+    save_bars(conn, [bar("GOOD", et(2026, 11, 24, 9, 59), "1.00", "1.00"),
+                     bar("GOOD", et(2026, 11, 24, 10, 1), "1.02", "1.02"),
+                     bar("GOOD", et(2026, 11, 24, 10, 30), "1.0302", "1.0302")])
+    return conn
+
+
+def test_backlog_is_the_first_poll_of_each_run():
+    assert {s.ticker for s in backlog(conn_with_mixed_sightings())} == {"OLD"}
+
+
+def test_report_counts_every_group():
+    text = render_report(conn_with_mixed_sightings())
+    for label in ("Messgruppe", "ohne Kurs", "außerhalb der Handelszeit", "Rückstand beim Start",
+                  "Lücken im Feed", "Abruffehler", "seen_at − accepted_at", "Uhr", "Urteil"):
+        assert label in text, label
+    assert "| Messgruppe mit Kurs | 1 |" in text
+    assert "| Messgruppe ohne Kurs | 1 |" in text
+    assert "| außerhalb der Handelszeit | 1 |" in text  # LATE
+    assert "| Rückstand beim Start | 1 |" in text  # OLD, erster Abruf des Laufs
+    assert "OFFEN" in text  # n = 1 < 30

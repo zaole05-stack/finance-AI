@@ -2,6 +2,7 @@
 
     python -m finance_ai.latency poll   [--interval 1.0] [--db data/latency.sqlite]
     python -m finance_ai.latency prices [--day YYYY-MM-DD] [--db data/latency.sqlite]
+    python -m finance_ai.latency report [--db data/latency.sqlite] [--out docs/LATENZ-MESSUNG.md]
 """
 
 from __future__ import annotations
@@ -54,6 +55,19 @@ def _prices(args: argparse.Namespace) -> None:
     print(f"{len(result)} Ticker für {day}")
 
 
+def _report(args: argparse.Namespace) -> None:
+    from finance_ai.latency.analysis import render_report
+    from finance_ai.latency.sightings import connect
+
+    conn = connect(args.db)
+    try:
+        text = render_report(conn)
+    finally:
+        conn.close()
+    args.out.write_text(text, encoding="utf-8")
+    print(f"Bericht geschrieben: {args.out}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m finance_ai.latency")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -65,6 +79,10 @@ def main(argv: list[str] | None = None) -> None:
     prices.add_argument("--day", type=date.fromisoformat, default=None, help="Standard: heute (ET)")
     prices.add_argument("--db", type=Path, default=DEFAULT_DB)
     prices.set_defaults(handler=_prices)
+    report = sub.add_parser("report", help="Bericht mit vorab festgelegtem Urteil schreiben")
+    report.add_argument("--db", type=Path, default=DEFAULT_DB)
+    report.add_argument("--out", type=Path, default=Path("docs/LATENZ-MESSUNG.md"))
+    report.set_defaults(handler=_report)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args.handler(args)
