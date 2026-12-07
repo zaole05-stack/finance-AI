@@ -97,3 +97,6 @@ Rechner und Netz müssen während `poll` durchlaufen, Energiesparmodus aus.
 `poll` prüft beim Start die Uhr gegen die SEC und bricht ab, wenn sie mehr als
 2 s abweicht (vorher `w32tm /resync` als Administrator hilft). Zwei Threads
 fragen versetzt ab, zusammen alle 0,5 s; hängende Abrufe brechen nach 2 s ab. Die Daten liegen in `data/latency.sqlite` (nicht committet).
+Der Bericht zeigt je Tag die Fehlerquote der Abrufe und markiert gestörte Tage
+(über 5 % Fehler oder über 5 min blind). Das Urteil zählt trotzdem alle Tage;
+das Urteil ohne gestörte Tage ist nur eine Nebenangabe.
