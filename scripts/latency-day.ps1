@@ -3,11 +3,12 @@
 # Montag bis Freitag. Wartet selbst auf 09:25 ET, damit die verschobenen Sommerzeiten
 # in den USA und in Europa keine Rolle spielen.
 #
-#   poll   09:25 bis 16:05 ET, bei Abbruch neu gestartet
+#   poll   09:25 bis 16:05 ET, nach jedem Abbruch neu gestartet (Uhr vorher gestellt)
 #   prices ab 16:12 ET (Yahoo hat Minutenkurse nur kurz)
 #   owners danach
 #
 # Protokoll: data\logs\latency-JJJJ-MM-TT.log
+# Exitcode 1, wenn poll nicht bis zum Ende lief: Die Aufgabenplanung zeigt den Tag dann als Fehler.
 #
 # Test ohne Warten, auf einer anderen Datenbank:
 #   powershell -File scripts\latency-day.ps1 -NoWait -Until 12:34 -Db C:\temp\probe.sqlite
@@ -15,20 +16,23 @@
 param(
     [string]$Until = '16:05',
     [switch]$NoWait,
-    [string]$Db = ''
+    [string]$Db = '',
+    [string]$Python = '',      # nur für Tests: Ersatz für .venv\Scripts\python.exe
+    [string]$LogDir = '',      # nur für Tests: Ersatz für data\logs
+    [int]$RetrySeconds = 60
 )
 
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
-$py = Join-Path $repo '.venv\Scripts\python.exe'
+$py = if ($Python) { $Python } else { Join-Path $repo '.venv\Scripts\python.exe' }
 $env:PYTHONUTF8 = '1'
 $dbArgs = if ($Db) { "--db `"$Db`"" } else { '' }
 
 $eastern = [TimeZoneInfo]::FindSystemTimeZoneById('Eastern Standard Time')
 function Get-Eastern { [TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $eastern) }
 
-$logDir = Join-Path $repo 'data\logs'
+$logDir = if ($LogDir) { $LogDir } else { Join-Path $repo 'data\logs' }
 New-Item -ItemType Directory -Force $logDir | Out-Null
 $log = Join-Path $logDir ('latency-{0:yyyy-MM-dd}.log' -f (Get-Eastern))
 function Write-Log([string]$text) {
@@ -60,26 +64,32 @@ if (-not $NoWait -and ($weekday -eq 'Saturday' -or $weekday -eq 'Sunday')) {
 Write-Log 'Start, warte auf 09:25 ET'
 Wait-Eastern '09:25'
 
-# Uhr stellen. Klappt nur mit Administratorrechten; sonst prüft poll die Abweichung selbst.
-$sync = (cmd /c 'w32tm /resync 2>&1' | Out-String).Trim()
-Write-Log "w32tm /resync: $sync"
-
+# Bis --until immer wieder starten: Ein Netzausfall oder eine falsche Uhr beim Start
+# kostet so nur Minuten, nicht den Tag. Vor jedem Start die Uhr stellen (braucht
+# Administratorrechte, siehe register-latency-task.ps1); poll bricht bei zu großer Abweichung ab.
 $stopAt = [TimeSpan]::Parse($Until)
-$failures = 0
-while ((Get-Eastern).TimeOfDay -lt $stopAt -and $failures -lt 5) {
-    Write-Log "poll bis $Until ET"
+$pollOk = $false
+$attempt = 0
+while ((Get-Eastern).TimeOfDay -lt $stopAt) {
+    $attempt++
+    $sync = (cmd /c 'w32tm /resync 2>&1' | Out-String).Trim()
+    Write-Log "w32tm /resync: $sync"
+    Write-Log "poll bis $Until ET (Versuch $attempt)"
     $code = Invoke-Latency "poll --until $Until $dbArgs"
-    if ((Get-Eastern).TimeOfDay -lt $stopAt) {
-        $failures++
-        Write-Log "poll vorzeitig beendet (Code $code), Neustart $failures von 5 in 30 s"
-        Start-Sleep -Seconds 30
+    if ((Get-Eastern).TimeOfDay -ge $stopAt) {
+        $pollOk = ($code -eq 0)
+        break
     }
+    Write-Log "poll vorzeitig beendet (Code $code), neuer Versuch in $RetrySeconds s"
+    Start-Sleep -Seconds $RetrySeconds
 }
+if ($attempt -eq 0) { Write-Log 'zu spät gestartet, poll lief heute nicht' }
 
 Wait-Eastern '16:12'
 Write-Log 'prices'
 Invoke-Latency "prices $dbArgs" | Out-Null
 Write-Log 'owners'
 Invoke-Latency "owners $dbArgs" | Out-Null
-Write-Log 'Ende'
+Write-Log ('Ende, poll ' + $(if ($pollOk) { 'vollständig' } else { 'NICHT vollständig' }))
 [FinanceAI.Power]::SetThreadExecutionState([uint32]'0x80000000') | Out-Null  # zurück auf normal
+exit $(if ($pollOk) { 0 } else { 1 })
