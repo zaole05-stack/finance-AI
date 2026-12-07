@@ -525,6 +525,25 @@ opportunistische Insider aufgeteilt, mit einem Nebenurteil für die
 opportunistischen Käufe nach denselben Regeln. Das Urteil oben bleibt
 unverändert und hat Vorrang.
 
+## Nachtrag 07.12.2026: gestörte Tage
+
+Festgelegt nach dem ersten Messtag, der viele abgebrochene Abrufe hatte,
+und bevor irgendein Kursergebnis angesehen wurde (es gab noch keins).
+
+- Ein Handelstag (ET) gilt als **gestört**, wenn mehr als 5 % seiner Abrufe
+  scheitern oder wir zusammen mehr als 300 s blind waren. Blind heißt: mehr
+  als 10 s zwischen den Enden zweier erfolgreicher Abrufe desselben Laufs.
+  Die Pause zählt für den Tag des späteren Abrufs. Zwischen zwei Läufen zählt
+  keine Pause; die Meldungen nach einem Neustart fallen ohnehin in den
+  Rückstand beim Start.
+- **Das Urteil oben bleibt unverändert und zählt alle Tage.** Ausfälle sind
+  echte Kosten unseres Aufbaus; sie herauszurechnen würde das Ergebnis schönen.
+- Der Bericht zeigt je Tag Abrufe, Fehlerquote, Blindzeit und längste Pause,
+  dazu das Urteil nur über die Sichtungen ungestörter Tage (Tag von `seen_at`)
+  als Nebenangabe. Es entscheidet nichts. Weicht es vom Haupturteil ab, heißt
+  das: Die Technik verzerrt die Messung, und sie wird vor einer Wiederholung
+  verbessert.
+
 ## Nicht Teil dieses Plans
 
 - Die Zeit des LLM und der Order-Ausführung. Erst sinnvoll, wenn das Urteil
