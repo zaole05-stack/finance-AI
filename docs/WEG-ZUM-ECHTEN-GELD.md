@@ -223,13 +223,27 @@ Arbeit, nicht für Geld.
 | Stufe | Inhalt | Stand |
 |---|---|---|
 | 0 | Latenz-Messung: Bleibt nach einer Form-4-Meldung in 30 Minuten eine Bewegung über 1 % Kosten? ([Plan](plans/2026-12-06-latenz-messung.md)) | läuft seit 07.12.2026 als Windows-Aufgabe, Urteil etwa Anfang Januar 2027 |
-| N | Nachrichten und Social Media: Studienbeleg suchen, was die KI sieht, das der Markt in den ersten Minuten noch nicht eingepreist hat (Hürde 1 unten) | offen, läuft parallel zu Stufe 0 |
+| N | Nachrichten und Social Media: Studienbeleg suchen, was die KI sieht, das der Markt in den ersten Minuten noch nicht eingepreist hat (Hürde 1 unten) | **verworfen am 07.12.2026**, Begründung in der [Studienlage](plans/2026-12-07-stufe-n-studienlage.md) |
 | 1 und 2 | Schnellere Quellen, Server in den USA | nur wenn Stufe 0 WEITER ergibt |
-| 3 | Hürden 2 bis 4 unten: Testlauf, Backtest mit Minutenkursen, eigenes Budget | nur wenn Stufe 0 oder N einen Vorteil belegt |
+| 3 | Hürden 2 bis 4 unten: Testlauf, Backtest mit Minutenkursen, eigenes Budget | nur wenn Stufe 0 einen Vorteil belegt |
 
-Ergibt Stufe 0 VERWORFEN, ist Day Trading auf Form-4-Tempo erledigt. Stufe N
-bleibt davon unberührt. Ergeben beide nichts, endet der Modus hier, mit
-Begründung in diesem Abschnitt.
+**Stufe N verworfen:** Keine Studie belegt einen Vorteil aus Nachrichten oder
+Social Media, der nach 1 % Kosten für uns übrig bleibt. Die stärkste Studie
+für die Idee (Lopez-Lira & Tang, Arbeitspapier University of Florida, arXiv
+2304.07619) findet in den ersten 15 Minuten nach einer Meldung keinen
+messbaren Ertrag mehr. Das spätere Nachlaufen am selben Tag beträgt im Mittel
+0,50 % pro Meldung, die halbe Hürde, und schrumpft, seit LLMs verbreitet sind.
+Wo es bei Small Caps größer ist, kommt es vor allem nach schlechten
+Nachrichten, die wir ohne Leerverkauf nicht nutzen können. Die
+Kostenrechnungen dieser Studie stehen in ihrem Online-Anhang; der Anhang ist
+nur zusammengefasst, nicht im Wortlaut geprüft. Die anderen Studien sind nur
+im Abstract geprüft. Wiederaufnahme nur, wenn eine Studie aus einer
+Fachzeitschrift oder von einer Universität einen Ertrag zeigt, der nach
+mindestens 0,5 % Kosten pro Kauf und Verkauf bleibt: Einstieg frühestens 1
+Minute nach der Meldung, nur Käufe, Daten aus der Zeit nach 2023.
+
+Day Trading hängt damit nur noch an Stufe 0. Ergibt sie VERWORFEN, endet der
+Modus hier, mit Begründung in diesem Abschnitt.
 
 Bevor er Geld bekommt, muss er dieselben Hürden nehmen wie der langfristige
 Modus:
@@ -255,7 +269,12 @@ das KONZEPT hält fest, dass Nachrichten in Sekunden eingepreist werden.
 
 Ein Teil der Idee lässt sich schon im langfristigen Modus prüfen: Die KI liest
 während der Haltedauer laufend Nachrichten zur Firma und verkauft früher, wenn
-etwas Schlechtes passiert. Auch das braucht vorher einen Studienbeleg.
+etwas Schlechtes passiert. Auch das braucht vorher einen Studienbeleg. Die
+Studienlage zu Stufe N liefert einen ersten: Nach schlechten Nachrichten
+laufen die Kurse kleiner Firmen tagelang weiter nach (Jiang, Li & Wang,
+*Journal of Financial Economics*, 2021; Ke, Kelly & Xiu, NBER-Arbeitspapier
+2019). Ein Verkauf zahlt nur eine Seite der Kosten. Das wäre eine eigene Regel
+mit eigenem, vorab festgelegtem Urteil.
 
 ## Was sich im KONZEPT ändert
 
