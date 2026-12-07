@@ -46,10 +46,21 @@ uns ankommen und wie sich der Kurs danach bewegt. Das Urteil (WEITER,
 VERWORFEN oder OFFEN) ist vorab festgelegt:
 [Plan](docs/plans/2026-12-06-latenz-messung.md).
 
-An jedem Handelstag von 09:25 bis 16:05 ET (15:25–22:05 MEZ):
+**Automatisch:** Die Windows-Aufgabe „finance-AI Latenz-Messung“ erledigt den
+ganzen Tag. Einrichten in einer PowerShell, die als Administrator läuft, mit
+`scripts\register-latency-task.ps1`: Die Aufgabe läuft mit höchsten Rechten,
+damit sie vor jedem `poll` die Uhr stellen kann (`w32tm /resync`). Sie startet
+Montag bis Freitag um 14:00, wartet auf 09:25 ET und lässt `poll` bis 16:05 ET
+laufen. Bricht `poll` ab, startet sie es nach 60 s neu, bis 16:05 ET. Danach
+folgen `prices` und `owners`. Der Rechner bleibt dabei wach, muss aber
+eingeschaltet, angemeldet und am Netz sein. Protokoll:
+`data\logs\latency-JJJJ-MM-TT.log`. Lief `poll` nicht bis zum Ende, endet die
+Aufgabe mit Ergebnis 1 (in der Aufgabenplanung als „Letztes Ergebnis“ sichtbar).
+
+Von Hand, an jedem Handelstag von 09:25 bis 16:05 ET (15:25–22:05 MEZ):
 
 ```powershell
-.venv\Scripts\python -m finance_ai.latency poll
+.venv\Scripts\python -m finance_ai.latency poll --until 16:05
 ```
 
 Nach 16:10 ET am selben Tag (Yahoo hat Minutenkurse nur für kurze Zeit):

@@ -206,7 +206,7 @@ Quellen: [Trading 212 API-Doku](https://docs.trading212.com/api.md),
 [Alpaca Europe Kontoeröffnung](https://docs.alpaca.markets/eu/docs/account-opening),
 [Business Wire zu Alpaca Europe](https://www.businesswire.com/news/home/20260421441080/en/Alpaca-Expands-into-Europe-with-WealthKernel-Acquisition-and-Launch-of-European-Equities-Trading)
 
-### 8. Vorgemerkt: zwei Modi, langfristig und Day Trading
+### 8. Zwei Modi: langfristig und Day Trading
 
 Die KI-Strategie soll langfristig **zwei Modi** haben:
 
@@ -215,8 +215,24 @@ Die KI-Strategie soll langfristig **zwei Modi** haben:
 - **Day Trading:** Die KI wertet laufend Nachrichten und Social Media aus und
   handelt innerhalb eines Tages.
 
-Der Day-Trading-Modus ist eine **Idee, kein Beschluss**. Bevor er Geld
-bekommt, muss er dieselben Hürden nehmen wie der langfristige Modus:
+**Beschluss vom 07.12.2026:** Der Day-Trading-Modus wird aktiv verfolgt, in
+Stufen. Jede Stufe hat ein Urteil, das vor ihren Daten feststeht. Erst das
+Urteil entscheidet, ob die nächste Stufe beginnt. Der Beschluss gilt für die
+Arbeit, nicht für Geld.
+
+| Stufe | Inhalt | Stand |
+|---|---|---|
+| 0 | Latenz-Messung: Bleibt nach einer Form-4-Meldung in 30 Minuten eine Bewegung über 1 % Kosten? ([Plan](plans/2026-12-06-latenz-messung.md)) | läuft seit 07.12.2026 als Windows-Aufgabe, Urteil etwa Anfang Januar 2027 |
+| N | Nachrichten und Social Media: Studienbeleg suchen, was die KI sieht, das der Markt in den ersten Minuten noch nicht eingepreist hat (Hürde 1 unten) | offen, läuft parallel zu Stufe 0 |
+| 1 und 2 | Schnellere Quellen, Server in den USA | nur wenn Stufe 0 WEITER ergibt |
+| 3 | Hürden 2 bis 4 unten: Testlauf, Backtest mit Minutenkursen, eigenes Budget | nur wenn Stufe 0 oder N einen Vorteil belegt |
+
+Ergibt Stufe 0 VERWORFEN, ist Day Trading auf Form-4-Tempo erledigt. Stufe N
+bleibt davon unberührt. Ergeben beide nichts, endet der Modus hier, mit
+Begründung in diesem Abschnitt.
+
+Bevor er Geld bekommt, muss er dieselben Hürden nehmen wie der langfristige
+Modus:
 
 1. **Begründung:** Was sieht die KI, das der Markt in den ersten Minuten noch
    nicht eingepreist hat? Mit Beleg aus einer Studie, wie bei jeder Regel.
