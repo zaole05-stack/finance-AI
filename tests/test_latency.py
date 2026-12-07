@@ -594,6 +594,23 @@ def test_poll_days_count_no_pause_overnight_between_runs():
     assert [d.blind_s for d in poll_days(conn)] == [0, 0]
 
 
+def test_poll_days_measure_pause_from_last_completion_with_overlapping_threads():
+    """Zwei Threads: Ein früh gestarteter, langsamer Abruf endet nach einem späteren."""
+    from finance_ai.latency.analysis import poll_days
+
+    conn = connect()
+    start = et(2026, 12, 7, 9, 25)
+    with conn:
+        conn.execute("INSERT INTO runs VALUES (?, ?)", (to_db_time(start), 0.1))
+        conn.executemany("INSERT INTO polls VALUES (?, ?, ?, ?)", [
+            (to_db_time(start + timedelta(seconds=t)), d, "ok", 0)
+            for t, d in [(0, 1.9), (0.5, 0.1), (11.7, 0.1)]  # Enden 1,9 / 0,6 / 11,8
+        ])
+    (day,) = poll_days(conn)
+    assert day.longest_pause_s == pytest.approx(9.9)  # 11,8 − 1,9, nicht 11,8 − 0,6
+    assert day.blind_s == 0
+
+
 def test_report_lists_poll_days_and_side_verdict_without_disturbed_days():
     """Das Haupturteil zählt alle Tage; ohne gestörte Tage nur als Nebenangabe."""
     conn = conn_with_mixed_sightings()  # GOOD am 24.11. in der Messgruppe

@@ -7,6 +7,7 @@ Die Regeln stehen in docs/plans/2026-12-06-latenz-messung.md, Abschnitt
 from __future__ import annotations
 
 import random
+from bisect import bisect_right
 import sqlite3
 import statistics
 from collections import Counter, defaultdict
@@ -191,20 +192,25 @@ class PollDay:
 
 
 def _ok_pauses(conn: sqlite3.Connection) -> list[tuple[datetime, float]]:
-    """Pausen zwischen den Enden erfolgreicher Abrufe, je mit dem späteren Abruf.
+    """Pausen zwischen aufeinanderfolgenden Enden erfolgreicher Abrufe, je mit dem späteren Ende.
 
-    Nur innerhalb eines Laufs: Über Nacht und zwischen Neustarts zählt keine
-    Pause, die Meldungen danach landen ohnehin im Rückstand beim Start.
+    Sortiert nach dem Ende, weil zwei Threads überlappen: Ein früh gestarteter,
+    langsamer Abruf kann nach einem später gestarteten enden. Zum Lauf gehört
+    ein Abruf nach seinem Beginn. Nur innerhalb eines Laufs: Über Nacht und
+    zwischen Neustarts zählt keine Pause, die Meldungen danach landen ohnehin
+    im Rückstand beim Start.
     """
     starts = sorted(from_db_time(r[0]) for r in conn.execute("SELECT started_at FROM runs"))
-    done = sorted((from_db_time(s), from_db_time(s) + timedelta(seconds=d)) for s, d in
-                  conn.execute("SELECT started_at, duration_s FROM polls WHERE status = 'ok'"))
+    ends: defaultdict[int, list[datetime]] = defaultdict(list)
+    for s, d in conn.execute("SELECT started_at, duration_s FROM polls WHERE status = 'ok'"):
+        start = from_db_time(s)
+        run = bisect_right(starts, start) - 1
+        if run >= 0:
+            ends[run].append(start + timedelta(seconds=d))
     pauses = []
-    for i, run_start in enumerate(starts):
-        run_end = starts[i + 1] if i + 1 < len(starts) else None
-        ends = [(s, e) for s, e in done if s >= run_start and (run_end is None or s < run_end)]
-        pauses += [(b_start, (b_end - a_end).total_seconds())
-                   for (_, a_end), (b_start, b_end) in zip(ends, ends[1:])]
+    for run_ends in ends.values():
+        run_ends.sort()
+        pauses += [(b, (b - a).total_seconds()) for a, b in zip(run_ends, run_ends[1:])]
     return pauses
 
 
@@ -226,7 +232,7 @@ def poll_days(conn: sqlite3.Connection) -> list[PollDay]:
     return [PollDay(d, polls[d], failed[d], longest[d], blind[d]) for d in sorted(polls)]
 
 
-def _polls(conn: sqlite3.Connection) -> str:
+def _polls(conn: sqlite3.Connection, days: list[PollDay]) -> str:
     """Abrufe des Feeds: Dauer, Fehler und längste Pause ohne erfolgreichen Abruf.
 
     Die Pause zählt nur innerhalb eines Laufs, nicht über Nacht.
@@ -236,10 +242,10 @@ def _polls(conn: sqlite3.Connection) -> str:
     failures = Counter(status.split(":")[0] for _, _, status in rows if status != "ok")
     failed = sum(failures.values())
     detail = f" ({', '.join(f'{k} {v}' for k, v in failures.most_common())})" if failed else ""
-    longest = max([p for _, p in _ok_pauses(conn)], default=0.0)
-    days = "\n".join(
+    longest = max([d.longest_pause_s for d in days], default=0.0)
+    day_rows = "\n".join(
         f"| {d.day} | {d.polls} | {d.failed} ({100 * d.failed / d.polls:.1f} %) | {d.blind_s:.0f} s | {d.longest_pause_s:.1f} s | {'ja' if d.disturbed else 'nein'} |"
-        for d in poll_days(conn))
+        for d in days)
     return f"""| Kennzahl | Wert |
 |---|---|
 | Abrufe | {len(rows)} |
@@ -255,7 +261,7 @@ Gestört ist ein Tag mit mehr als {100 * MAX_FAIL_SHARE:.0f} % fehlgeschlagenen 
 
 | Tag (ET) | Abrufe | fehlgeschlagen | blind | längste Pause | gestört |
 |---|---|---|---|---|---|
-{days}"""
+{day_rows}"""
 
 
 def _insider_types(conn: sqlite3.Connection, results: list[Outcome], h: Decimal) -> str:
@@ -347,7 +353,7 @@ die Werte sind also auf ±1 s genau. Uhr gegen SEC: {clock}.
 Ein Abruf, der länger als der Timeout hängt, wird abgebrochen und zählt als
 fehlgeschlagen. Lange Pausen zeigen, wann wir blind waren.
 
-{_polls(conn)}
+{_polls(conn, days)}
 
 ## Kursbewegung
 
