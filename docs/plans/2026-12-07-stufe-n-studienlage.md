@@ -12,7 +12,8 @@ kein Leerverkauf).
 
 ## Fazit
 
-**Stufe N verwerfen.** Keine Studie belegt einen Vorteil, der nach 1 % Kosten
+**Stufe N verwerfen** (Empfehlung vom 07.12.2026; seit 09.12.2026 auf
+„zurückgestellt“ gesetzt, siehe Nachtrag unten). Keine Studie belegt einen Vorteil, der nach 1 % Kosten
 für einen Privatanleger ohne Kolokation übrig bleibt. Der stärkste Befund für
 die Idee (Lopez-Lira & Tang) zeigt selbst:
 
@@ -114,3 +115,35 @@ Beide zeigen in dieselbe Richtung wie die Gegenbelege oben.
 In der Tabelle der Stufen bei N: „verworfen am 07.12.2026, Begründung in
 [Studienlage](plans/2026-12-07-stufe-n-studienlage.md)“. Day Trading hängt
 danach nur noch an Stufe 0.
+
+## Nachtrag vom 09.12.2026: erneute Suche, Status „zurückgestellt“
+
+**Anlass:** Einwand, die Studien seien veraltet, weil Social Media immer
+wichtiger wird. **Beschluss:** Stufe N wird nicht verworfen, sondern
+zurückgestellt. Die Idee bleibt im Plan, gearbeitet wird erst, wenn eine
+Studie das Kriterium für die Wiederaufnahme oben erfüllt. Wiedervorlage:
+Studiensuche jedes Quartal, die nächste im März 2027.
+
+**Suche:** drei Abfragen im Forschungsindex (vor allem arXiv), Arbeiten ab
+Mitte 2023, zu Social Media, Ertrag im Tagesverlauf, Kosten und Small Caps.
+Die allgemeine Websuche fiel aus; Fachzeitschriften (JF, RFS, JFE) sind nur
+über ihre arXiv-Fassungen erfasst.
+
+**Ergebnis:** Keine Arbeit erfüllt das Kriterium.
+
+| Arbeit | Befund | Warum sie nicht zählt |
+|---|---|---|
+| Lis, Ślepaczuk & Sakowski, *Overreaction as an indicator for momentum in algorithmic trading: A Case of AAPL stocks*, Univ. Warschau, arXiv 2602.18912 (02/2026) | Emotionen aus Twitter sagen Kursübertreibungen im 1- bis 15-Minuten-Takt voraus, Kosten im Backtest eingerechnet; treibend sind Angst und Traurigkeit | Daten 01/2019–06/2022 (vor 2023), nur Apple statt Small Caps, Long und Short. Methodenteil im Volltext gelesen, Ergebnistabellen nicht |
+| Goyal, Phadke, Sharma & Qin, arXiv 2508.02089 (2025) | Stimmung und Kommentarvolumen auf r/wallstreetbets sagen den Folgetag voraus, 2020–2023 | Horizont Folgetag; Vergleich nur mit Buy-and-Hold, Kosten nicht erkennbar; keine Universität erkennbar |
+| Gu, Hirshleifer, Teoh & Wu, *GIFfluence*, arXiv 2512.20027 (2025) | Marktweite Stimmung aus GIF-Posts sagt den Ertrag bis 4 Wochen **negativ** voraus | Marktindex, Horizont Wochen; stützt eher die Gegenbelege (Übertreibung, später korrigiert) |
+| Vamossy, arXiv 2512.00280 und 2404.03792 | StockTwits: Emotionen sagen den Tagesertrag voraus, stärker bei geringer Liquidität; Horizont-Gruppen ergeben 0,43 % Alpha pro Monat | Daten bis 2021, Tages- bis Monatshorizont, Long-Short |
+| Kilian & Kleffmann, arXiv 2607.24072 (2026) | LLM-Stimmung zu Meme-Aktien auf r/wallstreetbets ergibt keine stabile Vorhersage | Gegenbeleg |
+| Zhou u. a., arXiv 2504.10078 (2025) | Die meisten StockTwits-Posts sind für Trading wenig wert; nur wenige „Experten“ helfen, sie decken etwa 4 % der Aktien-Tage ab | Tageshorizont |
+| Ardia, Aymard & Cenesizoglu, arXiv 2403.17095 (2024) | Kein Social Media: Order-Ungleichgewicht von Privatanlegern verliert 2016–2021 seine Vorhersagekraft | Stützt, dass solche Effekte in neueren Daten schwinden |
+
+Außer Lis, Ślepaczuk & Sakowski nur Abstracts geprüft.
+
+**Folge für die These:** Die neueren Arbeiten zeigen Wirkung über Tage bis
+Wochen, oft als spätere Korrektur einer Übertreibung, und schwächere Effekte
+in neueren Daten. Für den Minutenbereich bei Small Caps, nur auf der
+Kaufseite und nach Kosten, gibt es weiterhin keinen Beleg.

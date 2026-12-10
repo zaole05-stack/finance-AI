@@ -166,6 +166,15 @@ Währungshandel (D) läuft getrennt vom Aktien-Testlauf. Das Haupt-Portfolio,
 Änderungen an `core/` oder `decision/` (etwa Devisenpaare in `Signal`), gilt
 Regel 1: Meldung an A.
 
+Day Trading ist ein eigener Gewinnbereich, kein Experte des Haupt-Portfolios.
+Es bekommt ein eigenes Portfolio, eine eigene Bewertung und ein eigenes Budget
+und darf den langfristigen Modus nicht gefährden. Zuständig ist vorerst A, der
+Code liegt in `latency/`. Ob es weitergeht, entscheidet das Urteil von Stufe 0
+(Latenz-Messung, etwa Anfang Januar 2027). Stufe N (Nachrichten und Social
+Media) ist zurückgestellt, mit einer Studiensuche jedes Quartal. Eine eigene
+Struktur und eine eigene Person kommen frühestens nach WEITER. Stufen, Hürden und Beschlüsse:
+[WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md), Abschnitt 8.
+
 Zwischenstand von A (Beschlüsse und offene Fragen zu Testlauf, Datenmodell und
 Betrieb): [BEREICH-A.md](BEREICH-A.md).
 
