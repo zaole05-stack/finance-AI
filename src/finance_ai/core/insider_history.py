@@ -27,7 +27,8 @@ Test in tests/test_core_insider_history.py prüft, dass beide übereinstimmen.
 **Grenze:** Fehlt in der Tabelle ein Quartal, erkennt diese Funktion das nicht.
 Ein Routine-Händler kann dann als opportunistisch erscheinen. Deshalb wird die
 Historie vor dem Teststart vollständig geladen (Beschluss 14). Die Parameter
-(`ROUTINE_YEARS`, `OPEN_MARKET_CODES`) stehen im eingefrorenen Regelwerk.
+(`ROUTINE_YEARS`, `OPEN_MARKET_CODES`) stehen im eingefrorenen Regelwerk
+(decision/regelwerk.py).
 """
 
 from __future__ import annotations
