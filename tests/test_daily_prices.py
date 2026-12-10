@@ -217,6 +217,44 @@ def dp_reason(name):
     return VanishReason[name]
 
 
+class _Answers:
+    """Antworten von Yahoo in Reihenfolge, ohne Netz und ohne Wartezeit."""
+
+    def __init__(self, monkeypatch, *frames):
+        self.frames = list(frames)
+        self.calls = 0
+        monkeypatch.setattr(dp, "_yahoo_frame", self)
+        monkeypatch.setattr(dp.clock, "sleep", lambda seconds: None)
+
+    def __call__(self, ticker):
+        self.calls += 1
+        return self.frames.pop(0)
+
+
+def test_empty_answer_is_asked_again(monkeypatch):
+    """yfinance meldet eine Zeitüberschreitung als leere Tabelle, nicht als Fehler."""
+    yahoo = _Answers(monkeypatch, frame([]), SPLIT)
+
+    bars = dp.fetch_yahoo_daily("AAPL")
+
+    assert bars == dp.bars_from_frame(SPLIT)
+    assert yahoo.calls == 2
+
+
+def test_two_empty_answers_mean_no_prices(monkeypatch):
+    yahoo = _Answers(monkeypatch, frame([]), frame([]))
+
+    assert dp.fetch_yahoo_daily("LEHMQ") == []
+    assert yahoo.calls == 2
+
+
+def test_prices_on_the_first_answer_need_no_second_call(monkeypatch):
+    yahoo = _Answers(monkeypatch, SPLIT)
+
+    assert dp.fetch_yahoo_daily("AAPL") == dp.bars_from_frame(SPLIT)
+    assert yahoo.calls == 1
+
+
 @pytest.mark.network
 def test_live_yahoo_daily():
     # IWM (Russell-2000-ETF) gibt es seit 2000. Nicht DBD: Nach der Insolvenz

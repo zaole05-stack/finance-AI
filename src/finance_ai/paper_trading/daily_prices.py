@@ -112,16 +112,30 @@ def bars_from_frame(frame) -> list[DailyBar]:
     return bars
 
 
-def fetch_yahoo_daily(ticker: str, retries: int = 3, backoff: float = 2.0) -> list[DailyBar]:
-    """Alle Tageskurse eines Tickers (Netzwerkzugriff). Leer, wenn Yahoo ihn nicht kennt."""
+def _yahoo_frame(ticker: str):
     import yfinance as yf
 
+    return yf.Ticker(ticker).history(period="max", interval="1d", auto_adjust=False, actions=True)
+
+
+def fetch_yahoo_daily(ticker: str, retries: int = 3, backoff: float = 2.0) -> list[DailyBar]:
+    """Alle Tageskurse eines Tickers (Netzwerkzugriff). Leer, wenn Yahoo ihn nicht kennt.
+
+    Eine leere Antwort wird einmal nachgefragt. yfinance meldet auch eine
+    Zeitüberschreitung als leere Tabelle, und der Speicher merkt sich „keine
+    Kurse“ für immer.
+    """
+    bars = _fetch_with_retries(ticker, retries, backoff)
+    if not bars:
+        clock.sleep(backoff)
+        bars = _fetch_with_retries(ticker, retries, backoff)
+    return bars
+
+
+def _fetch_with_retries(ticker: str, retries: int, backoff: float) -> list[DailyBar]:
     for attempt in range(retries + 1):
         try:
-            frame = yf.Ticker(ticker).history(
-                period="max", interval="1d", auto_adjust=False, actions=True
-            )
-            return bars_from_frame(frame)
+            return bars_from_frame(_yahoo_frame(ticker))
         except Exception as error:  # yfinance wirft je nach Fehler sehr verschiedene Ausnahmen
             if attempt == retries:
                 raise
