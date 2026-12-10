@@ -139,6 +139,12 @@ def run_once(
         try:
             decisions = run_test_run(conn, run, now, prices, market_cap)
             orders = sum(len(d.orders) for d in decisions)
+            unavailable = sorted({d.signals[sid].ticker for d in decisions for sid, _ in d.deferred})
+            if unavailable:
+                errors.append(
+                    f"Börsenwert: Abruf gescheitert für {', '.join(unavailable)}. "
+                    "Die Signale bleiben offen."
+                )
         except Exception as error:  # noqa: BLE001
             errors.append(f"Entscheidung: {error}")
 

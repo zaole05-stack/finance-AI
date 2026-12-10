@@ -5,7 +5,13 @@ import pytest
 
 from finance_ai.core import storage
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side, Signal, shadow_portfolio
-from finance_ai.decision.agent import DecisionRules, decide, holdings_from_orders
+from finance_ai.decision.agent import (
+    DecisionRules,
+    MarketCapUnavailable,
+    decide,
+    holdings_from_orders,
+    yahoo_market_cap,
+)
 from finance_ai.decision.run import run_decisions
 from finance_ai.evaluation.report import Verdict, evaluate, verdict
 from finance_ai.paper_trading.costs import CostModel
@@ -89,6 +95,79 @@ def test_market_cap_filter():
     reasons = {sid: reason for sid, _, reason in d.outcomes}
     assert reasons["insider:BBB:0"] == "Börsenwert 3000 Mio. USD über Grenze 2000 Mio. USD"
     assert reasons["insider:CCC:0"] == "Börsenwert unbekannt"
+
+
+def test_failed_market_cap_lookup_leaves_the_signal_open():
+    """Ein Netzfehler ist keine Ablehnung: ohne Ergebnis prüft der nächste Lauf erneut."""
+
+    def cap(ticker):
+        if ticker == "BBB":
+            raise MarketCapUnavailable("ConnectionError")
+        return D("500000000")
+
+    d = decide(MAIN_PORTFOLIO, [sig("AAA"), sig("BBB")], {}, T0, PRICES, DecisionRules(), cap)
+    assert [o.ticker for o in d.orders] == ["AAA"]
+    assert [signal_id for signal_id, _, _ in d.outcomes] == ["insider:AAA:0"]
+    assert d.deferred == [("insider:BBB:0", "Börsenwert nicht abrufbar (ConnectionError)")]
+
+
+def test_run_decides_later_when_the_market_cap_lookup_failed():
+    conn = storage.connect()
+    storage.save_new_signals(conn, [sig("AAA")])
+
+    def down(ticker):
+        raise MarketCapUnavailable("ConnectionError")
+
+    first = run_decisions(conn, T0, PRICES, ["insider"], DecisionRules(), down)
+    assert all(d.orders == [] and d.outcomes == [] for d in first)
+    assert storage.list_decisions(conn, MAIN_PORTFOLIO) == []
+
+    up = {"AAA": D("500000000")}.get
+    second = run_decisions(conn, T0 + timedelta(hours=1), PRICES, ["insider"], DecisionRules(), up)
+    assert [[o.ticker for o in d.orders] for d in second] == [["AAA"], ["AAA"]]
+
+
+def test_run_asks_the_market_cap_once_per_ticker():
+    """Haupt- und Schattenportfolio bekommen dieselbe Antwort aus einem Abruf."""
+    conn = storage.connect()
+    storage.save_new_signals(conn, [sig("AAA")])
+    asked = []
+
+    def cap(ticker):
+        asked.append(ticker)
+        return D("500000000")
+
+    run_decisions(conn, T0, PRICES, ["insider"], DecisionRules(), cap)
+    assert asked == ["AAA"]
+
+
+class _Yahoo:
+    """Ersatz für yfinance.Ticker: liefert `answer` oder wirft es."""
+
+    answer: object = None
+
+    def __init__(self, ticker):
+        pass
+
+    @property
+    def fast_info(self):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return {"marketCap": self.answer}
+
+
+def test_yahoo_error_is_not_an_unknown_market_cap(monkeypatch):
+    monkeypatch.setattr("yfinance.Ticker", _Yahoo)
+    monkeypatch.setattr(_Yahoo, "answer", ConnectionError("keine Verbindung"))
+    with pytest.raises(MarketCapUnavailable, match="ConnectionError"):
+        yahoo_market_cap("AAA")
+
+
+@pytest.mark.parametrize("answer", [None, float("nan"), 0])
+def test_yahoo_without_a_value_is_an_unknown_market_cap(monkeypatch, answer):
+    monkeypatch.setattr("yfinance.Ticker", _Yahoo)
+    monkeypatch.setattr(_Yahoo, "answer", answer)
+    assert yahoo_market_cap("AAA") is None
 
 
 def test_holding_period_sells_and_frees_slot():
