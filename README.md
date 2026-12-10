@@ -6,6 +6,7 @@ einem Portfolio, zunächst nur im Paper Trading gegen einen Small-Cap-ETF.
 
 - [Konzept](docs/KONZEPT.md): was festgelegt ist und was offen ist
 - [Plan](docs/PLAN.md): Struktur, Datenquellen, Meilensteine
+- [Theorie](docs/theorie/README.md): wichtige Studien zum Lernen, mit Bezug zu den Experten
 
 Status: M0 (Fundament), M1 (Paper-Trading-Engine mit echten Stundenkursen), M2 (Insider-Experte auf SEC Form 4), M3 (Entscheidungs-Agent mit Schattenbewertung) und M4 (Dashboard) fertig.
 
