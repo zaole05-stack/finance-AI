@@ -1,6 +1,6 @@
 # finance-AI – Umsetzungsplan
 
-Stand: 2026-11-26 · Grundlage: [KONZEPT.md](KONZEPT.md)
+Stand: 2026-12-10 · Grundlage: [KONZEPT.md](KONZEPT.md)
 
 ## Ziel der ersten Ausbaustufe
 
@@ -12,6 +12,13 @@ Verzögerung?
 Echtes Geld, eine Broker-Anbindung und kostenpflichtige Daten-APIs gehören
 **nicht** zu dieser Stufe.
 
+> **Zur Klärung:** [WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md) (PR #24)
+> ersetzt die 6 Monate Paper Trading durch einen Backtest mit zurückgehaltenem
+> Zeitraum und einen kurzen technischen Test auf einem Paper-Konto des Brokers.
+> Die Einwandfrist ist ohne Kommentar abgelaufen, KONZEPT und dieser Plan sind
+> aber noch nicht angepasst. Bis das Team den Beschluss bestätigt, bleibt der
+> Text hier unverändert. Siehe [BEREICH-A.md](BEREICH-A.md), Offen 11.
+
 ## Technische Entscheidungen (Vorschlag, noch änderbar)
 
 | Thema | Wahl | Grund |
@@ -20,7 +27,7 @@ Echtes Geld, eine Broker-Anbindung und kostenpflichtige Daten-APIs gehören
 | Speicher | SQLite | Eine Datei, kein Server. Reicht für eine Person völlig. |
 | Dashboard | Streamlit | Lokal, schnell gebaut, ohne Frontend-Code |
 | LLM | Claude über die Anthropic-API | Die einzige unvermeidbare API, Budget noch offen |
-| Zeitsteuerung | Einfacher Scheduler (z. B. `APScheduler`) | Kein Cloud-Dienst nötig |
+| Zeitsteuerung | Windows-Aufgabenplanung, stündlich `betrieb lauf` | Kein Cloud-Dienst nötig. Läuft auch nach Ruhezustand oder Neustart weiter und holt verpasste Läufe nach ([BETRIEB.md](BETRIEB.md)). |
 
 ## Freie Datenquellen
 
@@ -34,26 +41,31 @@ Echtes Geld, eine Broker-Anbindung und kostenpflichtige Daten-APIs gehören
 | Fonds | SEC EDGAR, 13F | Kostenlos, bis zu 45 Tage verzögert |
 | Politiker | Offenlegungsseiten von US-Repräsentantenhaus und Senat | Kostenlos, teils als PDF, bis zu 45 Tage verzögert |
 | Social Media | – | **Offen.** Ohne API ist kein sauberer Zugang möglich, Scraping verstößt meist gegen die Nutzungsbedingungen. |
-| Kurse | Zunächst `yfinance` oder Stooq | Kostenlos, aber inoffiziell. Für 6 Monate Test vertretbar, später prüfen. |
+| Kurse | Yahoo Finance (`yfinance`), Stunden- und Tageskurse | Kostenlos, aber inoffiziell. Für den Papiertest vertretbar. Für den Backtest fehlen viele delistete Aktien, siehe [Datencheck-Befunde](plans/2026-11-28-datencheck-befunde.md), Abschnitt 1. |
 
 ## Projektstruktur
 
 ```text
 finance-AI/
-├── docs/                 Konzept und Plan
+├── docs/                 Konzept, Plan, Bereiche, Betrieb, Theorie
+│   └── plans/            Pläne und Befunde einzelner Vorhaben
 ├── config/               Einstellungen (Beobachtungslisten, Kosten, Regeln)
+├── scripts/              PowerShell für die Windows-Aufgabenplanung (Latenz-Messung)
 ├── src/finance_ai/
-│   ├── core/             Gemeinsame Datentypen: Signal, Order, Position
-│   ├── data/             Abruf der freien Quellen (EDGAR, BaFin, Kongress, Kurse)
+│   ├── betrieb.py        Einstiegspunkt: Testlauf anlegen, stündlicher Lauf, Protokoll, Backup
+│   ├── core/             Datentypen, SQLite mit Migrationen, Testlauf, Backup,
+│   │                     Bug-Fix-Protokoll, Insider-Historie
+│   ├── data/             Abruf der freien Quellen (EDGAR, Form 4, Quartalsdatensätze, Firmendaten)
 │   ├── experts/          Ein Modul pro Experte
 │   │   ├── insider.py
 │   │   ├── funds.py
 │   │   ├── politics.py
 │   │   └── social.py
-│   ├── decision/         Entscheidungs-Agent: kombiniert die Signale
-│   ├── paper_trading/    Papier-Depot, Ausführung (sofort und verzögert), Kosten
-│   ├── evaluation/       Schatten-Bewertung, Vergleich mit ETF, Abbruchregeln
-│   └── dashboard/        Streamlit-Oberfläche
+│   ├── decision/         Entscheidungs-Agent, Lauf über alle Portfolios, Regeln im Code
+│   ├── paper_trading/    Papier-Depot, Ausführung (sofort und verzögert), Kosten, Kurse
+│   ├── evaluation/       Schatten-Bewertung, Vergleich mit ETF, Datencheck, Backtest
+│   ├── dashboard/        Streamlit-Oberfläche
+│   └── latency/          Latenz-Messung (Stufe 0 des Day-Trading-Modus)
 └── tests/
 ```
 
@@ -89,12 +101,14 @@ Jeder Meilenstein ist erst fertig, wenn sein Prüfkriterium erfüllt ist.
 Der Insider-Experte kommt zuerst, weil seine Quelle die am besten belegte und
 kostenlos ist.
 
-Offen für später:
-- Der Tagesindex erscheint erst nach Tagesende. Signale kommen also bis zu
-  einen Tag nach der Meldung. Schneller ginge es über den Atom-Feed der SEC.
-- Routinemäßige Käufer erkennen (Cohen, Malloy & Pomorski 2012). Das braucht
-  mehrere Jahre Historie je Person.
-- Filter auf kleine Firmen nach Börsenwert.
+Damals offen, Stand heute:
+- [x] Atom-Feed der SEC statt Tagesindex: Signale nach Minuten statt nach
+  einem Tag (PR #12). Der Tagesindex bleibt für Lücken über einen Tag.
+- [ ] Routinemäßige Käufer erkennen (Cohen, Malloy & Pomorski 2012). Regel,
+  Tabelle und Tag-Filter stehen in `core/` und `decision/`, wirken aber noch
+  nicht: Die Historie ist nicht geladen, und kein Signal wird eingestuft
+  ([BEREICH-A.md](BEREICH-A.md), Stand der Umsetzung).
+- [x] Filter auf kleine Firmen nach Börsenwert: in M3 umgesetzt (bis 2 Mrd. USD).
 
 ### M3 – Entscheidungs-Agent und Schatten-Bewertung
 
@@ -102,7 +116,9 @@ Offen für später:
       Haupt-Portfolio, mit begründetem Briefing (vorerst feste Regeln ohne LLM)
 - [x] Jedes Expertensignal wird zusätzlich einzeln im Schatten bewertet
 - [x] Vorfilter: keine Fonds, BDCs, REITs, SPACs; Börsenwert bis 2 Mrd. USD;
-      oberste Führung (CEO, CFO …) mit höherem Rang
+      oberste Führung (CEO, CFO …) mit höherem Rang. Den Vorrang deckt keine
+      Studie, er steht zur Prüfung ([BEREICH-A.md](BEREICH-A.md), Beschluss 11
+      und Offen 4).
 - [x] Auswertung je Portfolio gegen den ETF mit Urteil nach den Konzept-Regeln
 - [x] **Prüfung:** Für jede Order lässt sich nachvollziehen, welche Signale dazu
   geführt haben. Auch jedes abgelehnte Signal ist mit Grund gespeichert.
@@ -128,9 +144,25 @@ sobald das Budget feststeht.
   ohne Kurs (direkt nach der Entscheidung, nachts, am Wochenende) gelten als
   offen statt abgelehnt. Vorher brach die Auswertung dann ab oder nahm spätere
   Kurse.
-- Offen: Die gespeicherten Regeln wirken erst, wenn der Dauerbetrieb (M6) sie
-  beim Entscheidungslauf lädt. Scan und Entscheidung starten noch nicht aus dem
-  Dashboard.
+- Erledigt: Die gespeicherten Regeln wirken jetzt. `betrieb testlauf-anlegen`
+  friert sie zusammen mit den Regeln im Code ein, `betrieb lauf` entscheidet
+  damit. Scan und Entscheidung starten bewusst nicht aus dem Dashboard, sondern
+  aus der Aufgabenplanung ([BETRIEB.md](BETRIEB.md)).
+- Offen: Das Dashboard zeigt Testläufe und deren eingefrorene Regeln noch nicht
+  ([BEREICH-A.md](BEREICH-A.md), Offen 7).
+
+### Backtest des Insider-Experten (Bereich B)
+
+Prüft, ob das eingefrorene Regelwerk den Small-Cap-ETF in der Vergangenheit
+nach Kosten geschlagen hätte: [Plan](plans/2026-11-26-insider-backtest.md).
+
+- [x] Datencheck (Schritt 4b): bestanden nach der festgelegten Schwelle. Die
+      eigentliche Lücke sind Aktien, die Yahoo nicht mehr führt
+      ([Befunde](plans/2026-11-28-datencheck-befunde.md), Abschnitt 1).
+- [x] Signale, Messung, Lauf, Bericht und Dashboard-Tab (Schritte 5–9, PR #27)
+- [ ] Voller Lauf, sobald das Regelwerk feststeht. Vorher zu entscheiden:
+      Kursquelle (Befunde, Abschnitt 1) und Umgang mit Insidern ohne
+      Historie (Befunde, Abschnitt 3).
 
 ### M5 – Weitere Experten
 
@@ -143,7 +175,11 @@ sobald das Budget feststeht.
 
 ### M6 – Testlauf
 
-- [ ] 6 Monate Paper Trading im Dauerbetrieb
+- [x] Dauerbetrieb technisch bereit: Testlauf mit eingefrorenen Regeln,
+      stündlicher Lauf, Protokoll, Bug-Fixes, Backup ([BETRIEB.md](BETRIEB.md))
+- [ ] Vor dem Start: Routine-Filter wirksam machen, OneDrive-Backup einmal
+      zurückspielen, offene Punkte aus [BEREICH-A.md](BEREICH-A.md) klären
+- [ ] 6 Monate Paper Trading im Dauerbetrieb (steht zur Klärung, siehe oben)
 - [ ] Auswertung nach der Entscheidungsregel aus dem Konzept
 
 ## Zusammenarbeit
@@ -154,8 +190,8 @@ Bereichen. Wer wofür zuständig ist, steht auch in `.github/CODEOWNERS`.
 
 | Bereich | Person | Gehört dazu | Startaufgabe |
 |---|---|---|---|
-| **A – Betrieb, Datenmodell (M6)** | @zaole05-stack | `core/`, `decision/`, `config/`, Einstiegspunkt (CLI, Scheduler) | Ein Befehl für Scan → Entscheidung mit gespeicherten Regeln → Kursabruf. Nachlauf über 3–6 Monate EDGAR: Wie viele Insider-Signale pro Woche bleiben nach allen Filtern übrig? |
-| **B – Insider, Auswertung, Dashboard** | @Jumikage | `experts/insider.py`, `data/sec_edgar.py`, `data/form4.py`, `evaluation/`, `dashboard/` | Atom-Feed der SEC statt Tagesindex (Signal nach Minuten statt nach einem Tag). Signale pro Woche im Dashboard. Filter anhand des Nachlaufs von A prüfen. |
+| **A – Betrieb, Datenmodell (M6)** | @zaole05-stack | `core/`, `decision/`, `config/`, Einstiegspunkt (CLI, Scheduler) | ~~Ein Befehl für Scan → Entscheidung mit gespeicherten Regeln → Kursabruf~~ erledigt (`betrieb lauf`). ~~Nachlauf über 3–6 Monate EDGAR~~ entfällt: Die Signale pro Woche zeigt der Datencheck von B. Weiter: [BEREICH-A.md](BEREICH-A.md), Nächste Schritte. |
+| **B – Insider, Auswertung, Dashboard** | @Jumikage | `experts/insider.py`, `data/sec_edgar.py`, `data/form4.py`, `evaluation/`, `dashboard/` | ~~Atom-Feed der SEC statt Tagesindex~~ erledigt (#12). Signale pro Woche im Dashboard. Filter anhand des Nachlaufs von A prüfen (jetzt: anhand des eigenen Datenchecks). |
 | **C – Neue Experten (M5)** | @elouanhsg | `experts/news_company.py`, `experts/news_theme.py`, `data/gdelt.py`, `data/whitehouse.py`, `data/sec_companies.py`, `experts/funds.py`, `experts/politics.py`, `data/sec_13f.py`, `data/congress.py` | Nachrichten-Experte für Firmen (GDELT, whitehouse.gov), zuerst nur gegen Fixtures. Danach der Themen-Agent, dann 13F. Politik-Experte erst, wenn die Signalmenge aus A es rechtfertigt. Siehe KONZEPT.md, Abschnitt Nachrichten-Experten. |
 | **D – Währungshandel** | @flooo13 | `experts/fx.py`, `data/fx_*.py` | Konzept für einen Devisen-Experten mit eigenem Vergleichsmaßstab, getrennt vom Aktien-Testlauf. Zuerst klären: welche Paare, welche freie Kursquelle, welcher Maßstab, welche Kosten (Spread). Code erst danach. |
 
@@ -198,16 +234,26 @@ Betrieb): [BEREICH-A.md](BEREICH-A.md).
 ### Reihenfolge
 
 Zuerst laufen A und B, C baut parallel gegen Fixtures. Sobald die Zahl der
-Signale pro Woche aus dem Nachlauf von A vorliegt, entscheiden wir gemeinsam,
-ob M5 voll weiterläuft oder ob zuerst der Insider-Filter angepasst wird. Bei
-nur etwa 20 Trades in 6 Monaten je Portfolio ist sonst kein Experte belastbar
-messbar.
+Signale pro Woche vorliegt, entscheiden wir gemeinsam, ob M5 voll weiterläuft
+oder ob zuerst der Insider-Filter angepasst wird. Bei nur etwa 20 Trades in
+6 Monaten je Portfolio ist sonst kein Experte belastbar messbar.
+
+Stand 2026-12-10: Die Zahl liegt vor, aus dem Datencheck von B statt aus einem
+Nachlauf. Es gibt etwa 80 Insider-Signale pro Woche im Zielsegment, vor Routine-Filter
+und Kursprüfung ([BEREICH-A.md](BEREICH-A.md), Offen 4). Zu wenige Signale sind
+also nicht das Problem. Der Engpass sind die Plätze, und die Reihenfolge in
+`decide()` bestimmt, welche Signale gekauft werden. Die Entscheidung über M5
+steht noch aus.
 
 ## Risiken
 
 - **Zu wenige Insider-Käufe bei kleinen Werten:** Dann gibt es zu wenige Trades
   für eine aussagekräftige Messung. Deshalb ab M2 die Anzahl der Signale pro
-  Woche beobachten.
+  Woche beobachten. *Stand:* Nach dem Datencheck nicht der Fall (etwa 80 pro
+  Woche). Zu wenige Trades drohen trotzdem, aber wegen der Zahl der Plätze und
+  der Haltedauer, nicht wegen der Signale.
+- **Kursdaten ohne delistete Aktien:** Yahoo führt viele verschwundene Firmen
+  nicht mehr. Ein Backtest damit gilt nur für Firmen, die es heute noch gibt.
 - **LLM-Kosten laufen davon.** Deshalb ab M3 die Kosten pro Tag protokollieren.
 - **Inoffizielle Kursquellen fallen aus.** Deshalb den Kursabruf hinter einer
   Schnittstelle kapseln, damit die Quelle austauschbar bleibt.
