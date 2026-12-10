@@ -37,9 +37,9 @@ CLOSE = time(16, 0)
 # and 2028 Holiday and Early Closings Calendar“). Bei Messung nach Februar 2027
 # ergänzen.
 HOLIDAYS = {date(2026, 12, 25), date(2027, 1, 1), date(2027, 1, 18), date(2027, 2, 15)}
-# Gestörte Tage (Nachtrag vom 07.12.2026, nur für die Nebenangabe im Bericht)
+# Gestörte Tage (Nachträge vom 07.12. und 10.12.2026, nur für die Nebenangabe im Bericht).
+# Die Fehlerquote zählt nicht mehr: Die SEC liefert den Feed oft erst nach Sekunden.
 BLIND_PAUSE = 10.0  # s ohne erfolgreichen Abruf, ab der wir als blind gelten
-MAX_FAIL_SHARE = 0.05
 MAX_BLIND = 300.0  # s blind pro Tag
 EARLY_CLOSE = {date(2026, 11, 27): time(13, 0), date(2026, 12, 24): time(13, 0)}
 
@@ -188,29 +188,38 @@ class PollDay:
 
     @property
     def disturbed(self) -> bool:
-        return self.failed / self.polls > MAX_FAIL_SHARE or self.blind_s > MAX_BLIND
+        return self.blind_s > MAX_BLIND
 
 
 def _ok_pauses(conn: sqlite3.Connection) -> list[tuple[datetime, float]]:
-    """Pausen zwischen aufeinanderfolgenden Enden erfolgreicher Abrufe, je mit dem späteren Ende.
+    """Pausen ohne erfolgreichen Abruf innerhalb eines Laufs, je mit dem späteren Zeitpunkt.
 
+    Gezählt wird zwischen aufeinanderfolgenden Enden erfolgreicher Abrufe, dazu
+    vom Laufbeginn bis zum ersten Erfolg und vom letzten Erfolg bis zum Ende des
+    letzten Versuchs. So zählt auch ein Ausfall ohne zweiten Erfolg als blind.
     Sortiert nach dem Ende, weil zwei Threads überlappen: Ein früh gestarteter,
     langsamer Abruf kann nach einem später gestarteten enden. Zum Lauf gehört
-    ein Abruf nach seinem Beginn. Nur innerhalb eines Laufs: Über Nacht und
-    zwischen Neustarts zählt keine Pause, die Meldungen danach landen ohnehin
-    im Rückstand beim Start.
+    ein Abruf nach seinem Beginn. Über Nacht und zwischen Neustarts zählt keine
+    Pause, die Meldungen danach landen ohnehin im Rückstand beim Start.
     """
     starts = sorted(from_db_time(r[0]) for r in conn.execute("SELECT started_at FROM runs"))
     ends: defaultdict[int, list[datetime]] = defaultdict(list)
-    for s, d in conn.execute("SELECT started_at, duration_s FROM polls WHERE status = 'ok'"):
+    last_end: dict[int, datetime] = {}
+    for s, d, status in conn.execute("SELECT started_at, duration_s, status FROM polls"):
         start = from_db_time(s)
         run = bisect_right(starts, start) - 1
-        if run >= 0:
-            ends[run].append(start + timedelta(seconds=d))
+        if run < 0:
+            continue
+        end = start + timedelta(seconds=d)
+        last_end[run] = max(last_end.get(run, end), end)
+        if status == "ok":
+            ends[run].append(end)
     pauses = []
-    for run_ends in ends.values():
-        run_ends.sort()
-        pauses += [(b, (b - a).total_seconds()) for a, b in zip(run_ends, run_ends[1:])]
+    for run, last in last_end.items():
+        points = [starts[run], *sorted(ends[run])]
+        if last > points[-1]:
+            points.append(last)
+        pauses += [(b, (b - a).total_seconds()) for a, b in zip(points, points[1:])]
     return pauses
 
 
@@ -256,8 +265,9 @@ def _polls(conn: sqlite3.Connection, days: list[PollDay]) -> str:
 |---|---|---|---|
 | Dauer | {_delays([d for _, d, _ in rows])} |
 
-Gestört ist ein Tag mit mehr als {100 * MAX_FAIL_SHARE:.0f} % fehlgeschlagenen Abrufen oder mehr als
-{MAX_BLIND:.0f} s blind (Summe der Pausen über {BLIND_PAUSE:.0f} s zwischen erfolgreichen Abrufen).
+Gestört ist ein Tag mit mehr als {MAX_BLIND:.0f} s blind (Summe der Pausen über {BLIND_PAUSE:.0f} s ohne
+erfolgreichen Abruf, ab Laufbeginn bis zum letzten Versuch). Fehlgeschlagene Abrufe allein machen
+einen Tag nicht gestört: Die SEC liefert den Feed oft erst nach Sekunden, der zweite Thread fängt das ab.
 
 | Tag (ET) | Abrufe | fehlgeschlagen | blind | längste Pause | gestört |
 |---|---|---|---|---|---|

@@ -531,7 +531,8 @@ Festgelegt nach dem ersten Messtag, der viele abgebrochene Abrufe hatte,
 und bevor irgendein Kursergebnis angesehen wurde (es gab noch keins).
 
 - Ein Handelstag (ET) gilt als **gestört**, wenn mehr als 5 % seiner Abrufe
-  scheitern oder wir zusammen mehr als 300 s blind waren. Blind heißt: mehr
+  scheitern oder wir zusammen mehr als 300 s blind waren (Fehlerquote am
+  10.12.2026 gestrichen, siehe Nachtrag unten). Blind heißt: mehr
   als 10 s zwischen den Enden zweier erfolgreicher Abrufe desselben Laufs.
   Die Pause zählt für den Tag des späteren Abrufs. Zwischen zwei Läufen zählt
   keine Pause; die Meldungen nach einem Neustart fallen ohnehin in den
@@ -543,6 +544,45 @@ und bevor irgendein Kursergebnis angesehen wurde (es gab noch keins).
   als Nebenangabe. Es entscheidet nichts. Weicht es vom Haupturteil ab, heißt
   das: Die Technik verzerrt die Messung, und sie wird vor einer Wiederholung
   verbessert.
+
+## Nachtrag 10.12.2026: gestört nur noch über die Blindzeit
+
+Festgelegt nach dem dritten Messtag. `report` lief noch nie, und kein
+Kursergebnis wurde angesehen.
+
+**Anlass:** An jedem Messtag scheiterten 15–24 % der Feed-Abrufe, gleichmäßig
+über alle Handelsstunden (10.12.: 14,6–16,3 % je Stunde), fast alle mit
+`TimeoutError` nach 2 s. Die 5-%-Grenze hätte jeden Tag als gestört markiert,
+und die Nebenangabe wäre leer geblieben.
+
+**Ursache, gemessen am 10.12. nach Handelsschluss** (eine gehaltene Verbindung,
+1 Abruf/s, Timeout 30 s, je 60 Abrufe, abwechselnd):
+
+| Seite | Median | p90 | Maximum | über 2 s |
+|---|---|---|---|---|
+| Feed (`browse-edgar`, dynamisch) | 0,27 s | 3,4 s | 15,9 s | 8 |
+| `robots.txt` (statisch) | 0,05 s | 0,17 s | 0,57 s | 0 |
+
+Die Zeit fällt vollständig vor dem ersten Byte an. Verbindungsaufbau 0,2 s,
+kein Neuaufbau nötig. Netz, TLS und Client scheiden aus: Die SEC erzeugt den
+Feed langsam. Die Fehlerquote misst also die Quelle, nicht unseren Aufbau.
+
+**Geändert:**
+
+- Ein Handelstag gilt nur noch als **gestört**, wenn wir zusammen mehr als
+  300 s blind waren (Pausen über 10 s ohne erfolgreichen Abruf). Die
+  Fehlerquote zählt nicht mehr, der Bericht zeigt sie weiter.
+- Blind zählt jetzt auch vom Laufbeginn bis zum ersten erfolgreichen Abruf und
+  vom letzten erfolgreichen Abruf bis zum Ende des letzten Versuchs. Ohne die
+  Fehlerquote würde ein Ausfall ohne zweiten Erfolg sonst gar nicht zählen.
+- Der Timeout von 2 s bleibt. Ein längerer würde Abbrüche nur in langsame
+  Erfolge umbenennen, ohne dass wir weniger blind wären. Was zählt, ist, ob der
+  zweite Thread die Lücke füllt. Genau das misst die Blindzeit.
+- **Das Haupturteil bleibt unverändert und zählt alle Tage.**
+
+Nach der neuen Regel: 07.12. gestört (3.747 s blind), 09.12. gestört
+(2.747 s, `poll` endete vorzeitig), 10.12. gestört (311 s, längste Pause
+42,8 s). Am 08.12. lief `poll` nicht.
 
 ## Nicht Teil dieses Plans
 
