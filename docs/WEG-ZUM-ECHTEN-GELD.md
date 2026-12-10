@@ -223,11 +223,11 @@ Arbeit, nicht für Geld.
 | Stufe | Inhalt | Stand |
 |---|---|---|
 | 0 | Latenz-Messung: Bleibt nach einer Form-4-Meldung in 30 Minuten eine Bewegung über 1 % Kosten? ([Plan](plans/2026-12-06-latenz-messung.md)) | läuft seit 07.12.2026 als Windows-Aufgabe, Urteil etwa Anfang Januar 2027 |
-| N | Nachrichten und Social Media: Studienbeleg suchen, was die KI sieht, das der Markt in den ersten Minuten noch nicht eingepreist hat (Hürde 1 unten) | **verworfen am 07.12.2026**, Begründung in der [Studienlage](plans/2026-12-07-stufe-n-studienlage.md) |
+| N | Nachrichten und Social Media: Studienbeleg suchen, was die KI sieht, das der Markt in den ersten Minuten noch nicht eingepreist hat (Hürde 1 unten) | **zurückgestellt** (am 07.12.2026 verworfen, am 09.12.2026 auf zurückgestellt gesetzt). Begründung und Nachtrag in der [Studienlage](plans/2026-12-07-stufe-n-studienlage.md). Wiedervorlage: Studiensuche jedes Quartal, nächste im März 2027 |
 | 1 und 2 | Schnellere Quellen, Server in den USA | nur wenn Stufe 0 WEITER ergibt |
 | 3 | Hürden 2 bis 4 unten: Testlauf, Backtest mit Minutenkursen, eigenes Budget | nur wenn Stufe 0 einen Vorteil belegt |
 
-**Stufe N verworfen:** Keine Studie belegt einen Vorteil aus Nachrichten oder
+**Stufe N zurückgestellt:** Keine Studie belegt einen Vorteil aus Nachrichten oder
 Social Media, der nach 1 % Kosten für uns übrig bleibt. Die stärkste Studie
 für die Idee (Lopez-Lira & Tang, Arbeitspapier University of Florida, arXiv
 2304.07619) findet in den ersten 15 Minuten nach einer Meldung keinen
@@ -242,8 +242,15 @@ Fachzeitschrift oder von einer Universität einen Ertrag zeigt, der nach
 mindestens 0,5 % Kosten pro Kauf und Verkauf bleibt: Einstieg frühestens 1
 Minute nach der Meldung, nur Käufe, Daten aus der Zeit nach 2023.
 
-Day Trading hängt damit nur noch an Stufe 0. Ergibt sie VERWORFEN, endet der
-Modus hier, mit Begründung in diesem Abschnitt.
+**Zurückgestellt statt verworfen (Beschluss vom 09.12.2026):** Die Idee bleibt
+im Plan, aber ohne Arbeit daran. Gearbeitet wird erst, wenn eine Studie das
+Kriterium oben erfüllt. Jedes Quartal wird erneut gesucht, die nächste Suche
+im März 2027. Die Suche vom 09.12.2026 fand keine solche Studie (Nachtrag in
+der Studienlage).
+
+Day Trading hängt damit an Stufe 0 und an der Wiedervorlage von Stufe N.
+Ergibt Stufe 0 VERWORFEN, ruht der Modus, bis eine Wiedervorlage eine
+passende Studie findet. Die Begründung steht dann in diesem Abschnitt.
 
 Bevor er Geld bekommt, muss er dieselben Hürden nehmen wie der langfristige
 Modus:

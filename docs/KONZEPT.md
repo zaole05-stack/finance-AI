@@ -32,6 +32,7 @@ Unternehmen und Nischenwerten.
 | Politik-Experte | Trades von US-Kongressmitgliedern (STOCK Act). Die Daten kommen bis zu 45 Tage verzögert. |
 | Social-Media-Experte | Posts einflussreicher Personen. Aufgeteilt in einen **Signal-Agenten** (handelt) und einen **Kontext-Agenten** (liefert nur Briefings). |
 | Devisen-Experte | Währungshandel (Bereich D). Läuft getrennt vom Aktien-Testlauf, mit eigenem Vergleichsmaßstab. Umfang noch offen. |
+| Day-Trading-Modus | Eigener Gewinnbereich, getrennt vom Haupt-Portfolio: eigenes Portfolio, eigene Schatten-Bewertung, eigenes Budget und eigene Grenze für das Abschalten. Zuständig ist A. Wird in Stufen verfolgt, jede mit vorab festgelegtem Urteil; derzeit hängt alles Weitere an Stufe 0 (Latenz-Messung) und an der Wiedervorlage der zurückgestellten Stufe N (Nachrichten und Social Media). Siehe [WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md), Abschnitt 8. |
 | Entscheidungs-Agent | Führt alle Experten-Infos zusammen und handelt auf dem Haupt-Portfolio |
 
 ### Befugnisse
