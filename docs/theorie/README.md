@@ -1,6 +1,8 @@
 # Theorie: Studien zum Lernen
 
-Stand: 2026-11-26
+Stand: 2026-11-26. Kapitel 7 abgeglichen am 2026-12-10: Quellenangaben
+gegen Crossref, Cohen/Malloy/Pomorski gegen das geprüfte Arbeitspapier.
+Die übrigen Kernaussagen sind noch nicht gegen die Volltexte geprüft.
 
 Eine Lernbibliothek mit den Studien, auf denen die Finanzwelt und dieses Projekt
 aufbauen. Pro Studie gibt es die Quelle (DOI oder Uni-Seite), die Kernaussage in

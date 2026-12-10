@@ -7,8 +7,8 @@
 ### Seyhun (1986): Insider verdienen, Nachahmer kaum
 
 - **Quelle:** H. Nejat Seyhun, „Insiders' Profits, Costs of Trading, and Market
-  Efficiency“, *Journal of Financial Economics* 16(2), 189–212. (DOI noch nicht
-  geprüft, über die ScienceDirect-Suche nach dem Titel auffindbar.)
+  Efficiency“, *Journal of Financial Economics* 16(2), 189–212.
+  [doi:10.1016/0304-405X(86)90060-7](https://doi.org/10.1016/0304-405X(86)90060-7)
 - **Kernaussage:** Nach gemeldeten Insider-Trades gibt es Überrenditen. Wer
   die Trades nach der Veröffentlichung nachahmt, verliert sie nach Handelskosten
   und Verzögerung aber weitgehend.
@@ -20,10 +20,13 @@
   *Review of Financial Studies* 14(1), 79–111.
   [doi:10.1093/rfs/14.1.79](https://doi.org/10.1093/rfs/14.1.79)
 - **Kernaussage:** Insider-**Käufe** sagen Renditen voraus, Verkäufe kaum
-  (verkauft wird oft aus privaten Gründen). Der Effekt ist bei kleinen Firmen am
-  stärksten und zeigt sich über Monate, nicht Stunden.
-- **Für uns:** Passt zur Konzentration auf Käufe. Der lange Zeithorizont heißt
-  auch: Die Ein-Stunden-Verzögerung schadet hier kaum.
+  (verkauft wird oft aus privaten Gründen). Die Vorhersagekraft kommt aus
+  kleinen Firmen. Stichprobe: NYSE, AMEX und Nasdaq, 1975 bis 1995.
+- **Für uns:** Deckt die Konzentration auf Käufe und kleine Firmen. Den
+  Renditezeitraum der Studie haben wir noch nicht im Volltext geprüft (siehe
+  [BEREICH-A.md](../BEREICH-A.md), Offen, Punkt 1). Ob eine Verzögerung von
+  Minuten oder Stunden schadet, lässt sich daraus nicht ableiten; das misst die
+  Latenz-Messung.
 
 ### Cohen, Malloy und Pomorski (2012): Routine gegen Gelegenheit
 
@@ -31,11 +34,23 @@
   Information“, *Journal of Finance* 67(3), 1009–1043.
   [doi:10.1111/j.1540-6261.2012.01740.x](https://doi.org/10.1111/j.1540-6261.2012.01740.x)
   · [NBER-Fassung](https://www.nber.org/papers/w16454)
-- **Kernaussage:** Insider, die jedes Jahr im selben Monat handeln, sind
-  *routinemäßig* und ohne Aussagekraft. Die gesamte Vorhersagekraft steckt in den
-  übrigen, *opportunistischen* Trades.
-- **Für uns:** Die direkteste Verbesserung für `experts/insider.py`: die
-  Handelshistorie jedes Insiders prüfen und Routine-Trades herausfiltern.
+- **Kernaussage:** Eingestuft wird zu Beginn jedes Kalenderjahres, nur mit
+  vergangenen Daten, und nur wer in jedem der drei Vorjahre am offenen Markt
+  gehandelt hat. *Routinemäßig* ist, wer in diesen drei Jahren im selben
+  Kalendermonat gehandelt hat, alle anderen sind *opportunistisch*. Routine-Trades
+  haben keine Vorhersagekraft: Routinekäufe liegen im Folgemonat 14 Basispunkte
+  über allen Insider-Trades (t = 0,81), opportunistische Käufe 90 Basispunkte
+  (t = 4,64). Zeitraum 1986 bis 2007, Horizont ein Monat.
+- **Grenzen:** Nur etwa ein Drittel aller Insider-Trades hat die nötige
+  Vorgeschichte, die Stichprobe ist zu größeren Firmen verschoben. Für Insider
+  ohne drei Jahre Historie sagt das Paper nichts. Am besten informiert sind
+  lokale, *nicht leitende* opportunistische Insider, was gegen eine Bevorzugung
+  von CEO und CFO spricht.
+- **Für uns:** Umgesetzt in `core/insider_history.py`: Jedes Insider-Signal
+  bekommt den Tag `routine`, `opportunistic` oder `unclassified`, und das
+  Portfolio filtert Routine über Tags (Beschlüsse 13 bis 17 in
+  [BEREICH-A.md](../BEREICH-A.md)). Geprüft am Arbeitspapier, siehe
+  [Datencheck, Abschnitt 3](../plans/2026-11-28-datencheck-befunde.md).
 
 ## Fonds-Experte
 
@@ -73,7 +88,8 @@ Die Forschung widerspricht sich hier. Das ist der unsicherste Experte.
 - **Quelle:** Alan J. Ziobrowski, Ping Cheng, James W. Boyd, Brigitte J.
   Ziobrowski, „Abnormal Returns from the Common Stock Investments of the U.S.
   Senate“, *Journal of Financial and Quantitative Analysis* 39(4), 661–676.
-  [Cambridge Core](https://www.cambridge.org/core/journals/journal-of-financial-and-quantitative-analysis/article/abnormal-returns-from-the-common-stock-investments-of-the-us-senate/A39406479940758D59E09FDCB8EE9BEC)
+  [doi:10.1017/S0022109000003161](https://doi.org/10.1017/S0022109000003161)
+  · [Cambridge Core](https://www.cambridge.org/core/journals/journal-of-financial-and-quantitative-analysis/article/abnormal-returns-from-the-common-stock-investments-of-the-us-senate/A39406479940758D59E09FDCB8EE9BEC)
 - **Kernaussage:** 1993 bis 1998: Die Käufe von Senatoren schlugen den Markt um
   etwa 85 Basispunkte pro Monat.
 - **Für uns:** Die Studie, auf die sich die meisten „Politiker-Trading“-Apps
@@ -93,7 +109,8 @@ Die Forschung widerspricht sich hier. Das ist der unsicherste Experte.
 
 - **Quelle:** „Do Senators and House Members Beat the Stock Market? Evidence from
   the STOCK Act“, *Journal of Public Economics* 207, 104602.
-  [IDEAS/RePEc](https://ideas.repec.org/a/eee/pubeco/v207y2022ics0047272722000044.html)
+  [doi:10.1016/j.jpubeco.2022.104602](https://doi.org/10.1016/j.jpubeco.2022.104602)
+  · [IDEAS/RePEc](https://ideas.repec.org/a/eee/pubeco/v207y2022ics0047272722000044.html)
   · [NBER-Vorfassung](https://www.nber.org/papers/w26975)
 - **Kernaussage:** Trades 2012 bis 2020, also genau die Daten, die wir nutzen:
   Die Renditen entsprechen zufälliger Aktienauswahl.

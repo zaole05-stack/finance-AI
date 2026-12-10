@@ -119,7 +119,7 @@ Bericht sollte es als Annahme mit Quelle stehen, nicht als belegter Wert.
 
 Geprüft am Arbeitspapier ([NBER w16454](https://www.nber.org/papers/w16454),
 S. 12–13 und Tabelle III; veröffentlicht in *Journal of Finance* 67,
-1009–1044):
+1009–1043):
 
 - Eingestuft wird nur, wer in **jedem der drei Vorjahre mindestens einmal
   gehandelt** hat. Gezählt werden Käufe und Verkäufe am offenen Markt.
