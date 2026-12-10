@@ -1,140 +1,205 @@
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal as D
+"""Tests für die Vorgeschichte aus den SEC-Datensätzen (docs/plans/2026-12-06-insider-typ.md, Aufgabe 1)."""
+
+import io
+import urllib.error
+import zipfile
+from datetime import date
 
 import pytest
 
-from finance_ai.core import storage
-from finance_ai.core.insider_history import (
-    InsiderTrade,
-    classify_owner,
-    classify_trade_pattern,
-    owner_trades,
-    save_trades,
+from finance_ai.latency.insider_history import (
+    HistoryTrade,
+    download_quarter,
+    parse_form345,
+    quarter_urls,
+    quarters,
+    save_quarter,
 )
-from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED
+from finance_ai.latency.sightings import connect
+
+SUB_HEAD = ["ACCESSION_NUMBER", "FILING_DATE", "PERIOD_OF_REPORT", "DOCUMENT_TYPE", "ISSUERCIK",
+            "ISSUERTRADINGSYMBOL"]
+OWN_HEAD = ["ACCESSION_NUMBER", "RPTOWNERCIK", "RPTOWNERNAME", "RPTOWNER_RELATIONSHIP"]
+TRANS_HEAD = ["ACCESSION_NUMBER", "NONDERIV_TRANS_SK", "TRANS_DATE", "TRANS_CODE",
+              "TRANS_SHARES", "TRANS_ACQUIRED_DISP_CD"]
 
 
-@pytest.fixture
-def conn():
-    connection = storage.connect()
-    yield connection
-    connection.close()
+def _tsv(head, rows):
+    return "\n".join("\t".join(r) for r in [head, *rows]) + "\n"
 
 
-def trade(day, owner="0001234", code="P", line=0, filed=None, accession=None):
-    filed = filed or datetime(day.year, day.month, day.day, 21, tzinfo=UTC) + timedelta(days=2)
-    return InsiderTrade(
-        accession=accession or f"0000-{day.isoformat()}-{owner}",
-        line=line,
-        owner_cik=owner,
-        issuer_cik="0000320193",
-        ticker="ABCD",
-        code=code,
-        acquired=code == "P",
-        shares=D("100"),
-        price=D("12.5"),
-        trade_date=day,
-        filed_at=filed,
-    )
+def make_zip(submission, owners, trans) -> bytes:
+    """Kleine Zip im Format der SEC-Datensätze: Zeilen ohne Kopf, Kopf kommt hier dazu."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("SUBMISSION.tsv", _tsv(SUB_HEAD, submission))
+        z.writestr("REPORTINGOWNER.tsv", _tsv(OWN_HEAD, owners))
+        z.writestr("NONDERIV_TRANS.tsv", _tsv(TRANS_HEAD, trans))
+    return buf.getvalue()
 
 
-NOW = datetime(2026, 11, 26, tzinfo=UTC)
-NOVEMBER = date(2026, 11, 20)
+def sub(acc, doc="4", filed="10-JAN-2025", issuer="0000111"):
+    return [acc, filed, filed, doc, issuer, "XYZ"]
 
 
-def every_year(month, years=(2023, 2024, 2025), code="P"):
-    return [trade(date(y, month, 10), code=code) for y in years]
+def own(acc, cik="0000222"):
+    return [acc, cik, "Max Muster", "Director"]
 
 
-def test_same_month_every_year_is_routine():
-    assert classify_trade_pattern(every_year(11), NOVEMBER) == ROUTINE
+def tr(acc, code="P", day="05-JAN-2025", sk="1"):
+    return [acc, sk, day, code, "100", "A" if code == "P" else "D"]
 
 
-def test_sales_count_as_trading_history():
-    assert classify_trade_pattern(every_year(11, code="S"), NOVEMBER) == ROUTINE
+def test_parse_keeps_p_and_s_only():
+    data = make_zip([sub("a1")], [own("a1")],
+                    [tr("a1", "P", sk="1"), tr("a1", "S", sk="2"), tr("a1", "M", sk="3"),
+                     tr("a1", "A", sk="4")])
+    assert sorted(t.code for t in parse_form345(data)) == ["P", "S"]
 
 
-def test_other_month_is_opportunistic():
-    assert classify_trade_pattern(every_year(3), NOVEMBER) == OPPORTUNISTIC
+def test_parse_skips_form_3_and_5():
+    data = make_zip([sub("a1", "3"), sub("a2", "5"), sub("a3", "4/A")],
+                    [own("a1"), own("a2"), own("a3")],
+                    [tr("a1"), tr("a2"), tr("a3")])
+    trades = parse_form345(data)
+    assert len(trades) == 1
 
 
-def test_month_missing_in_one_year_is_opportunistic():
-    history = every_year(11, (2023, 2025)) + [trade(date(2024, 3, 1))]
-    assert classify_trade_pattern(history, NOVEMBER) == OPPORTUNISTIC
+def test_parse_assigns_each_owner():
+    data = make_zip([sub("a1")], [own("a1", "0000222"), own("a1", "333")], [tr("a1")])
+    assert sorted(t.owner_cik for t in parse_form345(data)) == ["222", "333"]
 
 
-def test_gap_year_is_unclassified():
-    assert classify_trade_pattern(every_year(11, (2023, 2025)), NOVEMBER) == UNCLASSIFIED
+def test_parse_dates():
+    months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+    rows = [tr("a1", day=f"05-{m}-2025", sk=str(i)) for i, m in enumerate(months)]
+    data = make_zip([sub("a1", filed="02-feb-2026")], [own("a1")], rows)
+    trades = parse_form345(data)
+    assert sorted(t.trans_date for t in trades) == [date(2025, m, 5) for m in range(1, 13)]
+    assert {t.filing_date for t in trades} == {date(2026, 2, 2)}
 
 
-def test_first_buy_is_unclassified():
-    assert classify_trade_pattern([], NOVEMBER) == UNCLASSIFIED
+def test_cik_normalized():
+    data = make_zip([sub("a1", issuer="0000935596")], [own("a1", "0000935596")], [tr("a1")])
+    (t,) = parse_form345(data)
+    assert (t.owner_cik, t.issuer_cik) == ("935596", "935596")
 
 
-def test_same_year_and_older_years_do_not_count():
-    history = every_year(11, (2019, 2020, 2021)) + [trade(date(2026, 11, 1))]
-    assert classify_trade_pattern(history, NOVEMBER) == UNCLASSIFIED
+def test_save_quarter_idempotent():
+    conn = connect()
+    trade = HistoryTrade("222", "111", date(2025, 1, 5), date(2025, 1, 10), "P")
+    assert save_quarter(conn, "2025q1", [trade, trade]) == 1
+    save_quarter(conn, "2025q1", [trade])
+    assert conn.execute("SELECT COUNT(*) FROM insider_trades").fetchone()[0] == 1
+    assert [r[0] for r in conn.execute("SELECT quarter FROM history_quarters")] == ["2025q1"]
+    row = conn.execute("SELECT trans_date, filing_date FROM insider_trades").fetchone()
+    assert tuple(row) == ("2025-01-05", "2025-01-10")
 
 
-def test_other_transaction_codes_are_ignored():
-    # z. B. A = Zuteilung aus Vergütung, kein Handel am Markt
-    assert classify_trade_pattern(every_year(11, code="A"), NOVEMBER) == UNCLASSIFIED
-
-
-def test_years_parameter():
-    assert classify_trade_pattern(every_year(11, (2025,)), NOVEMBER, years=1) == ROUTINE
+def test_quarters_range():
+    assert quarters("2025q4", "2026q2") == ["2025q4", "2026q1", "2026q2"]
+    assert quarters("2024q1", "2024q1") == ["2024q1"]
     with pytest.raises(ValueError):
-        classify_trade_pattern([], NOVEMBER, years=0)
+        quarters("2024q5", "2025q1")
 
 
-def test_roundtrip_and_duplicates_are_ignored(conn):
-    trades = every_year(11)
-    assert save_trades(conn, trades) == 3
-    assert save_trades(conn, trades) == 0
-    assert owner_trades(conn, "1234", NOW) == trades
+def test_quarter_urls():
+    urls = quarter_urls("2024q1")
+    assert urls == [
+        "https://www.sec.gov/files/datastandardsinnovation/data/insider-transactions-data-sets/2024q1_form345.zip",
+        "https://www.sec.gov/files/structureddata/data/insider-transactions-data-sets/2024q1_form345.zip",
+    ]
 
 
-def test_cik_with_or_without_leading_zeros_is_the_same_person(conn):
-    save_trades(conn, [trade(date(2025, 1, 2), owner="0001234")])
-    assert len(owner_trades(conn, "1234", NOW)) == 1
-    assert len(owner_trades(conn, "0001234", NOW)) == 1
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
 
-def test_no_look_ahead_late_filing_is_not_known_yet(conn):
-    late = trade(date(2025, 11, 10), filed=datetime(2026, 12, 1, tzinfo=UTC))
-    save_trades(conn, every_year(11, (2023, 2024)) + [late])
+def test_download_falls_back_on_404():
+    seen = []
 
-    assert classify_owner(conn, "1234", NOVEMBER, known_at=NOW) == UNCLASSIFIED
-    assert classify_owner(conn, "1234", NOVEMBER, known_at=datetime(2026, 12, 2, tzinfo=UTC)) == ROUTINE
+    def opener(request, timeout=None):
+        seen.append((request.full_url, request.get_header("User-agent")))
+        if len(seen) == 1:
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", None, None)
+        return FakeResponse(b"zipbytes")
 
-
-def test_other_people_do_not_count(conn):
-    save_trades(conn, [trade(date(y, 11, 10), owner="999") for y in (2023, 2024, 2025)])
-    assert classify_owner(conn, "1234", NOVEMBER, known_at=NOW) == UNCLASSIFIED
-
-
-def test_joint_filing_is_stored_per_person(conn):
-    day = date(2025, 11, 10)
-    shared = "0000-gemeinsam"
-    assert save_trades(conn, [trade(day, "1", accession=shared), trade(day, "2", accession=shared)]) == 2
+    assert download_quarter("2024q1", "Test test@example.org", opener) == b"zipbytes"
+    assert [u for u, _ in seen] == quarter_urls("2024q1")
+    assert all(ua == "Test test@example.org" for _, ua in seen)
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"owner_cik": "Max Mustermann"},
-        {"owner_cik": ""},
-        {"line": -1},
-        {"filed_at": datetime(2025, 1, 1)},
-        {"trade_date": date(2025, 1, 5), "filed_at": datetime(2025, 1, 1, tzinfo=UTC)},
-    ],
-)
-def test_invalid_trades(kwargs):
-    base = dict(
-        accession="a", line=0, owner_cik="1", issuer_cik="2", ticker=None, code="P",
-        acquired=True, shares=D("1"), price=D("1"), trade_date=date(2025, 1, 1),
-        filed_at=datetime(2025, 1, 2, tzinfo=UTC),
-    )
-    base.update(kwargs)
-    with pytest.raises(ValueError):
-        InsiderTrade(**base)
+def test_download_names_quarter_when_missing():
+    def opener(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", None, None)
+
+    with pytest.raises(FileNotFoundError, match="2026q4"):
+        download_quarter("2026q4", "Test test@example.org", opener)
+
+
+@pytest.mark.network
+def test_real_quarter_has_expected_files():
+    from finance_ai.config import sec_user_agent
+
+    trades = parse_form345(download_quarter("2024q1", sec_user_agent()))
+    assert len(trades) > 1000
+    assert {t.code for t in trades} == {"P", "S"}
+
+
+def test_cli_history_loads_missing_quarters_only(tmp_path, monkeypatch, capsys):
+    import finance_ai.config
+    import finance_ai.latency.insider_history as history
+    from finance_ai.latency.__main__ import main
+
+    calls = []
+
+    def fake_download(quarter, user_agent, opener=None):
+        calls.append(quarter)
+        if quarter == "2025q2":
+            raise FileNotFoundError("Datensatz 2025q2 bei der SEC nicht gefunden")
+        return make_zip([sub("a1")], [own("a1")], [tr("a1")])
+
+    monkeypatch.setattr(history, "download_quarter", fake_download)
+    monkeypatch.setattr(finance_ai.config, "sec_user_agent", lambda: "Test test@example.org")
+    db = tmp_path / "l.sqlite"
+    main(["history", "--from", "2025q1", "--to", "2025q2", "--db", str(db)])
+    out = capsys.readouterr().out
+    assert "2025q1" in out and "1 Trades" in out
+    assert "2025q2" in out and "nicht gefunden" in out
+    main(["history", "--from", "2025q1", "--to", "2025q2", "--db", str(db)])
+    assert calls == ["2025q1", "2025q2", "2025q2"]
+
+
+def test_parse_rejects_quarter_without_trades():
+    """Ändert die SEC ein Format, darf ein leeres Quartal nicht als geladen gelten (Review I2)."""
+    data = make_zip([sub("a1", "FORM 4")], [own("a1")], [tr("a1")])
+    with pytest.raises(ValueError, match="keine Käufe oder Verkäufe"):
+        parse_form345(data)
+
+
+def test_cli_history_survives_corrupt_download(tmp_path, monkeypatch, capsys):
+    """Abgebrochene oder kaputte Zip bricht die übrigen Quartale nicht ab (Review I1)."""
+    import http.client
+
+    import finance_ai.config
+    import finance_ai.latency.insider_history as history
+    from finance_ai.latency.__main__ import main
+
+    def fake_download(quarter, user_agent, opener=None):
+        if quarter == "2025q1":
+            return b"not a zip"
+        if quarter == "2025q2":
+            raise http.client.IncompleteRead(b"abc")
+        return make_zip([sub("a1")], [own("a1")], [tr("a1")])
+
+    monkeypatch.setattr(history, "download_quarter", fake_download)
+    monkeypatch.setattr(finance_ai.config, "sec_user_agent", lambda: "Test test@example.org")
+    db = tmp_path / "l.sqlite"
+    main(["history", "--from", "2025q1", "--to", "2025q3", "--db", str(db)])
+    out = capsys.readouterr().out
+    assert out.count("Fehler") == 2
+    assert "2025q3  1 Trades" in out
