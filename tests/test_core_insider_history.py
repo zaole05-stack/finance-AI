@@ -8,7 +8,11 @@ from finance_ai.core.insider_history import (
     InsiderTrade,
     classify_owner,
     classify_trade_pattern,
+    loaded_quarters,
+    mark_quarter_loaded,
+    missing_quarters,
     owner_trades,
+    quarters_between,
     save_trades,
 )
 from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED
@@ -235,3 +239,37 @@ def test_classify_owner_reads_filings_up_to_new_year_in_new_york(conn):
     save_trades(other, every_year(12, (2023, 2024)) + [too_late])
     assert classify_owner(other, "1234", ISSUER, at=NOW) == UNCLASSIFIED
     other.close()
+
+
+def test_missing_quarters_are_those_the_classification_needs_and_lacks(conn):
+    """Beschluss 14: Die Historie muss vor dem Teststart vollständig sein."""
+    needed = [f"{y}q{q}" for y in (2023, 2024, 2025) for q in (1, 2, 3, 4)]
+    assert missing_quarters(conn, 2026) == needed
+
+    for quarter in needed:
+        if quarter != "2024q2":
+            mark_quarter_loaded(conn, quarter, trades=10, at=NOW)
+    mark_quarter_loaded(conn, "2026q1", trades=10, at=NOW)  # wird für 2026 nicht gebraucht
+
+    assert missing_quarters(conn, 2026) == ["2024q2"]
+    assert loaded_quarters(conn) == set(needed) - {"2024q2"} | {"2026q1"}
+
+
+def test_marking_a_quarter_twice_keeps_the_first_entry(conn):
+    mark_quarter_loaded(conn, "2025q4", trades=10, at=NOW)
+    mark_quarter_loaded(conn, "2025q4", trades=0, at=NOW + timedelta(days=1))
+
+    row = conn.execute("SELECT trades, loaded_at FROM insider_history_quarters").fetchone()
+    assert (row["trades"], storage.from_db_time(row["loaded_at"])) == (10, NOW)
+
+
+def test_quarter_name_is_checked(conn):
+    with pytest.raises(ValueError, match="Quartal"):
+        mark_quarter_loaded(conn, "2025Q4", trades=1, at=NOW)
+
+
+def test_quarters_between_crosses_years():
+    assert quarters_between("2025q3", "2026q2") == ["2025q3", "2025q4", "2026q1", "2026q2"]
+    assert quarters_between("2026q2", "2026q1") == []
+    with pytest.raises(ValueError, match="Quartal"):
+        quarters_between("2025", "2026q1")

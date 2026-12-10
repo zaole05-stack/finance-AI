@@ -5,9 +5,11 @@ from decimal import Decimal as D
 
 import pytest
 from test_decision import RULES, T0, sig
+from test_sec_insider_history import quarter_zip
 
 from finance_ai import betrieb
 from finance_ai.core import storage
+from finance_ai.core.insider_history import loaded_quarters
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
 from finance_ai.decision.regelwerk import code_rules
@@ -151,3 +153,44 @@ def test_cli_creates_run_with_current_settings_and_shows_log(tmp_path, capsys):
     assert betrieb.main([*base, "protokoll", "--testlauf", "t1"]) == 0
     with pytest.raises(SystemExit, match="gibt es nicht"):
         betrieb.main([*base, "lauf", "--testlauf", "fehlt"])
+
+
+def test_history_load_saves_published_quarters_and_names_the_others(tmp_path):
+    conn = storage.connect()
+    published = {"2026q3": quarter_zip(tmp_path)}
+
+    def download(only):
+        return {q: published[q] for q in only if q in published}
+
+    result = betrieb.load_history(conn, "2026q3", "2026q4", download, T0)
+
+    assert [(r.quarter, r.new) for r in result.loaded] == [("2026q3", 15)]
+    assert result.unavailable == ["2026q4"]
+    assert loaded_quarters(conn) == {"2026q3"}
+
+
+def test_cli_loads_history_and_says_what_is_missing(tmp_path, capsys, monkeypatch):
+    path = quarter_zip(tmp_path)
+    monkeypatch.setattr(betrieb, "_sec_downloader", lambda raw_dir: lambda only: {"2026q3": path})
+    base = ["--db", str(tmp_path / "finance_ai.sqlite"), "--backup-dir", str(tmp_path / "b")]
+
+    code = betrieb.main([*base, "historie-laden", "--von", "2026q3", "--bis", "2026q3"],
+                        clock=lambda: T0)
+
+    out = capsys.readouterr().out
+    assert code == 1  # die Vorjahre fehlen noch
+    assert "2026q3: 15 neue Trades" in out
+    assert f"{T0.year - 3}q1" in out and "fehlen" in out
+
+
+def test_cli_reports_a_failed_download_without_traceback(tmp_path, monkeypatch):
+    def failing(raw_dir):
+        def download(only):
+            raise RuntimeError("Übersichtsseite nicht erreichbar")
+        return download
+
+    monkeypatch.setattr(betrieb, "_sec_downloader", failing)
+    base = ["--db", str(tmp_path / "finance_ai.sqlite"), "--backup-dir", str(tmp_path / "b")]
+
+    with pytest.raises(SystemExit, match="nicht erreichbar"):
+        betrieb.main([*base, "historie-laden"], clock=lambda: T0)
