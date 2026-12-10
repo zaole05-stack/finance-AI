@@ -7,14 +7,27 @@ Pomorski (2012), "Decoding Inside Information", Journal of Finance 67(3).
   Trades, auch Verkäufe und kleine Käufe. Personen werden an der Owner-CIK
   erkannt, nicht am Namen.
 - Gemeinsame Meldungen mehrerer Insider stehen je Person einmal in der Tabelle.
-- Kein Look-ahead: Die Einstufung zum Zeitpunkt `at` sieht nur Trades, deren
-  Meldung bis `at` veröffentlicht war (`filed_at`), nicht das Handelsdatum.
+- Kein Look-ahead: Eingestuft wird zum 01.01. des Signaljahrs (New York). Es
+  zählen nur Meldungen, die davor veröffentlicht waren (`filed_at`). Eine
+  verspätete Meldung ändert die Einstufung im laufenden Jahr also nie.
 
-**Vorläufig:** Die genaue Definition von „Routine“ ist im Volltext der Studie
-noch nicht geprüft (BEREICH-A.md, Offen Punkt 1). Die Regel unten folgt dem
-Grundgedanken der Studie: Wer jedes Jahr im selben Kalendermonat handelt,
-handelt aus Gewohnheit, nicht aus Information. Die Parameter (`years`,
-`codes`) gehören ins eingefrorene Regelwerk, sobald sie geprüft sind.
+Die Regel folgt dem Volltext der Studie (Abschnitt II, S. 11–12), wie in
+docs/plans/2026-12-06-insider-typ.md, Abschnitt „Regel“:
+
+- Einheit ist das Paar aus Insider (Owner-CIK) und Emittent (Issuer-CIK).
+- Vorgeschichte: in jedem der drei Jahre Y−3 bis Y−1 mindestens ein Kauf oder
+  Verkauf am Markt (P, S). Sonst `unclassified`.
+- Routine: Es gibt einen Kalendermonat, in dem in allen drei Jahren gehandelt
+  wurde. Der Monat des neuen Trades spielt keine Rolle.
+- Opportunistisch: Vorgeschichte vorhanden, aber kein solcher Monat.
+
+Dieselbe Regel setzt latency/insider_type.py für die Latenz-Messung um. Ein
+Test in tests/test_core_insider_history.py prüft, dass beide übereinstimmen.
+
+**Grenze:** Fehlt in der Tabelle ein Quartal, erkennt diese Funktion das nicht.
+Ein Routine-Händler kann dann als opportunistisch erscheinen. Deshalb wird die
+Historie vor dem Teststart vollständig geladen (Beschluss 14). Die Parameter
+(`ROUTINE_YEARS`, `OPEN_MARKET_CODES`) stehen im eingefrorenen Regelwerk.
 """
 
 from __future__ import annotations
@@ -24,12 +37,17 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED
 from finance_ai.core.storage import from_db_time, to_db_time
 
 # Käufe und Verkäufe am offenen Markt (Form-4-Codes P und S).
 OPEN_MARKET_CODES = frozenset({"P", "S"})
+# Vorjahre, in denen gehandelt sein muss (Cohen, Malloy & Pomorski: drei).
+ROUTINE_YEARS = 3
+# Stichtag und Jahr eines Signals gelten in der Zeitzone der SEC.
+NEW_YORK = ZoneInfo("America/New_York")
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,34 +143,33 @@ def owner_trades(conn: sqlite3.Connection, owner_cik: str, known_at: datetime) -
     ]
 
 
+def year_start(year: int) -> datetime:
+    """Stichtag der Einstufung: 01.01. des Jahres, 0 Uhr in New York."""
+    return datetime(year, 1, 1, tzinfo=NEW_YORK)
+
+
 def classify_trade_pattern(
     history: Iterable[InsiderTrade],
-    trade_date: date,
-    years: int = 3,
+    year: int,
+    years: int = ROUTINE_YEARS,
     codes: frozenset[str] = OPEN_MARKET_CODES,
 ) -> str:
-    """Stuft einen Trade am `trade_date` ein: routine, opportunistic oder unclassified.
+    """Stuft ein Paar aus Insider und Emittent für das Kalenderjahr `year` ein.
 
-    Betrachtet werden die `years` Kalenderjahre vor dem Jahr des Trades.
-
-    - unclassified: nicht in jedem dieser Jahre ein Trade. Zu wenig Historie,
-      etwa bei neuen Führungskräften oder jungen Börsennotierungen.
-    - routine: in jedem dieser Jahre ein Trade im selben Kalendermonat.
-    - opportunistic: sonst.
-
-    `history` muss schon auf die Person und den Wissensstand (`owner_trades`)
-    beschränkt sein. Spätere Jahre werden ignoriert.
+    Ergebnis: routine, opportunistic oder unclassified (Regel im Modulkopf).
+    `history` muss schon auf das Paar beschränkt sein. Trades außerhalb der
+    `years` Vorjahre und Meldungen ab dem Stichtag werden ignoriert.
     """
     if years < 1:
         raise ValueError("years muss mindestens 1 sein")
-    window = range(trade_date.year - years, trade_date.year)
-    months_by_year: dict[int, set[int]] = {y: set() for y in window}
+    cutoff = year_start(year)
+    months_by_year: dict[int, set[int]] = {y: set() for y in range(year - years, year)}
     for trade in history:
-        if trade.code in codes and trade.trade_date.year in months_by_year:
+        if trade.code in codes and trade.trade_date.year in months_by_year and trade.filed_at < cutoff:
             months_by_year[trade.trade_date.year].add(trade.trade_date.month)
     if not all(months_by_year.values()):
         return UNCLASSIFIED
-    if all(trade_date.month in months for months in months_by_year.values()):
+    if set.intersection(*months_by_year.values()):
         return ROUTINE
     return OPPORTUNISTIC
 
@@ -160,10 +177,19 @@ def classify_trade_pattern(
 def classify_owner(
     conn: sqlite3.Connection,
     owner_cik: str,
-    trade_date: date,
-    known_at: datetime,
-    years: int = 3,
+    issuer_cik: str,
+    at: datetime,
+    years: int = ROUTINE_YEARS,
     codes: frozenset[str] = OPEN_MARKET_CODES,
 ) -> str:
-    """Einstufung mit der gespeicherten Historie, nur mit dem Wissen bis `known_at`."""
-    return classify_trade_pattern(owner_trades(conn, owner_cik, known_at), trade_date, years, codes)
+    """Einstufung eines Insiders bei einem Emittenten für ein Signal zum Zeitpunkt `at`.
+
+    Das Jahr ist das Kalenderjahr von `at` in New York. Gelesen wird nur, was
+    vor dem 01.01. dieses Jahres gemeldet war.
+    """
+    if at.utcoffset() is None:
+        raise ValueError("at braucht eine Zeitzone")
+    year = at.astimezone(NEW_YORK).year
+    issuer = str(int(issuer_cik))
+    known = owner_trades(conn, owner_cik, year_start(year))
+    return classify_trade_pattern((t for t in known if t.issuer_cik == issuer), year, years, codes)
