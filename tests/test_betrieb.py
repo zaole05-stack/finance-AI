@@ -106,6 +106,19 @@ def test_failed_price_download_skips_the_decision(db):
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
 
 
+def test_no_decision_when_even_the_benchmark_has_no_prices(db):
+    """yfinance meldet eine Störung oft als leere Antwort statt als Fehler."""
+    conn, run, backups = db
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=lambda t, s, e: [])
+
+    assert "Keine Entscheidung" in result.error
+    assert run.settings.benchmark_ticker in result.error
+    portfolio = run.portfolio(run.portfolios[0])
+    assert storage.list_decisions(conn, portfolio) == []
+    assert storage.pending_signals(conn, portfolio, T0)
+
+
 def test_failed_market_cap_lookup_is_logged_and_the_signal_stays_open(db):
     conn, _, backups = db
     run = create_test_run(
