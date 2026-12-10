@@ -149,3 +149,11 @@ def test_loaded_history_classifies_an_owner(tmp_path):
 def test_invalid_quarter_name_is_refused(tmp_path):
     with pytest.raises(ValueError, match="Quartal"):
         history.load_quarter(storage.connect(), "2026-3", quarter_zip(tmp_path), NOW)
+
+
+def test_leading_owners_are_officers_and_directors_only(tmp_path):
+    owners = history.leading_owners(quarter_zip(tmp_path))
+
+    assert owners[GPUS] == (AULT,)  # die Firma daneben hält nur über 10 %
+    assert owners[DBD] == ("1368469",)
+    assert DLHC not in owners  # nur 10-%-Halter

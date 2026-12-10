@@ -121,6 +121,21 @@ def read_quarter_trades(
     return QuarterTrades(trades, skipped)
 
 
+def leading_owners(path: Path) -> dict[str, tuple[str, ...]]:
+    """Je Meldung die Owner-CIKs der Führungskräfte (Officer oder Director).
+
+    Nur ihretwegen entsteht ein Signal (experts/insider.py). Meldungen ohne
+    Führungskraft fehlen im Ergebnis.
+    """
+    found: dict[str, list[str]] = defaultdict(list)
+    with zipfile.ZipFile(path) as archive:
+        for row in _rows(archive, "REPORTINGOWNER.tsv"):
+            roles = {part.strip().lower() for part in row["RPTOWNER_RELATIONSHIP"].split(",")}
+            if roles & {"officer", "director"}:
+                found[row["ACCESSION_NUMBER"]].append(str(int(row["RPTOWNERCIK"])))
+    return {accession: tuple(ciks) for accession, ciks in found.items()}
+
+
 def load_quarter(conn: sqlite3.Connection, quarter: str, path: Path, now: datetime) -> QuarterLoad:
     """Speichert die Trades eines Quartals und merkt das Quartal als geladen.
 
