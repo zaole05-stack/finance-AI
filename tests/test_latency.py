@@ -561,17 +561,17 @@ def insert_polls(conn, run_start: datetime, offsets_status: list[tuple[float, st
         ])
 
 
-def test_poll_days_flags_failure_rate_and_blind_time():
-    """Gestört: mehr als 5 % Fehler oder mehr als 5 min blind (Pausen über 10 s)."""
+def test_poll_days_flag_only_blind_time():
+    """Gestört: mehr als 5 min blind (Pausen über 10 s). Die Fehlerquote zählt nicht (Nachtrag 10.12.)."""
     from finance_ai.latency.analysis import poll_days
 
     conn = connect()
     ok = "ok"
     timeout = "TimeoutError: timed out"
-    # 07.12.: 1 Fehler von 21 (4,8 %), aber eine Pause von 302 s (Ende zu Ende) -> gestört
+    # 07.12.: 1 Fehler von 21, aber eine Pause von 302 s (Ende zu Ende) -> gestört
     insert_polls(conn, et(2026, 12, 7, 9, 25),
                  [(t, ok) for t in range(19)] + [(19, timeout), (19 + 301, ok)])
-    # 08.12.: 2 Fehler von 20 (10 %), keine lange Pause -> gestört
+    # 08.12.: 2 Fehler von 20 (10 %), keine lange Pause -> ungestört
     insert_polls(conn, et(2026, 12, 8, 9, 25),
                  [(t, ok) for t in range(18)] + [(18, timeout), (19, timeout)])
     # 09.12.: kein Fehler, Pausen von 9,9 s zählen noch nicht als blind -> ungestört
@@ -580,9 +580,30 @@ def test_poll_days_flags_failure_rate_and_blind_time():
     days = {d.day: d for d in poll_days(conn)}
     d7, d8, d9 = days[date(2026, 12, 7)], days[date(2026, 12, 8)], days[date(2026, 12, 9)]
     assert (d7.polls, d7.failed, d7.blind_s, d7.disturbed) == (21, 1, pytest.approx(302), True)
-    assert (d8.polls, d8.failed, d8.blind_s, d8.disturbed) == (20, 2, 0, True)
+    assert (d8.polls, d8.failed, d8.blind_s, d8.disturbed) == (20, 2, 0, False)
     assert (d9.failed, d9.blind_s, d9.disturbed) == (0, 0, False)
     assert d9.longest_pause_s == pytest.approx(9.9)
+
+
+def test_poll_days_count_blind_time_at_start_and_end_of_a_run():
+    """Ohne Fehlerquote muss ein Ausfall auch ohne zweiten Erfolg als blind zählen.
+
+    Blind ist dann auch: Laufbeginn bis zum ersten Erfolg und letzter Erfolg bis
+    zum Ende des letzten Versuchs (Nachtrag 10.12.).
+    """
+    from finance_ai.latency.analysis import poll_days
+
+    conn = connect()
+    timeout = "TimeoutError: timed out"
+    # 07.12.: nur Fehler, 400 s lang -> Laufbeginn bis Ende des letzten Versuchs = 400,1 s
+    insert_polls(conn, et(2026, 12, 7, 9, 25), [(t, timeout) for t in range(0, 401, 2)])
+    # 08.12.: ein Erfolg, danach 400 s nur Fehler -> 0,1 bis 400,1 = 400 s
+    insert_polls(conn, et(2026, 12, 8, 9, 25), [(0, "ok")] + [(t, timeout) for t in range(2, 401, 2)])
+
+    days = {d.day: d for d in poll_days(conn)}
+    d7, d8 = days[date(2026, 12, 7)], days[date(2026, 12, 8)]
+    assert (d7.blind_s, d7.longest_pause_s, d7.disturbed) == (pytest.approx(400.1), pytest.approx(400.1), True)
+    assert (d8.blind_s, d8.disturbed) == (pytest.approx(400), True)
 
 
 def test_poll_days_count_no_pause_overnight_between_runs():
@@ -613,14 +634,15 @@ def test_poll_days_measure_pause_from_last_completion_with_overlapping_threads()
 
 def test_report_lists_poll_days_and_side_verdict_without_disturbed_days():
     """Das Haupturteil zählt alle Tage; ohne gestörte Tage nur als Nebenangabe."""
-    conn = conn_with_mixed_sightings()  # GOOD am 24.11. in der Messgruppe
+    conn = conn_with_mixed_sightings()  # GOOD am 24.11. in der Messgruppe, Lauf ab 09:25
+    start = et(2026, 11, 24, 9, 25)
     with conn:
         conn.executemany("INSERT INTO polls VALUES (?, ?, ?, ?)", [
-            (to_db_time(et(2026, 11, 24, 9, 30, s)), 0.1, "ok" if s % 2 else "TimeoutError: x", 0)
-            for s in range(10)
+            (to_db_time(start + timedelta(seconds=t)), 0.1, status, 0)
+            for t, status in [(1, "ok"), (2, "TimeoutError: x"), (3, "ok"), (403, "ok")]  # Pause 400 s
         ])
     text = render_report(conn)
-    assert "| 2026-11-24 | 10 | 5 (50.0 %) | 0 s | 2.0 s | ja |" in text
+    assert "| 2026-11-24 | 4 | 1 (25.0 %) | 400 s | 400.0 s | ja |" in text
     assert "**OFFEN**: n = 1" in text  # Haupturteil unverändert
     assert "Ohne gestörte Tage (1 von 1 Tagen gestört, ändert das Urteil nicht): **OFFEN**, n = 0" in text
 
