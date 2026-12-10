@@ -52,6 +52,42 @@ def test_day_reports_success_when_poll_runs_to_end(tmp_path):
     assert code == 0
 
 
+def run_day_again(tmp_path: Path, earlier_log: str) -> tuple[int, str]:
+    """Zweiter Start am selben Tag nach --until (Anmelde-Trigger), Protokoll des ersten Laufs liegt schon da."""
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    today = datetime.now(UTC).astimezone(EASTERN)
+    (logs / f"latency-{today:%Y-%m-%d}.log").write_text(earlier_log, encoding="utf-8")
+    fake = tmp_path / "fake-python.cmd"
+    fake.write_text("@echo fake %*\r\n@exit /b 0\r\n", encoding="ascii")
+    until = today - timedelta(seconds=5)
+    done = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
+         "-NoWait", "-Until", until.strftime("%H:%M:%S"), "-Python", str(fake),
+         "-LogDir", str(logs), "-RetrySeconds", "1", "-Db", str(tmp_path / "x.sqlite")],
+        capture_output=True, timeout=60,
+    )
+    return done.returncode, "".join(p.read_text(encoding="utf-8-sig") for p in logs.glob("latency-*.log"))
+
+
+@windows_only
+def test_day_already_finished_does_nothing(tmp_path):
+    """Anmeldung am Abend nach einem fertigen Tag: kein zweites prices/owners, kein Fehler."""
+    code, log = run_day_again(tmp_path, "16:12:00 ET  prices\n16:12:30 ET  owners\n16:13:00 ET  Ende, poll vollständig\n")
+    assert "Tag schon abgeschlossen" in log, log
+    assert log.count("ET  prices") == 1
+    assert code == 0
+
+
+@windows_only
+def test_day_interrupted_by_restart_still_runs_prices(tmp_path):
+    """Neustart mitten im Handel, Anmeldung nach --until: prices und owners laufen noch."""
+    code, log = run_day_again(tmp_path, "09:41:30 ET  poll bis 16:05 ET (Versuch 1)\n")
+    assert "Tag schon abgeschlossen" not in log
+    assert log.count("ET  prices") == 1 and "ET  owners" in log
+    assert code == 1  # poll war nicht vollständig
+
+
 def test_cli_poll_passes_until_to_run(monkeypatch, tmp_path):
     """`poll --until` kommt beim Poller an. Startet nie einen echten Poller: run ist ersetzt."""
     import finance_ai.config as config

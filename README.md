@@ -56,6 +56,10 @@ folgen `prices` und `owners`. Der Rechner bleibt dabei wach, muss aber
 eingeschaltet, angemeldet und am Netz sein. Protokoll:
 `data\logs\latency-JJJJ-MM-TT.log`. Lief `poll` nicht bis zum Ende, endet die
 Aufgabe mit Ergebnis 1 (in der Aufgabenplanung als „Letztes Ergebnis“ sichtbar).
+Die Aufgabe startet außerdem bei jeder Anmeldung: Nach einem Neustart am
+Nachmittag läuft der Tag weiter, nach 16:05 ET laufen wenigstens `prices` und
+`owners` nach. Ist der Tag schon fertig, beendet sie sich sofort. Wer die Aufgabe
+vor diesem Auslöser eingerichtet hat, ruft das Skript erneut als Administrator auf.
 
 Von Hand, an jedem Handelstag von 09:25 bis 16:05 ET (15:25–22:05 MEZ):
 

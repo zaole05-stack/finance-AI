@@ -17,11 +17,14 @@ $script = Join-Path $repo 'scripts\latency-day.ps1'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $repo `
     -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
 $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At '14:00'
+# Zweiter Auslöser bei der Anmeldung: Nach einem Neustart am Nachmittag läuft der Tag weiter
+# (oder prices und owners laufen nach). Ist der Tag schon fertig, beendet sich das Skript sofort.
+$logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 # 18 h: Ein nachgeholter Start kurz nach Mitternacht ET wartet bis 09:25 und endet gegen 16:15 ET
 # (gut 16 h). Ein kürzeres Limit würde ihn mitten im Handelstag abbrechen.
 $settings = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 18) -MultipleInstances IgnoreNew
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive `
     -RunLevel Highest
-Register-ScheduledTask -TaskName 'finance-AI Latenz-Messung' -Action $action -Trigger $trigger `
+Register-ScheduledTask -TaskName 'finance-AI Latenz-Messung' -Action $action -Trigger @($trigger, $logon) `
     -Settings $settings -Principal $principal -Description 'Latenz-Messung: poll, prices, owners (docs/plans/2026-12-06-latenz-messung.md)' -Force

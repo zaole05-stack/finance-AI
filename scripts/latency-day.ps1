@@ -61,13 +61,23 @@ if (-not $NoWait -and ($weekday -eq 'Saturday' -or $weekday -eq 'Sunday')) {
     exit 0
 }
 
+# Zweiter Start am selben Tag (Anmelde-Trigger, etwa nach einem Neustart): Ist der Tag
+# schon fertig, nichts tun. Sonst wie gewohnt weiter, auch wenn es für poll zu spät ist,
+# damit prices und owners noch laufen.
+$stopAt = [TimeSpan]::Parse($Until)
+if ((Get-Eastern).TimeOfDay -ge $stopAt -and (Test-Path $log) -and
+    (Select-String -Path $log -Pattern 'Ende, poll' -SimpleMatch -Quiet)) {
+    Write-Log 'Tag schon abgeschlossen, nichts zu tun'
+    [FinanceAI.Power]::SetThreadExecutionState([uint32]'0x80000000') | Out-Null
+    exit 0
+}
+
 Write-Log 'Start, warte auf 09:25 ET'
 Wait-Eastern '09:25'
 
 # Bis --until immer wieder starten: Ein Netzausfall oder eine falsche Uhr beim Start
 # kostet so nur Minuten, nicht den Tag. Vor jedem Start die Uhr stellen (braucht
 # Administratorrechte, siehe register-latency-task.ps1); poll bricht bei zu großer Abweichung ab.
-$stopAt = [TimeSpan]::Parse($Until)
 $pollOk = $false
 $attempt = 0
 while ((Get-Eastern).TimeOfDay -lt $stopAt) {
