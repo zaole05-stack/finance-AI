@@ -35,6 +35,11 @@ def code_rules() -> dict:
         "Routine": {
             "Vorjahre": insider_history.ROUTINE_YEARS,
             "Codes": sorted(insider_history.OPEN_MARKET_CODES),
+            # Die Logik selbst (core/insider_history.py). Ändert sie sich, hier anpassen:
+            # Das beendet laufende Testläufe wie jede andere Regeländerung.
+            "Quelle": "Cohen, Malloy & Pomorski 2012, Abschnitt II",
+            "Einheit": "Insider und Emittent",
+            "Stichtag": "01.01. des Signaljahrs, New York",
         },
     }
 

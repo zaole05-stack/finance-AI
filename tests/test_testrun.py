@@ -244,6 +244,14 @@ def test_run_from_before_code_rules_takes_no_decisions(conn):
         run_test_run(conn, old, T0, PRICES)
 
 
+def test_code_rules_name_the_routine_rule():
+    """Auch die Logik der Routine-Regel steht im Regelwerk, nicht nur ihre Zahlen."""
+    routine = code_rules()["Routine"]
+    assert routine["Einheit"] == "Insider und Emittent"
+    assert routine["Stichtag"] == "01.01. des Signaljahrs, New York"
+    assert routine["Quelle"].startswith("Cohen, Malloy & Pomorski 2012")
+
+
 def test_fingerprint_ignores_key_order():
     rules = code_rules()
     reordered = dict(reversed(list(rules.items())))
