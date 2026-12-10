@@ -216,8 +216,62 @@ BEGIN
 END;
 """
 
+# Protokoll der stündlichen Läufe (betrieb.py, BEREICH-A.md Offen 5). Ausfälle
+# und Lücken im Scan sollen im Ergebnis sichtbar sein. scan_until NULL heißt:
+# Scan fehlgeschlagen, der nächste Lauf scannt ab demselben Zeitpunkt.
+_OPERATION_RUNS_V6 = """
+CREATE TABLE operation_runs (
+    id             INTEGER PRIMARY KEY,
+    test_run       TEXT NOT NULL REFERENCES test_runs (id),
+    started_at     TEXT NOT NULL,
+    finished_at    TEXT NOT NULL,
+    scan_since     TEXT NOT NULL,
+    scan_until     TEXT,
+    new_signals    INTEGER NOT NULL,
+    orders         INTEGER NOT NULL,
+    missing_prices TEXT NOT NULL DEFAULT '[]',
+    backup         TEXT,
+    error          TEXT
+);
+CREATE INDEX operation_runs_test_run ON operation_runs (test_run, started_at);
+"""
+
+# Protokoll der Bug-Fixes am laufenden Testlauf (core/bugfixes.py, Beschluss 2).
+# Einträge kommen nur dazu, und nur solange der Testlauf läuft.
+_BUG_FIXES_V7 = """
+CREATE TABLE bug_fixes (
+    id          INTEGER PRIMARY KEY,
+    test_run    TEXT NOT NULL REFERENCES test_runs (id),
+    fixed_at    TEXT NOT NULL,
+    rule        TEXT NOT NULL,
+    reason      TEXT NOT NULL,
+    commit_hash TEXT NOT NULL
+);
+CREATE INDEX bug_fixes_test_run ON bug_fixes (test_run, fixed_at);
+
+CREATE TRIGGER bug_fixes_within_run BEFORE INSERT ON bug_fixes
+WHEN EXISTS (
+    SELECT 1 FROM test_runs r WHERE r.id = NEW.test_run
+      AND (NEW.fixed_at < r.started_at OR r.ended_at IS NOT NULL)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'Bug-Fix außerhalb des Testlaufs');
+END;
+
+CREATE TRIGGER bug_fixes_no_update BEFORE UPDATE ON bug_fixes
+BEGIN
+    SELECT RAISE(ABORT, 'Bug-Fix-Einträge sind unveränderlich');
+END;
+
+CREATE TRIGGER bug_fixes_no_delete BEFORE DELETE ON bug_fixes
+BEGIN
+    SELECT RAISE(ABORT, 'Bug-Fix-Einträge werden nicht gelöscht');
+END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
+    _OPERATION_RUNS_V6, _BUG_FIXES_V7,
 )
 
 

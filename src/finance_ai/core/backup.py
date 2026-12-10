@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -73,6 +74,53 @@ def latest_backup_time(target_dir: str | Path) -> datetime | None:
         if (m := _NAME.match(p.name))
     ]
     return max(stamps, default=None)
+
+
+def latest_backup(target_dir: str | Path) -> Path | None:
+    """Jüngste Kopie laut Dateiname, oder None."""
+    target = Path(target_dir)
+    if not target.is_dir():
+        return None
+    return max(
+        (p for p in target.iterdir() if _NAME.match(p.name)), key=lambda p: p.name, default=None
+    )
+
+
+def restore(path: str | Path, target: str | Path) -> dict[str, int]:
+    """Spielt eine Kopie nach `target` zurück, prüft sie und zählt die Zeilen je Tabelle.
+
+    Überschreibt nie eine vorhandene Datei. Die Kopie selbst wird nur gelesen.
+    Ist sie unbrauchbar, bleibt keine Datei unter `target` zurück.
+    """
+    target = Path(target)
+    if target.exists():
+        raise FileExistsError(target)
+    try:
+        with (
+            closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)) as source,
+            closing(sqlite3.connect(target)) as dest,
+        ):
+            source.backup(dest)
+            problems = [r[0] for r in dest.execute("PRAGMA integrity_check") if r[0] != "ok"]
+            problems += [f"Fremdschlüssel in {r[0]}" for r in dest.execute("PRAGMA foreign_key_check")]
+            if problems:
+                raise BackupError(f"Kopie fehlerhaft: {'; '.join(problems[:5])}")
+            tables = [
+                r[0]
+                for r in dest.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                )
+            ]
+            if not tables:
+                raise BackupError("Kopie enthält keine Tabellen")
+            return {t: dest.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+    except sqlite3.Error as error:
+        target.unlink(missing_ok=True)
+        raise BackupError(f"Kopie nicht lesbar: {error}") from error
+    except BackupError:
+        target.unlink(missing_ok=True)
+        raise
 
 
 def backup_if_due(
