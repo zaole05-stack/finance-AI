@@ -36,7 +36,9 @@ def run_day(tmp_path: Path, fake_cmd: str, seconds: int, retry: int = 1) -> tupl
 @windows_only
 def test_day_keeps_restarting_poll_until_end(tmp_path):
     """Ein früh scheiternder poll wird bis --until neu gestartet, nicht nach 5 Versuchen aufgegeben."""
-    code, log = run_day(tmp_path, "@echo fake %*\r\n@exit /b 1\r\n", seconds=12)
+    # Ein Versuch dauert etwa 2 s (w32tm, cmd, 1 s Pause). 20 s lassen Luft über 5 Versuche,
+    # auch wenn w32tm ohne Netz länger braucht.
+    code, log = run_day(tmp_path, "@echo fake %*\r\n@exit /b 1\r\n", seconds=20)
     assert log.count("poll vorzeitig beendet") > 5, log
     assert "prices" in log and "owners" in log
     assert code == 1  # Messung fehlgeschlagen: die Aufgabe zeigt einen Fehler
@@ -45,8 +47,11 @@ def test_day_keeps_restarting_poll_until_end(tmp_path):
 @windows_only
 def test_day_reports_success_when_poll_runs_to_end(tmp_path):
     """poll läuft bis --until und endet mit 0: kein Neustart, Exitcode 0."""
-    fake = "@ping -n 5 127.0.0.1 >nul\r\n@exit /b 0\r\n"  # ~4 s
-    code, log = run_day(tmp_path, fake, seconds=2)
+    # Der Puffer bis --until muss den Start von PowerShell mit Add-Type abdecken (oft über
+    # 2 s), sonst meldet das Skript „zu spät gestartet“. Der Ersatz-poll läuft darüber hinaus.
+    # Nur poll wartet (~15 s); %3 ist der Unterbefehl nach "-m finance_ai.latency".
+    fake = '@if "%3"=="poll" ping -n 16 127.0.0.1 >nul\r\n@exit /b 0\r\n'
+    code, log = run_day(tmp_path, fake, seconds=10)
     assert "poll bis" in log and "Ende" in log, log
     assert "poll vorzeitig beendet" not in log
     assert code == 0
