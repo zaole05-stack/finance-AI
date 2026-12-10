@@ -15,7 +15,7 @@ markiert.
 | 2 | Alle Einstiege fallen auf etwa 2 Tage | Code | A | offen, Regeländerung |
 | 3 | Der Routine-Ausschluss wirkt im Betrieb nicht | Code | A + B | Lader gebaut, Rest offen |
 | 4 | Aktiensplits verfälschen den Depotwert | Code + gemessen | A | offen |
-| 5 | Vorübergehende Störung wird zur endgültigen Ablehnung | Code + gemessen | A | zwei Fälle behoben, einer offen |
+| 5 | Vorübergehende Störung wird zur endgültigen Ablehnung | Code + gemessen | A | drei Fälle behoben, einer offen |
 | 6 | Der Scan kann an vollen Tagen Meldungen verlieren | gemessen | A + B | offen |
 | 7 | Börsenwert im Betrieb und im Backtest aus zwei Quellen | Code | A | offen |
 | 8 | Kleinere Lücken | Code | A, B | offen |
@@ -172,7 +172,7 @@ falsch, wenn nur ein Abruf gescheitert ist.
 | Yahoo liefert für den Börsenwert einen Fehler | „Börsenwert unbekannt“, endgültig | behoben, `fix/boersenwert-netzfehler` (`5e8ae8c`) |
 | Yahoo liefert für alle Ticker leere Kurse | jedes Signal der Stunde „kein aktueller Kurs“, endgültig | behoben, gleicher Branch (`b2d87c1`) |
 | Yahoo liefert für einen einzelnen Ticker keine Kurse | „kein aktueller Kurs“, endgültig | offen |
-| Yahoo antwortet beim ersten Laden der Tageskurse nicht | Ticker gilt im Kursspeicher für immer als „ohne Kurse“ | offen, geteilte Datei A + B |
+| Yahoo antwortet beim ersten Laden der Tageskurse nicht | Ticker gilt im Kursspeicher für immer als „ohne Kurse“ | behoben in `fix/kursspeicher-leerer-abruf` (`477d7cd`), geteilte Datei A + B |
 
 **Gemessen** (yfinance 1.8.0): Ein unbekannter Ticker gibt `None` zurück,
 eine tote Verbindung wirft `ConnectionError`. Der alte Code machte aus beidem
@@ -190,8 +190,11 @@ Kursen. Ein Abruf zwölf Minuten später lieferte Kurse seit 2018. Der Backtest
 hätte die Firma still als „ohne Kurs“ geführt. Wie oft das vorkommt: Von
 2.337 Tickern, die der Speicher als „ohne Kurse“ führt, habe ich 40 zufällig
 neu abgefragt. Keiner hatte Kurse. Der Fehler ist also selten (bei 0 von 40
-unter etwa 8 %), aber er ist nicht sichtbar. Vorschlag: einen leeren Abruf
-erst nach einem zweiten Versuch speichern.
+unter etwa 8 %), aber er ist nicht sichtbar. Der Fix fragt bei einer leeren
+Antwort einmal nach, bevor der Speicher sie festhält. Kosten: Bei jedem
+wirklich unbekannten Ticker ein zweiter Abruf und zwei Sekunden Wartezeit.
+Bei 2.337 solchen Tickern wäre ein vollständiger Neuaufbau des Speichers
+rund 80 Minuten länger. Bestehende falsche Einträge heilt der Fix nicht.
 
 **Hinweis.** Nach dem Fix gilt ein Lauf mit gescheitertem Börsenwert-Abruf
 als nicht gelungen (Fehlertext im Protokoll). Das ist gewollt, aber eine
