@@ -178,7 +178,7 @@ falsch, wenn nur ein Abruf gescheitert ist.
 |---|---|---|
 | Yahoo ist beim Abruf des Börsenwerts gestört | „Börsenwert unbekannt“, endgültig | behoben, `fix/boersenwert-netzfehler` (`5e8ae8c`, `a2a0fc2`) |
 | Yahoo liefert für alle Ticker leere Kurse | jedes Signal der Stunde „kein aktueller Kurs“, endgültig | behoben, gleicher Branch (`b2d87c1`) |
-| Yahoo liefert für einen einzelnen Ticker keine Kurse | „kein aktueller Kurs“, endgültig | behoben, `fix/signal-ohne-kurs` (`85fdb09`), baut auf `fix/boersenwert-netzfehler` auf |
+| Yahoo liefert für einen einzelnen Ticker keine Kurse | „kein aktueller Kurs“, endgültig | behoben, `fix/signal-ohne-kurs` (`85fdb09`, `13281ed`), baut auf `fix/boersenwert-netzfehler` auf |
 | Yahoo antwortet beim ersten Laden der Tageskurse nicht | Ticker gilt im Kursspeicher für immer als „ohne Kurse“ | behoben in `fix/kursspeicher-leerer-abruf` (`d3508da`), geteilte Datei A + B |
 | Nur der Vergleichs-ETF hat keine Kurse | Lauf entscheidet trotzdem | neu: Der Lauf entscheidet in dieser Stunde nichts, auch keine fälligen Verkäufe. Folge von `b2d87c1`, nicht nachgestellt |
 
@@ -207,17 +207,27 @@ Was bleibt:
   zu werden.
 - Ein Ticker mit Ausnahme kostet zwei Abrufe mehr.
 
-**Der Fall ohne Kurs** (`85fdb09`). Ein Signal ohne Kurs bleibt offen, bis es
+**Der Fall ohne Kurs** (`85fdb09`, `13281ed`). Ein Signal ohne Kurs bleibt offen, bis es
 das Höchstalter von 3 Tagen überschreitet. Dann lautet der Grund „Signal
 älter als 3 Tage, bis dahin kein Kurs“. Das kostet höchstens 72 zusätzliche
 Kursabrufe je Signal. Mit Börsenwert-Grenze kommt je Stunde ein Abruf des
 Börsenwerts dazu. Der Lauf gilt dabei als gelungen. Die Ticker stehen wie
 bisher unter „ohne Kurs“ im Protokoll.
 
+Die erste Fassung (`85fdb09`) hatte einen Fehler, den das Gegenlesen fand:
+Das Höchstalter hing am jüngsten Signal zum Ticker. Kam alle zwei Tage ein
+neues Signal dazu, blieben alle offen. Nachgestellt über 14 Tage: 7 offene
+Signale, das älteste 14 Tage alt. Bekam der Ticker dann Kurse, schlug er mit
+7 Signalen einen frischen Ticker mit 2. Die zweite Fassung (`13281ed`) lässt
+wartende Signale einzeln verfallen. Im selben Lauf bleibt 1 Signal offen.
+Das gilt jetzt auch für das Warten auf den Börsenwert.
+
 Was bleibt: „Kein aktueller Kurs“ heißt im Code „gar kein Kurs im Speicher“
 (`paper_trading/market_data.py:128`). Ein Kurs von vor fünf Tagen gilt als
-aktuell. Eine Aktie mit ausgesetztem Handel würde zum alten Kurs gekauft.
-Nicht nachgestellt.
+aktuell. Nachgestellt mit 9 Tage alten Kursen und leerer Antwort von Yahoo:
+Der Lauf kauft zum alten Kurs und gilt als gelungen. Das Warten greift also
+nur bei Tickern, die noch nie Kurse hatten. Wie alt ein Kurs sein darf, ist
+eine neue Regel und damit eine Entscheidung für das Team.
 
 **Der Kursspeicher.** `DailyPriceStore.ensure` merkt sich jeden Ticker
 nach dem ersten Abruf, auch mit 0 Kursen (`paper_trading/daily_prices.py:161`).
