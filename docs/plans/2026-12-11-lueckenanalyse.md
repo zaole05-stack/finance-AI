@@ -12,7 +12,7 @@ markiert.
 | # | Befund | Art | Wer | Stand |
 |---|---|---|---|---|
 | 1 | Das Urteil nach 6 Monaten ist statistisch nahe am Münzwurf | gerechnet | A + B | offen, Entscheidung |
-| 2 | Alle Einstiege fallen auf etwa 2 Tage | Code | A | offen, Regeländerung |
+| 2 | Alle Einstiege fallen vermutlich auf wenige Tage | Code und Zählung, Schluss | A | offen, Regeländerung |
 | 3 | Der Routine-Ausschluss wirkt im Betrieb nicht | Code | A + B | Lader gebaut, Rest offen |
 | 4 | Aktiensplits verfälschen den Depotwert | Code + gemessen | A | offen |
 | 5 | Vorübergehende Störung wird zur endgültigen Ablehnung | Code + gemessen | A | drei Fälle behoben, einer offen |
@@ -84,7 +84,7 @@ Das 10-Plätze-Depot nutzt davon 40 im Jahr.
 Quelle: Cohen, L., Malloy, C., Pomorski, L. (2012). Decoding Inside
 Information. *Journal of Finance* 67(3), 1009–1043.
 
-## 2. Alle Einstiege fallen auf etwa 2 Tage
+## 2. Alle Einstiege fallen vermutlich auf wenige Tage
 
 **Code.** `decision/agent.py` kauft, solange Plätze frei sind. Eine Grenze
 je Tag oder Woche gibt es nicht.
