@@ -271,13 +271,14 @@ END;
 
 # Erkannte Anpassungen der Kursreihe, vor allem Splits
 # (paper_trading/market_data.py, Lückenanalyse Befund 4). `factor` ist neuer
-# durch alter Kurs. Orders von vor `detected_at` rechnen in alten Stück.
+# durch alter Kurs. Ab `effective_from` sah ein Lauf Kurse in neuer Größe,
+# Orders von davor rechnen in alten Stück.
 _PRICE_ADJUSTMENTS_V8 = """
 CREATE TABLE price_adjustments (
     ticker      TEXT NOT NULL,
-    detected_at TEXT NOT NULL,
-    factor      TEXT NOT NULL CHECK (CAST(factor AS REAL) > 0),
-    PRIMARY KEY (ticker, detected_at)
+    effective_from TEXT NOT NULL,
+    factor         TEXT NOT NULL CHECK (CAST(factor AS REAL) > 0),
+    PRIMARY KEY (ticker, effective_from)
 );
 """
 

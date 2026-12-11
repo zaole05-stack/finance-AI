@@ -194,7 +194,8 @@ def test_split_only_before_the_first_unchanged_bar():
     src.download("ABC", t(0, day=23), t(21, day=23))
 
     assert src.first_at_or_after("ABC", t(0, day=20))[1] == D("45")
-    assert src.adjustments("ABC") == [(t(21, day=23), D("0.5"))]
+    # Ab dem ersten Balken in neuer Größe (17:30) sah der Agent neue Kurse.
+    assert src.adjustments("ABC") == [(t(17, 30, day=23), D("0.5"))]
 
 
 def test_reverse_split_factor_is_snapped_to_simple_ratio():
@@ -256,3 +257,46 @@ def test_partial_sell_after_split_sells_same_share():
     account = simulate([buy, sell], src, D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
     assert account.position("ABC").quantity == D("12")
     assert account.fills[1].quantity == D("8")
+
+
+def test_buy_from_the_run_that_saw_the_split_is_not_converted():
+    # Der Lauf um 20:00 lädt erst die Kurse (Split erkannt) und entscheidet dann
+    # mit dem neuen Kurs 50. Seine Order rechnet schon in neuen Stück.
+    src = split_source(hourly("ABC", 23, ["100"] * 4), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["50"] * 2))
+    src._clock = lambda: t(20, 0, day=24) + timedelta(seconds=3)  # Uhr läuft weiter
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    buy = Order(MAIN_PORTFOLIO, "ABC", Side.BUY, D("20"), t(20, day=24), ("s1",), "Kauf")
+    src._fetcher = fake_fetcher(hourly("ABC", 25, ["50"] * 2))
+    src._clock = lambda: t(20, day=25)
+    src.download("ABC", t(0, day=25), t(20, day=25))
+
+    account = simulate([buy], src, D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert account.fills[0].quantity == D("20")
+    assert account.cash == D("1000")
+
+
+def test_sell_of_everything_counted_also_sells_split_shares():
+    # Der zweite Kauf scheitert am Bargeld, der Agent zählt ihn trotzdem mit.
+    src = split_source(hourly("ABC", 23, ["100"] * 4), t(20, day=23))
+    buys = [
+        Order(MAIN_PORTFOLIO, "ABC", Side.BUY, D("10"), t(14, 30, day=23), ("s1",), "Kauf"),
+        Order(MAIN_PORTFOLIO, "ABC", Side.BUY, D("5"), t(15, 30, day=23), ("s2",), "Kauf"),
+    ]
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["50"] * 2))
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    sell = Order(MAIN_PORTFOLIO, "ABC", Side.SELL, D("15"), t(14, 30, day=24), ("s1", "s2"), "Ende")
+
+    account = simulate([*buys, sell], src, D("1200"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert len(account.rejections) == 1
+    assert account.positions == []
+
+
+def test_split_detected_despite_revised_latest_bar():
+    old = hourly("ABC", 20, ["90"] * 2) + hourly("ABC", 23, ["100", "100", "100", "50", "50"])
+    src = split_source(old, t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50", "50", "50", "50", "48"]))
+    src._clock = lambda: t(21, day=23)
+    src.download("ABC", t(0, day=23), t(21, day=23))
+    assert src.adjustments("ABC") == [(t(17, 30, day=23), D("0.5"))]

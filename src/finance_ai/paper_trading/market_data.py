@@ -45,6 +45,8 @@ ADJUSTMENT_TOLERANCE = Decimal("0.001")
 # So viele älteste Balken müssen denselben Faktor zeigen. Ein einzelner
 # korrigierter Balken ist eine Korrektur, keine Anpassung der Reihe.
 MIN_ADJUSTED_BARS = 3
+# Die jüngsten Balken der Überlappung dürfen ohne Muster abweichen.
+RECENT_REVISED_BARS = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +119,7 @@ class CachedPriceSource:
                 f"und {end.isoformat()} (Stundenkurse gibt es nur für die letzten 730 Tage)"
             )
         with self._conn:
-            self._apply_adjustment(bars, now)
+            self._apply_adjustment(bars, min(now, end))
             self._conn.executemany(
                 """
                 INSERT INTO price_bars VALUES (?, ?, ?, ?, ?)
@@ -131,8 +133,12 @@ class CachedPriceSource:
             )
         return len(bars)
 
-    def _apply_adjustment(self, bars: list[Bar], now: datetime) -> None:
-        """Rechnet ältere Balken um, wenn die neuen eine Anpassung zeigen (Modultext)."""
+    def _apply_adjustment(self, bars: list[Bar], seen_at: datetime) -> None:
+        """Rechnet ältere Balken um, wenn die neuen eine Anpassung zeigen (Modultext).
+
+        `seen_at` ist das Ende des Abrufs: Ab dann rechnet ein Lauf mit den neuen
+        Kursen. Stand ein Balken schon vorher in neuer Größe da, gilt sein Beginn.
+        """
         bars = sorted(bars, key=lambda b: b.start)
         ticker = bars[0].ticker
         stored = dict(
@@ -150,17 +156,24 @@ class CachedPriceSource:
         changed = 0
         while changed < len(overlap) and abs(overlap[changed][1] - 1) > ADJUSTMENT_TOLERANCE:
             changed += 1
-        # Nur ein Block am Anfang darf abweichen: danach muss alles unverändert sein.
-        if changed < MIN_ADJUSTED_BARS or any(
-            abs(r - 1) > ADJUSTMENT_TOLERANCE for _, r in overlap[changed:]
-        ):
+        # Nur ein Block am Anfang darf abweichen, danach muss alles unverändert
+        # sein. Ausgenommen sind die jüngsten Balken, die Yahoo oft nachträglich
+        # korrigiert. Sonst bliebe ein Split für immer unerkannt, denn ab dem
+        # nächsten Abruf stimmt die Überlappung wieder.
+        settled = overlap[changed : max(changed, len(overlap) - RECENT_REVISED_BARS)]
+        if changed < MIN_ADJUSTED_BARS or any(abs(r - 1) > ADJUSTMENT_TOLERANCE for _, r in settled):
             return
         ratios = [r for _, r in overlap[:changed]]
         factor = median(ratios)
         if any(abs(r / factor - 1) > ADJUSTMENT_TOLERANCE for r in ratios):
             return
         factor = _snap(factor)
-        boundary = overlap[changed][0] if changed < len(overlap) else bars[-1].start + HOUR
+        if changed < len(overlap):
+            boundary = overlap[changed][0]
+            effective = min(boundary, seen_at)
+        else:
+            boundary = bars[-1].start + HOUR
+            effective = seen_at
         older = self._conn.execute(
             "SELECT bar_start, open, close FROM price_bars WHERE ticker = ? AND bar_start < ?",
             (ticker, to_db_time(boundary)),
@@ -174,22 +187,22 @@ class CachedPriceSource:
         )
         self._conn.execute(
             "INSERT INTO price_adjustments VALUES (?, ?, ?)",
-            (ticker, to_db_time(now), str(factor)),
+            (ticker, to_db_time(effective), str(factor)),
         )
 
     def adjustments(self, ticker: str) -> list[tuple[datetime, Decimal]]:
-        """Erkannte Anpassungen des Tickers: (Zeitpunkt der Erkennung, Faktor)."""
+        """Erkannte Anpassungen: (ab wann die Kurse in neuer Größe galten, Faktor)."""
         return [
             (from_db_time(at), Decimal(f))
             for at, f in self._conn.execute(
-                "SELECT detected_at, factor FROM price_adjustments WHERE ticker = ? "
-                "ORDER BY detected_at",
+                "SELECT effective_from, factor FROM price_adjustments WHERE ticker = ? "
+                "ORDER BY effective_from",
                 (_key(ticker),),
             )
         ]
 
     def split_factor_since(self, ticker: str, when: datetime) -> Decimal:
-        """Produkt der Faktoren, die nach `when` erkannt wurden (1 ohne Anpassung).
+        """Produkt der Faktoren, die erst nach `when` galten (1 ohne Anpassung).
 
         Eine Order von `when` rechnet in Stück zu den damaligen Kursen. Geteilt
         durch diesen Faktor ergibt sie Stück zur heutigen Kursreihe.

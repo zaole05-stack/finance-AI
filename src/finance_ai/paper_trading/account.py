@@ -137,9 +137,11 @@ class Account:
                 self._ordered[ticker] = ordered + order.quantity
                 return fill
             held = self._positions.get(ticker)
-            if held is None or held.quantity == ordered or order.quantity > ordered:
+            if held is None or held.quantity == ordered:
                 quantity = order.quantity  # kein Split seit dem Kauf: Stück wie angegeben
-            elif order.quantity == ordered:
+            elif order.quantity >= ordered:
+                # Mehr als gezählt: Die Orders enthalten abgelehnte Käufe, gemeint
+                # ist der ganze Bestand.
                 quantity = held.quantity
             else:
                 quantity = held.quantity * order.quantity / ordered
