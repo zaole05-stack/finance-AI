@@ -146,3 +146,113 @@ def test_live_yahoo_hourly():
     assert bars, "Yahoo hat keine Stundenkurse geliefert"
     assert all(b.end - b.start == HOUR for b in bars)
     assert all(b.start.utcoffset() is not None for b in bars)
+
+
+# --- Splits und andere Anpassungen der Kursreihe (Lückenanalyse, Befund 4) ---
+
+COSTS0 = CostModel(fee_fixed=D("0"), slippage_rate=D("0"), tax_rate=D("0"))
+
+
+def hourly(ticker, day, prices, first_hour=14):
+    """Ein Balken je Stunde ab 14:30 UTC, Eröffnung = Schluss = Preis."""
+    return [
+        Bar(ticker, t(first_hour + i, 30, day), t(first_hour + i + 1, 30, day), D(p), D(p))
+        for i, p in enumerate(prices)
+    ]
+
+
+def split_source(old_bars, now):
+    conn = storage.connect()
+    src = CachedPriceSource(conn, fake_fetcher(old_bars), clock=lambda: now)
+    src.download("ABC", t(0, day=1), now)
+    return src
+
+
+def test_split_rescales_older_bars_and_is_recorded():
+    old = hourly("ABC", 20, ["90"] * 4) + hourly("ABC", 23, ["100"] * 4)
+    src = split_source(old, t(20, day=23))
+    # Am 24. liefert Yahoo die letzten Tage halbiert (Split 2:1) plus neue Balken.
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["51"] * 2))
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=23), t(20, day=24))
+
+    # Auch der Balken vom 20., den der neue Abruf nicht enthält, ist jetzt halbiert.
+    assert src.first_at_or_after("ABC", t(0, day=20)) == (t(14, 30, day=20), D("45"))
+    assert src.adjustments("ABC") == [(t(20, day=24), D("0.5"))]
+    assert src.split_factor_since("ABC", t(12, day=24)) == D("0.5")
+    assert src.split_factor_since("ABC", t(20, day=24)) == D("1")
+    assert src.split_factor_since("XYZ", t(0, day=1)) == D("1")
+
+
+def test_split_only_before_the_first_unchanged_bar():
+    # Yahoo hatte die Balken nach dem Split schon in neuer Größe geliefert,
+    # die davor noch unbereinigt. Erst der neue Abruf bereinigt die alten.
+    old = hourly("ABC", 20, ["90"] * 2) + hourly("ABC", 23, ["100", "100", "100", "50", "50"])
+    src = split_source(old, t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50", "50", "50", "50", "50"]))
+    src._clock = lambda: t(21, day=23)
+    src.download("ABC", t(0, day=23), t(21, day=23))
+
+    assert src.first_at_or_after("ABC", t(0, day=20))[1] == D("45")
+    assert src.adjustments("ABC") == [(t(21, day=23), D("0.5"))]
+
+
+def test_reverse_split_factor_is_snapped_to_simple_ratio():
+    old = hourly("ABC", 23, ["0.333333"] * 4)
+    src = split_source(old, t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["3.333333"] * 4))
+    src._clock = lambda: t(21, day=23)
+    src.download("ABC", t(0, day=23), t(21, day=23))
+    assert src.adjustments("ABC") == [(t(21, day=23), D("10"))]
+
+
+@pytest.mark.parametrize(
+    "new_prices",
+    [
+        ["100", "100", "100", "97"],  # nur der letzte Balken korrigiert
+        ["50", "100", "100", "100"],  # ein einzelner früher Ausreißer
+        ["50", "60", "100", "100"],  # kein einheitlicher Faktor
+        ["100.05", "100.05", "100.05", "100.05"],  # unter der Schwelle
+    ],
+)
+def test_no_adjustment_without_clear_uniform_factor(new_prices):
+    old = hourly("ABC", 20, ["90"] * 2) + hourly("ABC", 23, ["100"] * 4)
+    src = split_source(old, t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, new_prices))
+    src._clock = lambda: t(21, day=23)
+    src.download("ABC", t(0, day=23), t(21, day=23))
+    assert src.adjustments("ABC") == []
+    assert src.first_at_or_after("ABC", t(0, day=20))[1] == D("90")
+
+
+def test_simulate_keeps_money_and_value_through_split():
+    old = hourly("ABC", 23, ["100"] * 4)
+    src = split_source(old, t(20, day=23))
+    buy = Order(MAIN_PORTFOLIO, "ABC", Side.BUY, D("10"), t(14, 30, day=23), ("s1",), "Kauf")
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["55"] * 2))
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    # Der Agent kennt nur seine Orders: Er verkauft die 10 Stück, die er gekauft hat.
+    sell = Order(MAIN_PORTFOLIO, "ABC", Side.SELL, D("10"), t(15, 30, day=24), ("s1",), "Verkauf")
+
+    held = simulate([buy], src, D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert held.fills[0].quantity == D("20")
+    assert held.cash == D("1000")
+    assert held.market_value(t(20, day=24), src) == D("2100")
+
+    closed = simulate([buy, sell], src, D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert closed.positions == []
+    assert closed.cash == D("2100")
+
+
+def test_partial_sell_after_split_sells_same_share():
+    src = split_source(hourly("ABC", 23, ["100"] * 4), t(20, day=23))
+    buy = Order(MAIN_PORTFOLIO, "ABC", Side.BUY, D("10"), t(14, 30, day=23), ("s1",), "Kauf")
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["50"] * 2))
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    sell = Order(MAIN_PORTFOLIO, "ABC", Side.SELL, D("4"), t(14, 30, day=24), ("s1",), "Teil")
+
+    account = simulate([buy, sell], src, D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert account.position("ABC").quantity == D("12")
+    assert account.fills[1].quantity == D("8")

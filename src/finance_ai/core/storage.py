@@ -269,9 +269,21 @@ BEGIN
 END;
 """
 
+# Erkannte Anpassungen der Kursreihe, vor allem Splits
+# (paper_trading/market_data.py, Lückenanalyse Befund 4). `factor` ist neuer
+# durch alter Kurs. Orders von vor `detected_at` rechnen in alten Stück.
+_PRICE_ADJUSTMENTS_V8 = """
+CREATE TABLE price_adjustments (
+    ticker      TEXT NOT NULL,
+    detected_at TEXT NOT NULL,
+    factor      TEXT NOT NULL CHECK (CAST(factor AS REAL) > 0),
+    PRIMARY KEY (ticker, detected_at)
+);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
-    _OPERATION_RUNS_V6, _BUG_FIXES_V7,
+    _OPERATION_RUNS_V6, _BUG_FIXES_V7, _PRICE_ADJUSTMENTS_V8,
 )
 
 

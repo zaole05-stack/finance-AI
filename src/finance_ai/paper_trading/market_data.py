@@ -12,6 +12,14 @@ Kurse sind um Splits und Dividenden bereinigt (`auto_adjust=True`). Ein neuer
 Abruf überschreibt ältere Werte. Ergebnisse deshalb immer per `simulate` über
 die aktuelle Kursreihe neu berechnen, nicht aus alten Fills fortschreiben.
 
+Nach einem Split liefert Yahoo die letzten Tage in neuer Größe, ältere
+gespeicherte Balken stehen aber noch in alter. `download` erkennt das an den
+überlappenden Balken: Weichen die ältesten davon alle um denselben Faktor ab,
+werden alle älteren gespeicherten Balken mit ihm umgerechnet und der Faktor in
+`price_adjustments` vermerkt. `split_factor_since` gibt ihn an `Account`
+weiter, der damit die Stückzahl alter Orders umrechnet. Ohne Überlappung (der
+Ticker war über eine Woche nicht verfolgt) bleibt ein Split unerkannt.
+
 Yahoo liefert Stundenkurse nur für die letzten 730 Tage. Die Daten sind
 inoffiziell und nur für private Nutzung gedacht.
 """
@@ -24,12 +32,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
+from statistics import median
 
 from finance_ai.core.storage import from_db_time, to_db_time
 from finance_ai.paper_trading.prices import NoPriceError, Quote
 
 HOUR = timedelta(hours=1)
 PRICE_STEP = Decimal("0.000001")
+# Ab dieser Abweichung gilt ein überlappender Balken als angepasst.
+ADJUSTMENT_TOLERANCE = Decimal("0.001")
+# So viele älteste Balken müssen denselben Faktor zeigen. Ein einzelner
+# korrigierter Balken ist eine Korrektur, keine Anpassung der Reihe.
+MIN_ADJUSTED_BARS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +117,7 @@ class CachedPriceSource:
                 f"und {end.isoformat()} (Stundenkurse gibt es nur für die letzten 730 Tage)"
             )
         with self._conn:
+            self._apply_adjustment(bars, now)
             self._conn.executemany(
                 """
                 INSERT INTO price_bars VALUES (?, ?, ?, ?, ?)
@@ -114,6 +130,75 @@ class CachedPriceSource:
                 ],
             )
         return len(bars)
+
+    def _apply_adjustment(self, bars: list[Bar], now: datetime) -> None:
+        """Rechnet ältere Balken um, wenn die neuen eine Anpassung zeigen (Modultext)."""
+        bars = sorted(bars, key=lambda b: b.start)
+        ticker = bars[0].ticker
+        stored = dict(
+            self._conn.execute(
+                "SELECT bar_start, close FROM price_bars WHERE ticker = ? "
+                "AND bar_start BETWEEN ? AND ?",
+                (ticker, to_db_time(bars[0].start), to_db_time(bars[-1].start)),
+            ).fetchall()
+        )
+        overlap = [
+            (bar.start, bar.close / Decimal(stored[key]))
+            for bar in bars
+            if (key := to_db_time(bar.start)) in stored
+        ]
+        changed = 0
+        while changed < len(overlap) and abs(overlap[changed][1] - 1) > ADJUSTMENT_TOLERANCE:
+            changed += 1
+        # Nur ein Block am Anfang darf abweichen: danach muss alles unverändert sein.
+        if changed < MIN_ADJUSTED_BARS or any(
+            abs(r - 1) > ADJUSTMENT_TOLERANCE for _, r in overlap[changed:]
+        ):
+            return
+        ratios = [r for _, r in overlap[:changed]]
+        factor = median(ratios)
+        if any(abs(r / factor - 1) > ADJUSTMENT_TOLERANCE for r in ratios):
+            return
+        factor = _snap(factor)
+        boundary = overlap[changed][0] if changed < len(overlap) else bars[-1].start + HOUR
+        older = self._conn.execute(
+            "SELECT bar_start, open, close FROM price_bars WHERE ticker = ? AND bar_start < ?",
+            (ticker, to_db_time(boundary)),
+        ).fetchall()
+        self._conn.executemany(
+            "UPDATE price_bars SET open = ?, close = ? WHERE ticker = ? AND bar_start = ?",
+            [
+                (str(_scale(o, factor)), str(_scale(c, factor)), ticker, start)
+                for start, o, c in older
+            ],
+        )
+        self._conn.execute(
+            "INSERT INTO price_adjustments VALUES (?, ?, ?)",
+            (ticker, to_db_time(now), str(factor)),
+        )
+
+    def adjustments(self, ticker: str) -> list[tuple[datetime, Decimal]]:
+        """Erkannte Anpassungen des Tickers: (Zeitpunkt der Erkennung, Faktor)."""
+        return [
+            (from_db_time(at), Decimal(f))
+            for at, f in self._conn.execute(
+                "SELECT detected_at, factor FROM price_adjustments WHERE ticker = ? "
+                "ORDER BY detected_at",
+                (_key(ticker),),
+            )
+        ]
+
+    def split_factor_since(self, ticker: str, when: datetime) -> Decimal:
+        """Produkt der Faktoren, die nach `when` erkannt wurden (1 ohne Anpassung).
+
+        Eine Order von `when` rechnet in Stück zu den damaligen Kursen. Geteilt
+        durch diesen Faktor ergibt sie Stück zur heutigen Kursreihe.
+        """
+        result = Decimal(1)
+        for at, factor in self.adjustments(ticker):
+            if at > when:
+                result *= factor
+        return result
 
     def first_at_or_after(self, ticker: str, when: datetime) -> Quote:
         row = self._conn.execute(
@@ -144,6 +229,22 @@ class CachedPriceSource:
         # denn er entsteht nach dem Schluss des vorherigen.
         time, price = max(candidates, key=lambda row: (row[0], row is opened))
         return from_db_time(time), Decimal(price)
+
+
+def _snap(factor: Decimal) -> Decimal:
+    """Rundet auf ein einfaches Verhältnis wie 1/2 oder 10, wenn es so gut wie passt.
+
+    Gerundete Kurse machen aus einem Split 2:1 sonst 0.4999998. Faktoren von
+    Dividenden passen zu keinem einfachen Verhältnis und bleiben, wie sie sind.
+    """
+    simple = Fraction(factor).limit_denominator(100)
+    if simple.numerator <= 100 and abs(Decimal(simple.numerator) / simple.denominator / factor - 1) < Decimal("0.0005"):
+        return Decimal(simple.numerator) / Decimal(simple.denominator)
+    return factor
+
+
+def _scale(price: str, factor: Decimal) -> Decimal:
+    return (Decimal(price) * factor).quantize(PRICE_STEP)
 
 
 def _key(ticker: str) -> str:

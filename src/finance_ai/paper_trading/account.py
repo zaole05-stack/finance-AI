@@ -7,6 +7,11 @@ beide Seiten gleich behandelt werden):
 - Verluste kommen in einen Verlusttopf und werden mit späteren Gewinnen
   verrechnet. Ein Sparerpauschbetrag wird nicht berücksichtigt.
 - Bruchstücke sind erlaubt, Leerverkäufe und Kredit nicht.
+
+Splits: Orders rechnen in Stück zu den Kursen ihrer Zeit. Kennt die Kursquelle
+seither erkannte Splits (`split_factor_since`), rechnet `execute` einen Kauf in
+Stück zur heutigen Kursreihe um. Ein Verkauf nennt Stück, wie die Orders sie
+gezählt haben, und verkauft denselben Anteil am tatsächlichen Bestand.
 """
 
 from __future__ import annotations
@@ -61,6 +66,8 @@ class Account:
         self.fills: list[Fill] = []
         self.rejections: list[Rejection] = []
         self._positions: dict[str, Position] = {}
+        # Bestand je Ticker in Stück, wie die Orders sie zählen (siehe Modultext).
+        self._ordered: dict[str, Decimal] = {}
 
     @property
     def positions(self) -> list[Position]:
@@ -118,10 +125,31 @@ class Account:
 
     def execute(self, order: Order, at: datetime, prices: PriceSource) -> Fill | None:
         """Führt die Order zum ersten Kurs ab `at` aus. Abgelehnte Orders werden protokolliert."""
+        ticker = order.ticker.strip().upper()
         try:
-            quote_time, quote = prices.first_at_or_after(order.ticker, at)
-            trade = self.buy if order.side is Side.BUY else self.sell
-            return trade(order.ticker, order.quantity, quote, quote_time, order.id)
+            quote_time, quote = prices.first_at_or_after(ticker, at)
+            ordered = self._ordered.get(ticker, ZERO)
+            if order.side is Side.BUY:
+                factor_since = getattr(prices, "split_factor_since", None)
+                factor = factor_since(ticker, order.created_at) if factor_since else Decimal(1)
+                quantity = order.quantity if factor == 1 else order.quantity / factor
+                fill = self.buy(ticker, quantity, quote, quote_time, order.id)
+                self._ordered[ticker] = ordered + order.quantity
+                return fill
+            held = self._positions.get(ticker)
+            if held is None or held.quantity == ordered or order.quantity > ordered:
+                quantity = order.quantity  # kein Split seit dem Kauf: Stück wie angegeben
+            elif order.quantity == ordered:
+                quantity = held.quantity
+            else:
+                quantity = held.quantity * order.quantity / ordered
+            fill = self.sell(ticker, quantity, quote, quote_time, order.id)
+            rest = ordered - order.quantity
+            if rest > 0:
+                self._ordered[ticker] = rest
+            else:
+                self._ordered.pop(ticker, None)
+            return fill
         except (OrderRejected, NoPriceError) as error:
             self.rejections.append(Rejection(order.id, str(error), at))
             return None
