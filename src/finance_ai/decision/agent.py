@@ -22,7 +22,7 @@ Regeln je Lauf:
 
 Über jedes Signal wird je Portfolio genau einmal entschieden. Abgelehnte
 Signale werden mit Grund gespeichert und später nicht erneut geprüft.
-Ausnahme: Scheitert der Abruf des Börsenwerts (`MarketCapUnavailable`), gibt
+Ausnahme: Ist der Abruf des Börsenwerts gestört (`MarketCapUnavailable`), gibt
 es kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut,
 bis es zu alt ist.
 
@@ -270,18 +270,58 @@ def write_briefing(decision: Decision) -> str:
     return "\n".join(lines) + "\n"
 
 
+REFERENCE_TICKER = "AAPL"  # hat bei Yahoo immer einen Börsenwert
+
+
 def yahoo_market_cap(ticker: str) -> Decimal | None:
     """Aktueller Börsenwert laut Yahoo Finance (Netzwerkzugriff), None wenn unbekannt.
 
-    Einen unbekannten Ticker beantwortet yfinance mit None. Eine Ausnahme heißt,
-    dass der Abruf gescheitert ist (Netz, Abruflimit): `MarketCapUnavailable`.
+    Eine Ausnahme allein sagt nicht, ob Yahoo gestört ist: Bei manchen Tickern
+    wirft yfinance immer (gesehen bei TSMWF und CYBN), und eine Störung kann
+    dieselbe Ausnahme liefern. Deshalb entscheidet ein zweiter Abruf für
+    `REFERENCE_TICKER`. Scheitert auch der, ist Yahoo gestört:
+    `MarketCapUnavailable`. Antwortet er, wird der Ticker einmal nachgefragt.
+    Scheitert er wieder, liegt es am Ticker, der Börsenwert ist unbekannt.
+    """
+    try:
+        value = _yahoo_cap(ticker)
+    except Exception as error:  # noqa: BLE001 – yfinance wirft sehr verschiedene Ausnahmen
+        if not _yahoo_answers():
+            raise MarketCapUnavailable(type(error).__name__) from error
+        try:
+            value = _yahoo_cap(ticker)
+        except Exception:  # noqa: BLE001
+            return None
+    return _positive(value)
+
+
+def _yahoo_cap(ticker: str):
+    """Der Abruf selbst. yfinance soll Fehler dabei melden und nicht schlucken.
+
+    In der Voreinstellung wird aus einem gescheiterten Abruf der Aktienzahl
+    still ein Börsenwert None, also „unbekannt“.
     """
     import yfinance as yf
 
+    debug = getattr(getattr(yf, "config", None), "debug", None)
+    hidden = getattr(debug, "hide_exceptions", None)
+    if hidden is not None:
+        debug.hide_exceptions = False
     try:
-        value = yf.Ticker(ticker).fast_info["marketCap"]
-    except Exception as error:  # noqa: BLE001 – yfinance wirft sehr verschiedene Ausnahmen
-        raise MarketCapUnavailable(type(error).__name__) from error
+        return yf.Ticker(ticker).fast_info["marketCap"]
+    finally:
+        if hidden is not None:
+            debug.hide_exceptions = hidden
+
+
+def _yahoo_answers() -> bool:
+    try:
+        return _positive(_yahoo_cap(REFERENCE_TICKER)) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _positive(value) -> Decimal | None:
     if value is None or value != value or value <= 0:  # None, NaN, 0
         return None
     return Decimal(str(value))
