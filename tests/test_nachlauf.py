@@ -3,8 +3,10 @@
 Gezählt wird nur. Kein Test und keine Funktion hier rechnet eine Rendite.
 """
 
+import sqlite3
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +14,8 @@ from test_backtest import FakePrices, company, shares
 from test_sec_insider_history import quarter_zip
 
 from finance_ai import nachlauf
+from finance_ai.core import storage
+from finance_ai.core.insider_history import mark_quarter_loaded
 from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED
 from finance_ai.data.sec_insider_datasets import read_quarter
 from finance_ai.nachlauf import Candidate
@@ -155,3 +159,80 @@ def test_count_refuses_a_period_the_signal_builder_would_silently_drop():
     with pytest.raises(ValueError, match="endet"):
         nachlauf.count([], lambda cik: None, FakePrices(), {}, lambda *a: UNCLASSIFIED,
                        date(2026, 10, 1), date(2026, 12, 31), CAP, NOW)
+
+
+def history_file(tmp_path, years=(2023, 2024, 2025)):
+    path = tmp_path / "historie.sqlite"
+    conn = storage.connect(path)
+    for year in years:
+        for quarter in (1, 2, 3, 4):
+            mark_quarter_loaded(conn, f"{year}q{quarter}", 30000, NOW)
+    conn.close()
+    return path
+
+
+def test_history_is_only_read(tmp_path):
+    conn = nachlauf.open_history(history_file(tmp_path), FIRST, LAST)
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        conn.execute("DELETE FROM insider_history_quarters")
+    conn.close()
+
+
+def test_file_without_history_is_refused_and_left_alone(tmp_path):
+    """Eine fremde Datenbank darf weder migriert noch gesichert werden."""
+    path = tmp_path / "fremd.sqlite"
+    other = sqlite3.connect(path)
+    other.execute("CREATE TABLE notizen (text TEXT)")
+    other.commit()
+    other.close()
+    before = path.read_bytes()
+
+    with pytest.raises(SystemExit, match="historie-laden"):
+        nachlauf.open_history(path, FIRST, LAST)
+
+    assert path.read_bytes() == before
+    assert [entry.name for entry in tmp_path.iterdir()] == ["fremd.sqlite"]
+
+
+def test_incomplete_history_is_refused(tmp_path):
+    path = history_file(tmp_path, years=(2023, 2025))
+
+    with pytest.raises(SystemExit, match="2024q1, 2024q2, 2024q3, 2024q4"):
+        nachlauf.open_history(path, FIRST, LAST)
+
+
+def test_command_stops_before_any_download_when_history_is_missing(tmp_path):
+    with pytest.raises(SystemExit, match="fehlt"):
+        nachlauf.main(["--von", "2026q2", "--bis", "2026q3",
+                       "--historie", str(tmp_path / "gibt-es-nicht.sqlite"),
+                       "--data", str(tmp_path)])
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_command_stops_before_any_download_when_history_is_incomplete(tmp_path):
+    path = history_file(tmp_path, years=(2023, 2024))
+
+    with pytest.raises(SystemExit, match="2025q1"):
+        nachlauf.main(["--von", "2026q2", "--bis", "2026q3", "--historie", str(path),
+                       "--data", str(tmp_path / "data")])
+
+    assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize(("wanted", "report", "numbers"), [
+    (None, "data/nachlauf.md", "data/nachlauf.json"),
+    ("aus/lauf.md", "aus/lauf.md", "aus/lauf.json"),
+    ("aus/lauf.json", "aus/lauf.md", "aus/lauf.json"),  # überschrieb sich vorher selbst
+    ("aus/lauf", "aus/lauf", "aus/lauf.json"),
+])
+def test_report_and_numbers_never_share_a_file(wanted, report, numbers):
+    paths = nachlauf.report_paths(None if wanted is None else Path(wanted), Path("data"))
+
+    assert paths == (Path(report), Path(numbers))
+
+
+def test_quarters_turn_into_their_first_and_last_day():
+    assert nachlauf._quarter_days("2026q2", "2026q3") == (FIRST, LAST)
+    assert nachlauf._quarter_days("2025q4", "2025q4") == (date(2025, 10, 1), date(2025, 12, 31))

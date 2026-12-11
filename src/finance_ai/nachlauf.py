@@ -1,6 +1,9 @@
 """EDGAR-Nachlauf: Wie viele Insider-Signale entstehen pro Woche? (Bereich A)
 
-    python -m finance_ai.nachlauf --von 2026q2 --bis 2026q3 --historie data/finance_ai.sqlite
+    python -m finance_ai.nachlauf --von 2026q2 --bis 2026q3 --historie data/nachlauf.sqlite
+
+Die Datei hinter `--historie` wird nur gelesen. Sie entsteht mit
+`python -m finance_ai.betrieb --db data/nachlauf.sqlite historie-laden`.
 
 Zweck nach docs/BEREICH-A.md, offener Punkt 4: Füllen sich die Plätze des
 Portfolios überhaupt? Kritisch wäre weniger als etwa 1 Signal pro Woche.
@@ -37,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sqlite3
 import statistics
 import time
 from collections import Counter
@@ -353,12 +357,45 @@ def _quarter_days(first: str, last: str) -> tuple[date, date]:
     return date(year, quarter * 3 - 2, 1), following - timedelta(days=1)
 
 
+def open_history(path: Path, first: date, last: date) -> sqlite3.Connection:
+    """Öffnet die Insider-Historie nur lesend und prüft, dass sie vollständig ist.
+
+    Bewusst nicht über `storage.connect`: Das würde jede übergebene Datei
+    sichern und auf das neueste Schema bringen, auch eine falsche.
+    """
+    from finance_ai.core.insider_history import missing_quarters
+
+    if not path.exists():
+        raise SystemExit(f"{path} fehlt. Erst `betrieb historie-laden`.")
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        missing = sorted({quarter for year in range(first.year, last.year + 1)
+                          for quarter in missing_quarters(conn, year)})
+    except sqlite3.Error as error:
+        conn.close()
+        raise SystemExit(
+            f"{path} enthält keine Insider-Historie ({error}). Erst `betrieb historie-laden`."
+        ) from error
+    if missing:
+        conn.close()
+        raise SystemExit(f"Insider-Historie unvollständig, es fehlen: {', '.join(missing)}")
+    return conn
+
+
+def report_paths(wanted: Path | None, data: Path) -> tuple[Path, Path]:
+    """Dateien für den Bericht und für die Zahlen als JSON, nie dieselbe."""
+    report = wanted or data / "nachlauf.md"
+    if report.suffix.lower() == ".json":
+        report = report.with_suffix(".md")
+    return report, report.with_suffix(".json")
+
+
 def main(argv: list[str] | None = None) -> int:
     from datetime import UTC
 
     from finance_ai.config import sec_user_agent
-    from finance_ai.core import storage
-    from finance_ai.core.insider_history import classify_owner, missing_quarters, quarters_between
+    from finance_ai.core.insider_history import classify_owner, quarters_between
     from finance_ai.data.sec_company import load_company
     from finance_ai.data.sec_edgar import EdgarClient
     from finance_ai.data.sec_insider_datasets import download_quarters, read_quarter
@@ -384,13 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     if not wanted:
         raise SystemExit("--von liegt nach --bis")
     first, last = _quarter_days(wanted[0], wanted[-1])
-    if not args.historie.exists():
-        raise SystemExit(f"{args.historie} fehlt. Erst `betrieb historie-laden`.")
-    history = storage.connect(args.historie)
-    missing = sorted({q for year in range(first.year, last.year + 1)
-                      for q in missing_quarters(history, year)})
-    if missing:
-        raise SystemExit(f"Insider-Historie unvollständig, es fehlen: {', '.join(missing)}")
+    history = open_history(args.historie, first, last)
 
     client = EdgarClient(sec_user_agent())
     paths = download_quarters(client, args.data / "raw", only=set(wanted))
@@ -433,10 +464,9 @@ def main(argv: list[str] | None = None) -> int:
     history.close()
 
     text = markdown(report)
-    target = args.ausgabe or args.data / "nachlauf.md"
+    target, numbers = report_paths(args.ausgabe, args.data)
     target.write_text(text, encoding="utf-8")
-    target.with_suffix(".json").write_text(
-        json.dumps(asdict(report), indent=1, default=str), encoding="utf-8")
+    numbers.write_text(json.dumps(asdict(report), indent=1, default=str), encoding="utf-8")
     print(text)
     return 0
 

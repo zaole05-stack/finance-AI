@@ -133,6 +133,17 @@ def test_owner_without_a_usable_cik_is_skipped_and_counted(tmp_path):
     assert result.skipped == len(by_filing(whole, DBD))
 
 
+def test_leading_owner_without_a_usable_cik_is_left_out(tmp_path):
+    def broken(name, text):
+        if name == "REPORTINGOWNER.tsv":
+            return text.replace(f"{DBD}\t0001368469\t", f"{DBD}\tn/a\t")
+        return text
+
+    leaders = history.leading_owners(quarter_zip(tmp_path, change=broken))
+
+    assert DBD not in leaders and leaders[GPUS] == (AULT,)
+
+
 def test_quarter_without_trades_is_not_remembered(tmp_path):
     """Leer heißt: Format geändert. Das Quartal darf nicht als geladen gelten."""
 
