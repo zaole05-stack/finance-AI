@@ -217,6 +217,92 @@ def dp_reason(name):
     return VanishReason[name]
 
 
+class _Answers:
+    """Antworten von Yahoo in Reihenfolge, ohne Netz und ohne Wartezeit.
+
+    Eine Ausnahme in der Liste wird geworfen, alles andere zurückgegeben.
+    """
+
+    def __init__(self, monkeypatch, *answers):
+        self.answers = list(answers)
+        self.calls = 0
+        monkeypatch.setattr(dp, "_yahoo_frame", self)
+        monkeypatch.setattr(dp.clock, "sleep", lambda seconds: None)
+
+    def __call__(self, ticker):
+        self.calls += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class _HttpError(Exception):
+    """Wie die HTTP-Ausnahme von yfinance: trägt die Antwort mit Statuscode."""
+
+    def __init__(self, status):
+        super().__init__(f"HTTP Error {status}")
+        self.response = type("Response", (), {"status_code": status})()
+
+
+def _delisted():
+    from yfinance.exceptions import YFTzMissingError
+
+    return YFTzMissingError("LEHMQ")
+
+
+def _no_period():
+    from yfinance.exceptions import YFInvalidPeriodError
+
+    return YFInvalidPeriodError("XYZ", "max", "1d, 5d")
+
+
+@pytest.mark.parametrize("unknown", [_delisted, _no_period, lambda: _HttpError(404)])
+def test_ticker_unknown_to_yahoo_has_no_prices(monkeypatch, unknown):
+    yahoo = _Answers(monkeypatch, unknown())
+
+    assert dp.fetch_yahoo_daily("LEHMQ") == []
+    assert yahoo.calls == 1  # eindeutige Antwort, kein zweiter Versuch
+
+
+def test_failed_call_is_tried_again(monkeypatch):
+    yahoo = _Answers(monkeypatch, TimeoutError("timed out"), _HttpError(502), SPLIT)
+
+    assert dp.fetch_yahoo_daily("AAPL") == dp.bars_from_frame(SPLIT)
+    assert yahoo.calls == 3
+
+
+def test_outage_is_an_error_not_an_empty_answer(monkeypatch):
+    _Answers(monkeypatch, *[_HttpError(502)] * 4)
+
+    with pytest.raises(_HttpError):
+        dp.fetch_yahoo_daily("AAPL")
+
+
+def test_outage_leaves_no_mark_in_the_store(tmp_path):
+    """Sonst gilt der Ticker nach einer Störung für immer als „ohne Kurse“."""
+    answers = [TimeoutError("timed out"), dp.bars_from_frame(SPLIT)]
+
+    def yahoo(ticker):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with dp.DailyPriceStore(tmp_path / "p.sqlite", fetcher=yahoo) as prices:
+        with pytest.raises(TimeoutError):
+            prices.ensure("AAPL")
+        assert prices.ensure("AAPL") is True
+
+
+@pytest.mark.network
+def test_live_yahoo_unknown_ticker_is_empty_without_waiting():
+    started = datetime.now()
+    assert dp.fetch_yahoo_daily("ZZZZQQ") == []  # nie vergeben
+    assert dp.fetch_yahoo_daily("AAI") == []  # delistet
+    assert datetime.now() - started < timedelta(seconds=10)
+
+
 @pytest.mark.network
 def test_live_yahoo_daily():
     # IWM (Russell-2000-ETF) gibt es seit 2000. Nicht DBD: Nach der Insolvenz

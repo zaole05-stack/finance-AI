@@ -112,17 +112,49 @@ def bars_from_frame(frame) -> list[DailyBar]:
     return bars
 
 
-def fetch_yahoo_daily(ticker: str, retries: int = 3, backoff: float = 2.0) -> list[DailyBar]:
-    """Alle Tageskurse eines Tickers (Netzwerkzugriff). Leer, wenn Yahoo ihn nicht kennt."""
+def _yahoo_frame(ticker: str):
+    """Der Abruf selbst. Fehler kommen als Ausnahme, nicht als leere Tabelle.
+
+    In der Voreinstellung schluckt yfinance jeden Fehler. Dann sieht eine
+    Zeitüberschreitung aus wie ein Ticker ohne Kurse, und der Speicher merkt
+    sich das für immer.
+    """
     import yfinance as yf
 
+    debug = getattr(getattr(yf, "config", None), "debug", None)
+    hidden = getattr(debug, "hide_exceptions", None)
+    if hidden is not None:
+        debug.hide_exceptions = False
+    try:
+        return yf.Ticker(ticker).history(
+            period="max", interval="1d", auto_adjust=False, actions=True
+        )
+    finally:
+        if hidden is not None:
+            debug.hide_exceptions = hidden
+
+
+def _unknown_to_yahoo(error: Exception) -> bool:
+    """Eindeutige Antwort „diesen Ticker gibt es nicht (mehr)“, keine Störung."""
+    from yfinance import exceptions as yfe
+
+    if isinstance(error, (yfe.YFTickerMissingError, yfe.YFInvalidPeriodError)):
+        return True
+    return getattr(getattr(error, "response", None), "status_code", None) == 404
+
+
+def fetch_yahoo_daily(ticker: str, retries: int = 3, backoff: float = 2.0) -> list[DailyBar]:
+    """Alle Tageskurse eines Tickers (Netzwerkzugriff). Leer, wenn Yahoo ihn nicht kennt.
+
+    Scheitert der Abruf nach allen Versuchen, kommt die Ausnahme durch. Der
+    Speicher merkt sich dann nichts und fragt beim nächsten Mal wieder.
+    """
     for attempt in range(retries + 1):
         try:
-            frame = yf.Ticker(ticker).history(
-                period="max", interval="1d", auto_adjust=False, actions=True
-            )
-            return bars_from_frame(frame)
+            return bars_from_frame(_yahoo_frame(ticker))
         except Exception as error:  # yfinance wirft je nach Fehler sehr verschiedene Ausnahmen
+            if _unknown_to_yahoo(error):
+                return []
             if attempt == retries:
                 raise
             log.warning("Yahoo %s, Versuch %d: %s", ticker, attempt + 1, error)
