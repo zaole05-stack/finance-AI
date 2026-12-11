@@ -35,7 +35,9 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
 
 ## Was ein Lauf tut
 
-1. Tägliches Backup, falls fällig.
+1. Tägliches Backup, falls fällig. Danach werden alte Tageskopien gelöscht:
+   Die letzten 7 Tage bleiben vollständig, davor bleibt je Kalenderwoche die
+   jüngste Kopie. Kopien `vor_migration` werden nie gelöscht.
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Für Lücken über
    einen Tag kommen die Tagesindizes der SEC dazu.
 3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände und den ETF.
