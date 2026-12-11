@@ -13,11 +13,12 @@ markiert.
 |---|---|---|---|---|
 | 1 | Das Urteil nach 6 Monaten ist statistisch nahe am Münzwurf | gerechnet | A + B | offen, Entscheidung |
 | 2 | Alle Einstiege fallen vermutlich auf wenige Tage | Code und Zählung, Schluss | A | offen, Regeländerung |
-| 3 | Der Routine-Ausschluss wirkt im Betrieb nicht | Code | A + B | Lader gebaut, Rest offen |
+| 3 | Der Routine-Ausschluss wirkt im Betrieb nicht | Code | A + B | Lader und Prüfung beim Anlegen gebaut, Rest offen |
 | 4 | Aktiensplits verfälschen den Depotwert | Code + gemessen | A | offen |
-| 5 | Vorübergehende Störung wird zur endgültigen Ablehnung | Code + gemessen | A | drei Fälle behoben, einer offen |
+| 5 | Vorübergehende Störung wird zur endgültigen Ablehnung | Code + gemessen | A | vier Fälle behoben, nicht gemergt |
 | 6 | Der Scan kann an vollen Tagen Meldungen verlieren | gemessen | A + B | offen |
 | 7 | Börsenwert im Betrieb und im Backtest aus zwei Quellen | Code | A | offen |
+| 7a | Betrieb entscheidet über ein Signal einmal, der Backtest drei Tage lang | Code, Schluss | A + B | offen, Regelfrage |
 | 8 | Kleinere Lücken | Code | A, B | offen |
 | E1–E5 | Effizienz | Code + gemessen | A, B | offen |
 | P1–P3 | Arbeitsweise | gemessen | Team | offen |
@@ -130,9 +131,11 @@ Steht in `BEREICH-A.md` (Beschluss 13–15, Offen 10). Neu seit heute:
   opportunistischen Käufe. Das sind hier knapp 5 pro Woche. Ob das
   Haupt-Portfolio sie bevorzugen soll, ist eine Regelfrage für das Team und
   für den Backtest.
-- Offen bleibt: `testlauf-anlegen` prüft nicht, ob die Historie vollständig
-  ist. Ein Testlauf kann also ohne Historie starten. Dann ist jeder Insider
-  „nicht einstufbar“.
+- Gebaut (Branch `feat/testlauf-historie-pruefen`, `95575d6`, baut auf
+  `feat/historie-laden` auf, nicht gemergt): `testlauf-anlegen` bricht ab,
+  solange der Historie Quartale der drei Vorjahre fehlen. `--ohne-historie`
+  legt den Testlauf trotzdem an. Der Testlauf selbst merkt sich nicht, dass
+  er ohne Historie gestartet wurde. Das steht nur in der Ausgabe des Befehls.
 - Offen bleibt das Loch am aktuellen Rand. Die SEC veröffentlicht den
   Quartalsdatensatz erst nach Quartalsende. Trades ab Oktober 2026 fehlen
   bis Januar. Der stündliche Scan müsste die Historie selbst fortschreiben.
@@ -175,7 +178,7 @@ falsch, wenn nur ein Abruf gescheitert ist.
 |---|---|---|
 | Yahoo ist beim Abruf des Börsenwerts gestört | „Börsenwert unbekannt“, endgültig | behoben, `fix/boersenwert-netzfehler` (`5e8ae8c`, `a2a0fc2`) |
 | Yahoo liefert für alle Ticker leere Kurse | jedes Signal der Stunde „kein aktueller Kurs“, endgültig | behoben, gleicher Branch (`b2d87c1`) |
-| Yahoo liefert für einen einzelnen Ticker keine Kurse | „kein aktueller Kurs“, endgültig | offen |
+| Yahoo liefert für einen einzelnen Ticker keine Kurse | „kein aktueller Kurs“, endgültig | behoben, `fix/signal-ohne-kurs` (`85fdb09`), baut auf `fix/boersenwert-netzfehler` auf |
 | Yahoo antwortet beim ersten Laden der Tageskurse nicht | Ticker gilt im Kursspeicher für immer als „ohne Kurse“ | behoben in `fix/kursspeicher-leerer-abruf` (`d3508da`), geteilte Datei A + B |
 | Nur der Vergleichs-ETF hat keine Kurse | Lauf entscheidet trotzdem | neu: Der Lauf entscheidet in dieser Stunde nichts, auch keine fälligen Verkäufe. Folge von `b2d87c1`, nicht nachgestellt |
 
@@ -204,9 +207,17 @@ Was bleibt:
   zu werden.
 - Ein Ticker mit Ausnahme kostet zwei Abrufe mehr.
 
-**Vorschlag für den offenen Fall.** Ein Signal ohne Kurs bleibt offen, bis es
-das Höchstalter von 3 Tagen überschreitet. Erst dann wird es abgelehnt. Das
-kostet höchstens 72 zusätzliche Kursabrufe je Signal.
+**Der Fall ohne Kurs** (`85fdb09`). Ein Signal ohne Kurs bleibt offen, bis es
+das Höchstalter von 3 Tagen überschreitet. Dann lautet der Grund „Signal
+älter als 3 Tage, bis dahin kein Kurs“. Das kostet höchstens 72 zusätzliche
+Kursabrufe je Signal. Mit Börsenwert-Grenze kommt je Stunde ein Abruf des
+Börsenwerts dazu. Der Lauf gilt dabei als gelungen. Die Ticker stehen wie
+bisher unter „ohne Kurs“ im Protokoll.
+
+Was bleibt: „Kein aktueller Kurs“ heißt im Code „gar kein Kurs im Speicher“
+(`paper_trading/market_data.py:128`). Ein Kurs von vor fünf Tagen gilt als
+aktuell. Eine Aktie mit ausgesetztem Handel würde zum alten Kurs gekauft.
+Nicht nachgestellt.
 
 **Der Kursspeicher.** `DailyPriceStore.ensure` merkt sich jeden Ticker
 nach dem ersten Abruf, auch mit 0 Kursen (`paper_trading/daily_prices.py:161`).
@@ -288,6 +299,25 @@ Grenze geht.
 (`data/sec_company.py`), Yahoo nur als Ersatz. Oder umgekehrt festlegen, dass
 ein unbekannter Börsenwert in beiden Fällen zur Ablehnung führt. Das Team
 muss eine der beiden Fassungen wählen, bevor die Regeln einfrieren.
+
+## 7a. Betrieb entscheidet einmal, der Backtest drei Tage lang
+
+**Code.** Im Betrieb ist jede Ablehnung endgültig, auch „kein freier Platz“
+(`core/storage.py:454`: Ein Signal mit Eintrag in `decisions` wird nie wieder
+vorgelegt). Der Backtest merkt sich keine Ablehnungen. Er legt `decide()` an
+jedem Handelstag alle Signale der letzten 3 Tage neu vor
+(`evaluation/measure.py:378`).
+
+**Schluss, nicht gemessen.** Wird ein Platz frei, wählt der Betrieb unter den
+Signalen dieser einen Stunde. Der Backtest wählt unter den Signalen von drei
+Tagen. Bei gleicher Konfidenz gewinnt dort die Aktie mit den meisten
+Signalen, danach das älteste Signal. Der Backtest kauft also häufiger Aktien
+mit mehreren Insider-Käufen und ältere Signale. Beide messen damit nicht
+dieselbe Auswahl. Wie stark das die Rendite verschiebt, ist offen.
+
+**Vorschlag.** Das Team legt eine Fassung fest, bevor die Regeln einfrieren.
+Entweder bleibt „kein freier Platz“ auch im Betrieb offen, bis das Signal zu
+alt ist. Oder der Backtest merkt sich Ablehnungen wie der Betrieb.
 
 ## 8. Kleinere Lücken
 
@@ -379,10 +409,12 @@ ob die Tests laufen.
 1. Entscheidung im Team zu Befund 1 und P2. Davon hängt ab, wofür der
    Papiertest noch da ist.
 2. Vor dem Einfrieren der Regeln: Befund 2 (gestaffelter Einstieg), Befund 7
-   (eine Quelle für den Börsenwert), Beschluss 9–11.
-3. Vor dem Start des Betriebs: Befund 3 (Historie erzwingen), Befund 6
-   (Scan-Lücke), Befund 4 (Splits), E4 (Backups), der offene Fall aus
-   Befund 5.
+   (eine Quelle für den Börsenwert), Befund 7a (einmal oder drei Tage lang
+   entscheiden), Beschluss 9–11.
+3. Vor dem Start des Betriebs: Befund 6 (Scan-Lücke, braucht zuerst die
+   Rückmeldung aus `scan_recent` in Bereich B), Befund 4 (Splits), E4
+   (Backups). Befund 3 (Historie erzwingen) und der letzte Fall aus Befund 5
+   sind gebaut und warten auf das Review.
 4. Ohne Termin: E1–E3, E5.
 
 ## Womit gemessen wurde
