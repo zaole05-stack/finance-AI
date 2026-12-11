@@ -18,13 +18,16 @@ python -m finance_ai.nachlauf --von 2026q2 --bis 2026q3 --historie data/nachlauf
 ```
 
 Die Historie liegt in einer eigenen Datenbank, nicht in der des Testlaufs.
+Die Zählung öffnet sie nur lesend.
 
 ## Was die Zählung zeigt
 
 1. **Die Menge reicht in jeder Woche.** Das Haupt-Portfolio bekommt im Median
-   46 Signale pro Woche aus 37 verschiedenen Aktien. Die schwächste Woche hat
-   13 Signale aus 11 Aktien. Keine Woche ist leer. 10 Plätze sind immer
-   binnen Tagen gefüllt.
+   46 Signale pro Woche (Mittel 50,6) aus im Median 34 verschiedenen Aktien
+   (Mittel 36,8). Die schwächste Woche (ab 13.07.) hat 13 Signale aus
+   11 Aktien. Keine Woche ist leer. Daraus schließe ich, dass 10 Plätze sich
+   schnell füllen. Gemessen ist das nicht: Die Zählung bildet den Zustand des
+   Portfolios nicht ab (siehe Grenzen).
 2. **Die Menge schwankt um den Faktor 9.** 13 Signale in der Woche vom
    13.07., 116 in der Woche vom 18.05. Die Spitzen liegen Mitte Mai und
    Mitte August. Vermutlich sind das die offenen Handelsfenster nach den
@@ -50,8 +53,12 @@ Die Historie liegt in einer eigenen Datenbank, nicht in der des Testlaufs.
 - Die Historie enthält Käufe und Verkäufe am Markt (Codes P und S) aus
   2023q1 bis 2026q3. Für Signale aus 2026 liest die Einstufung die Jahre
   2023 bis 2025.
+- Eine Korrektur (4/A) wiederholt Trades in der Historie. Berichtigt sie das
+  Handelsdatum in einen anderen Monat, bleiben beide Monate stehen. Die Person
+  wirkt dann eher wie ein Routine-Händler. Wie oft das vorkommt, ist nicht
+  gezählt.
 - Zwei Läufe. Im ersten scheiterten Kursabrufe für zwei Signale, weil eine
-  andere Auswertung den Kursspeicher sperrte. Der zweite Lauf hatte keinen
+  Leseabfrage von mir den Kursspeicher 17 Sekunden sperrte. Der zweite Lauf hatte keinen
   gescheiterten Abruf. Die Zahlen unten stammen aus dem zweiten Lauf. Sie
   unterscheiden sich vom ersten nur in einer Zeile (116 statt 118 Signale mit
   Börsenwert aus dem gemeldeten Kaufpreis).
