@@ -119,6 +119,25 @@ def test_no_decision_when_even_the_benchmark_has_no_prices(db):
     assert storage.pending_signals(conn, portfolio, T0)
 
 
+def test_signal_without_a_price_waits_for_the_next_run(db):
+    """Ein einzelner Ticker ohne Kurse ist keine Ablehnung und kein Fehler des Laufs."""
+    conn, run, backups = db
+    portfolio = run.portfolio(run.portfolios[0])
+
+    def without_aaa(ticker, start, end):
+        return [] if ticker == "AAA" else fetcher(ticker, start, end)
+
+    first = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=without_aaa)
+
+    assert first.ok and first.orders == 0 and first.missing_prices == ("AAA",)
+    assert [s.ticker for s in storage.pending_signals(conn, portfolio, T0)] == ["AAA"]
+
+    second = once(conn, run, backups, lambda s, n: [], at=T0 + HOUR)
+
+    assert second.ok and second.orders >= 1
+    assert storage.pending_signals(conn, portfolio, T0 + HOUR) == []
+
+
 def test_failed_market_cap_lookup_is_logged_and_the_signal_stays_open(db):
     conn, _, backups = db
     run = create_test_run(

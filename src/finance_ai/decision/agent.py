@@ -13,7 +13,7 @@ Regeln je Lauf:
    - die Konfidenz unter der Schwelle liegt,
    - die Aktie schon im Depot liegt,
    - der Börsenwert zu hoch oder unbekannt ist (Filter auf kleine Firmen),
-   - kein aktueller Kurs vorliegt.
+   - der Kurs für das Budget je Position zu hoch ist.
 4. Die übrigen Kandidaten werden gereiht: zuerst nach höchster Konfidenz,
    dann nach Anzahl der Signale, dann nach Alter. Gekauft wird, solange
    Plätze frei sind.
@@ -22,9 +22,11 @@ Regeln je Lauf:
 
 Über jedes Signal wird je Portfolio genau einmal entschieden. Abgelehnte
 Signale werden mit Grund gespeichert und später nicht erneut geprüft.
-Ausnahme: Ist der Abruf des Börsenwerts gestört (`MarketCapUnavailable`), gibt
-es kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut,
-bis es zu alt ist.
+Zwei Ausnahmen: Ist der Abruf des Börsenwerts gestört
+(`MarketCapUnavailable`) oder liegt für die Aktie noch kein Kurs vor, gibt es
+kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut, bis
+es zu alt ist. Yahoo liefert für einzelne Ticker zeitweise nichts. Das soll
+keine endgültige Ablehnung sein.
 
 Der Depotbestand ergibt sich aus den bisherigen Orders, nicht aus den
 Ausführungen. Wird eine Kauforder in der Simulation abgelehnt (z. B. zu wenig
@@ -45,6 +47,9 @@ from finance_ai.paper_trading.prices import NoPriceError, PriceSource
 
 MarketCapLookup = Callable[[str], Decimal | None]
 COST_BUFFER = Decimal("0.98")
+
+
+NO_PRICE = "kein aktueller Kurs"
 
 
 class MarketCapUnavailable(Exception):
@@ -168,17 +173,26 @@ def decide(
     # 3. Filtern
     candidates: list[tuple[str, list[Signal], Decimal]] = []
     for ticker, group in sorted(groups.items()):
-        try:
-            reason = _rejection(ticker, group, held, at, rules, market_cap)
-        except MarketCapUnavailable as error:
-            deferred.extend((s.id, f"Börsenwert nicht abrufbar ({error})") for s in group)
-            continue
-        price = None
+        too_old = at - max(s.observed_at for s in group) > rules.max_signal_age
+        reason = price = None
+        if not too_old:
+            try:
+                reason = _rejection(ticker, group, held, rules, market_cap)
+            except MarketCapUnavailable as error:
+                deferred.extend((s.id, f"Börsenwert nicht abrufbar ({error})") for s in group)
+                continue
         if reason is None:
             try:
                 price = prices.last_at_or_before(ticker, at)[1]
             except NoPriceError:
-                reason = "kein aktueller Kurs"
+                pass
+        if too_old:
+            reason = f"Signal älter als {rules.max_signal_age.days} Tage"
+            if price is None:
+                reason += ", bis dahin kein Kurs"
+        elif reason is None and price is None:
+            deferred.extend((s.id, NO_PRICE) for s in group)
+            continue
         if reason is None and (rules.position_budget / price) < 1:
             reason = f"Kurs {price} USD zu hoch für das Budget je Position"
         if reason is not None:
@@ -217,9 +231,7 @@ def decide(
     return Decision(portfolio, at, orders, outcomes, by_id, deferred)
 
 
-def _rejection(ticker, group, held, at, rules, market_cap) -> str | None:
-    if at - max(s.observed_at for s in group) > rules.max_signal_age:
-        return f"Signal älter als {rules.max_signal_age.days} Tage"
+def _rejection(ticker, group, held, rules, market_cap) -> str | None:
     if max(s.confidence for s in group) < rules.min_confidence:
         return f"Konfidenz unter {rules.min_confidence}"
     if ticker in held:
@@ -249,7 +261,7 @@ def _millions(value: Decimal) -> str:
 
 
 def write_briefing(decision: Decision) -> str:
-    """Kurzer Bericht in Markdown: Orders mit Begründung, Ablehnungen nach Grund."""
+    """Kurzer Bericht in Markdown: Orders mit Begründung, Ablehnungen und Offenes nach Grund."""
     lines = [f"# Briefing {decision.portfolio}, {decision.at.isoformat(timespec='minutes')}", ""]
     if decision.orders:
         lines.append("## Orders")
@@ -266,6 +278,14 @@ def write_briefing(decision: Decision) -> str:
     if rejected:
         lines += ["", "## Nicht gekauft", ""]
         for reason, tickers in sorted(rejected.items()):
+            lines.append(f"- {reason}: {', '.join(sorted(set(tickers)))}")
+    waiting: dict[str, list[str]] = defaultdict(list)
+    for signal_id, reason in decision.deferred:
+        signal = decision.signals.get(signal_id)
+        waiting[reason.split(" (")[0]].append(signal.ticker if signal else signal_id)
+    if waiting:
+        lines += ["", "## Noch offen", ""]
+        for reason, tickers in sorted(waiting.items()):
             lines.append(f"- {reason}: {', '.join(sorted(set(tickers)))}")
     return "\n".join(lines) + "\n"
 

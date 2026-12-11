@@ -76,7 +76,7 @@ def test_every_order_is_traceable_to_its_signals():
     [
         (sig("AAA", observed=T0 - 4 * DAY), {}, "Signal älter als 3 Tage"),
         (sig("AAA", conf=0.4), {}, "Konfidenz unter 0.5"),
-        (sig("XXX"), {}, "kein aktueller Kurs"),
+        (sig("XXX", observed=T0 - 4 * DAY), {}, "Signal älter als 3 Tage, bis dahin kein Kurs"),
         (sig("DDD"), {}, "Kurs 6000 USD zu hoch für das Budget je Position"),
         (sig("AAA", side=Side.SELL), {}, "Verkaufssignale werden noch nicht gehandelt"),
     ],
@@ -85,6 +85,14 @@ def test_rejection_reasons(signal, holdings, expected):
     d = decide(MAIN_PORTFOLIO, [signal], holdings, T0, PRICES, RULES)
     assert d.orders == []
     assert d.outcomes == [(signal.id, None, expected)]
+
+
+def test_signal_without_a_price_stays_open():
+    """Yahoo liefert für einzelne Ticker zeitweise nichts: Der nächste Lauf prüft erneut."""
+    d = decide(MAIN_PORTFOLIO, [sig("AAA"), sig("XXX")], {}, T0, PRICES, RULES)
+    assert [o.ticker for o in d.orders] == ["AAA"]
+    assert [signal_id for signal_id, _, _ in d.outcomes] == ["insider:AAA:0"]
+    assert d.deferred == [("insider:XXX:0", "kein aktueller Kurs")]
 
 
 def test_market_cap_filter():
@@ -263,7 +271,7 @@ def test_briefing_lists_orders_and_reasons():
     briefing = decide(MAIN_PORTFOLIO, signals, {}, T0, PRICES, RULES).briefing
     assert "### Kauf BBB" in briefing
     assert "https://www.sec.gov/BBB/insider/0" in briefing
-    assert "- kein aktueller Kurs: XXX" in briefing
+    assert briefing.index("## Noch offen") < briefing.index("- kein aktueller Kurs: XXX")
     assert "- kein freier Platz: CCC" in briefing
 
 
