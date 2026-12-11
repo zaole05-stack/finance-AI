@@ -22,6 +22,9 @@ Regeln je Lauf:
 
 Über jedes Signal wird je Portfolio genau einmal entschieden. Abgelehnte
 Signale werden mit Grund gespeichert und später nicht erneut geprüft.
+Ausnahme: Ist der Abruf des Börsenwerts gestört (`MarketCapUnavailable`), gibt
+es kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut,
+bis es zu alt ist.
 
 Der Depotbestand ergibt sich aus den bisherigen Orders, nicht aus den
 Ausführungen. Wird eine Kauforder in der Simulation abgelehnt (z. B. zu wenig
@@ -42,6 +45,10 @@ from finance_ai.paper_trading.prices import NoPriceError, PriceSource
 
 MarketCapLookup = Callable[[str], Decimal | None]
 COST_BUFFER = Decimal("0.98")
+
+
+class MarketCapUnavailable(Exception):
+    """Der Abruf des Börsenwerts ist gescheitert. Der Wert ist damit nicht „unbekannt“."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +88,8 @@ class Decision:
     # (signal_id, order_id oder None, Grund)
     outcomes: list[tuple[str, str | None, str]]
     signals: dict[str, Signal] = field(repr=False)
+    # (signal_id, Grund): ohne Ergebnis, bleibt offen für den nächsten Lauf
+    deferred: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def briefing(self) -> str:
@@ -126,6 +135,7 @@ def decide(
     by_id = {s.id: s for s in signals}
     orders: list[Order] = []
     outcomes: list[tuple[str, str | None, str]] = []
+    deferred: list[tuple[str, str]] = []
     held = dict(holdings)
 
     # 1. Haltedauer abgelaufen → verkaufen
@@ -158,7 +168,11 @@ def decide(
     # 3. Filtern
     candidates: list[tuple[str, list[Signal], Decimal]] = []
     for ticker, group in sorted(groups.items()):
-        reason = _rejection(ticker, group, held, at, rules, market_cap)
+        try:
+            reason = _rejection(ticker, group, held, at, rules, market_cap)
+        except MarketCapUnavailable as error:
+            deferred.extend((s.id, f"Börsenwert nicht abrufbar ({error})") for s in group)
+            continue
         price = None
         if reason is None:
             try:
@@ -200,7 +214,7 @@ def decide(
         outcomes.extend((s.id, order.id, f"gekauft (Rang {rank})") for s in group)
         free -= 1
 
-    return Decision(portfolio, at, orders, outcomes, by_id)
+    return Decision(portfolio, at, orders, outcomes, by_id, deferred)
 
 
 def _rejection(ticker, group, held, at, rules, market_cap) -> str | None:
@@ -256,14 +270,58 @@ def write_briefing(decision: Decision) -> str:
     return "\n".join(lines) + "\n"
 
 
+REFERENCE_TICKER = "AAPL"  # hat bei Yahoo immer einen Börsenwert
+
+
 def yahoo_market_cap(ticker: str) -> Decimal | None:
-    """Aktueller Börsenwert laut Yahoo Finance (Netzwerkzugriff), None wenn unbekannt."""
+    """Aktueller Börsenwert laut Yahoo Finance (Netzwerkzugriff), None wenn unbekannt.
+
+    Eine Ausnahme allein sagt nicht, ob Yahoo gestört ist: Bei manchen Tickern
+    wirft yfinance immer (gesehen bei TSMWF und CYBN), und eine Störung kann
+    dieselbe Ausnahme liefern. Deshalb entscheidet ein zweiter Abruf für
+    `REFERENCE_TICKER`. Scheitert auch der, ist Yahoo gestört:
+    `MarketCapUnavailable`. Antwortet er, wird der Ticker einmal nachgefragt.
+    Scheitert er wieder, liegt es am Ticker, der Börsenwert ist unbekannt.
+    """
+    try:
+        value = _yahoo_cap(ticker)
+    except Exception as error:  # noqa: BLE001 – yfinance wirft sehr verschiedene Ausnahmen
+        if not _yahoo_answers():
+            raise MarketCapUnavailable(type(error).__name__) from error
+        try:
+            value = _yahoo_cap(ticker)
+        except Exception:  # noqa: BLE001
+            return None
+    return _positive(value)
+
+
+def _yahoo_cap(ticker: str):
+    """Der Abruf selbst. yfinance soll Fehler dabei melden und nicht schlucken.
+
+    In der Voreinstellung wird aus einem gescheiterten Abruf der Aktienzahl
+    still ein Börsenwert None, also „unbekannt“.
+    """
     import yfinance as yf
 
+    debug = getattr(getattr(yf, "config", None), "debug", None)
+    hidden = getattr(debug, "hide_exceptions", None)
+    if hidden is not None:
+        debug.hide_exceptions = False
     try:
-        value = yf.Ticker(ticker).fast_info["marketCap"]
-    except Exception:  # yfinance wirft je nach Fehler sehr verschiedene Ausnahmen
-        return None
+        return yf.Ticker(ticker).fast_info["marketCap"]
+    finally:
+        if hidden is not None:
+            debug.hide_exceptions = hidden
+
+
+def _yahoo_answers() -> bool:
+    try:
+        return _positive(_yahoo_cap(REFERENCE_TICKER)) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _positive(value) -> Decimal | None:
     if value is None or value != value or value <= 0:  # None, NaN, 0
         return None
     return Decimal(str(value))
