@@ -90,13 +90,17 @@ Information. *Journal of Finance* 67(3), 1009–1043.
 je Tag oder Woche gibt es nicht.
 
 **Gemessen.** Die Zählung für April bis September 2026 findet für das
-Haupt-Portfolio im Median 46 Signale pro Woche aus 37 verschiedenen Aktien.
-Die schwächste Woche hat 13 Signale aus 11 Aktien. Die 10 Plätze sind also
-in jeder Woche des Halbjahrs binnen Tagen voll, meist am ersten oder zweiten
-Tag. Nach 91 Tagen werden alle gleichzeitig frei und sofort wieder gefüllt.
+Haupt-Portfolio im Median 46 Signale pro Woche (Mittel 50,6) aus im Median
+34 verschiedenen Aktien (Mittel 36,8). Die schwächste Woche hat 13 Signale
+aus 11 Aktien. Jede Woche bringt also mehr Aktien, als Plätze da sind.
+
+**Schluss daraus, nicht gemessen.** Die 10 Plätze sind innerhalb weniger
+Tage voll. Nach 91 Tagen werden alle fast gleichzeitig frei und wieder
+gefüllt. Tageswerte habe ich nicht ausgewertet. Ablehnungen wegen Kurs über
+dem Budget oder Alter über 3 Tagen sind in der Zählung nicht abgezogen.
 
 **Folge.**
-- Das Ergebnis hängt an zwei Markttagen. Die 20 Trades sind keine 20
+- Das Ergebnis hängt an wenigen Markttagen. Die 20 Trades sind keine 20
   unabhängigen Versuche. Die Rechnung in Befund 1 ist deshalb noch zu
   freundlich.
 - Welche Aktien gekauft werden, entscheidet die Reihenfolge der Meldungen in
@@ -169,14 +173,36 @@ falsch, wenn nur ein Abruf gescheitert ist.
 
 | Fall | Vorher | Stand |
 |---|---|---|
-| Yahoo liefert für den Börsenwert einen Fehler | „Börsenwert unbekannt“, endgültig | behoben, `fix/boersenwert-netzfehler` (`5e8ae8c`) |
+| Yahoo ist beim Abruf des Börsenwerts gestört | „Börsenwert unbekannt“, endgültig | behoben, `fix/boersenwert-netzfehler` (`5e8ae8c`, `a2a0fc2`) |
 | Yahoo liefert für alle Ticker leere Kurse | jedes Signal der Stunde „kein aktueller Kurs“, endgültig | behoben, gleicher Branch (`b2d87c1`) |
 | Yahoo liefert für einen einzelnen Ticker keine Kurse | „kein aktueller Kurs“, endgültig | offen |
-| Yahoo antwortet beim ersten Laden der Tageskurse nicht | Ticker gilt im Kursspeicher für immer als „ohne Kurse“ | behoben in `fix/kursspeicher-leerer-abruf` (`477d7cd`), geteilte Datei A + B |
+| Yahoo antwortet beim ersten Laden der Tageskurse nicht | Ticker gilt im Kursspeicher für immer als „ohne Kurse“ | behoben in `fix/kursspeicher-leerer-abruf` (`d3508da`), geteilte Datei A + B |
+| Nur der Vergleichs-ETF hat keine Kurse | Lauf entscheidet trotzdem | neu: Der Lauf entscheidet in dieser Stunde nichts, auch keine fälligen Verkäufe. Folge von `b2d87c1`, nicht nachgestellt |
 
 **Gemessen** (yfinance 1.8.0): Ein unbekannter Ticker gibt `None` zurück,
 eine tote Verbindung wirft `ConnectionError`. Der alte Code machte aus beidem
-„unbekannt“.
+„unbekannt“. Die Art der Ausnahme trennt Störung und Ticker aber nicht: Bei
+TSMWF und CYBN wirft der Abruf jedes Mal, auch wenn Yahoo gesund ist
+(`KeyError`, `TypeError`). Eine nachgestellte Antwort mit HTTP 401 wirft
+ebenfalls `KeyError`.
+
+**Der Börsenwert-Fix in zwei Schritten.** Die erste Fassung (`5e8ae8c`) hielt
+jede Ausnahme für eine Störung. Ein Signal für TSMWF wäre drei Tage offen
+geblieben, und bis zu 72 Stundenläufe hätten als gescheitert gegolten. Das
+hat das Gegenlesen gefunden. Die zweite Fassung (`a2a0fc2`) fragt nach einer
+Ausnahme den Börsenwert von AAPL ab. Antwortet Yahoo dort nicht, ist es eine
+Störung und das Signal bleibt offen. Antwortet es, wird der Ticker einmal
+nachgefragt und gilt sonst als „Börsenwert unbekannt“, wie auf `main`.
+Außerdem schluckt yfinance bei diesem Abruf keine Fehler mehr. Vorher wurde
+aus einem gescheiterten Abruf der Aktienzahl still „unbekannt“.
+
+Was bleibt:
+- Trifft eine Störung nur einzelne Ticker und AAPL nicht, wird das Signal
+  nach zwei Versuchen endgültig abgelehnt.
+- AAPL steht fest im Code. Liefert Yahoo dort einmal keinen Wert, gilt jede
+  Ausnahme als Störung. Das Signal bleibt dann offen, statt falsch abgelehnt
+  zu werden.
+- Ein Ticker mit Ausnahme kostet zwei Abrufe mehr.
 
 **Vorschlag für den offenen Fall.** Ein Signal ohne Kurs bleibt offen, bis es
 das Höchstalter von 3 Tagen überschreitet. Erst dann wird es abgelehnt. Das
@@ -190,11 +216,20 @@ Kursen. Ein Abruf zwölf Minuten später lieferte Kurse seit 2018. Der Backtest
 hätte die Firma still als „ohne Kurs“ geführt. Wie oft das vorkommt: Von
 2.337 Tickern, die der Speicher als „ohne Kurse“ führt, habe ich 40 zufällig
 neu abgefragt. Keiner hatte Kurse. Der Fehler ist also selten (bei 0 von 40
-unter etwa 8 %), aber er ist nicht sichtbar. Der Fix fragt bei einer leeren
-Antwort einmal nach, bevor der Speicher sie festhält. Kosten: Bei jedem
-wirklich unbekannten Ticker ein zweiter Abruf und zwei Sekunden Wartezeit.
-Bei 2.337 solchen Tickern wäre ein vollständiger Neuaufbau des Speichers
-rund 80 Minuten länger. Bestehende falsche Einträge heilt der Fix nicht.
+unter etwa 8 %), aber er ist nicht sichtbar.
+
+Die erste Fassung des Fixes (`477d7cd`) fragte bei einer leeren Antwort nach.
+Das Gegenlesen zeigte zwei Schwächen: yfinance beantwortet die Nachfrage bei
+HTTP-Fehlern aus seinem Zwischenspeicher, und jeder wirklich unbekannte
+Ticker kostete zwei Sekunden. Die jetzige Fassung (`d3508da`) schaltet für
+den Abruf das Schlucken der Fehler ab. Yahoos eindeutige Antwort „Ticker gibt
+es nicht“ (`YFTickerMissingError`, `YFInvalidPeriodError`, HTTP 404) ergibt
+sofort eine leere Liste, ohne Wartezeit. Alles andere wird dreimal
+wiederholt und ist dann ein Fehler. Der Speicher merkt sich den Ticker in
+dem Fall nicht. Geprüft an 30 zufälligen Tickern ohne Kurse: 29-mal
+`YFTzMissingError`, einmal `YFInvalidPeriodError`. Bestehende falsche
+Einträge heilt der Fix nicht. Offen bleibt, ob Yahoo bei einer Störung auch
+einmal HTTP 404 liefert. Gesehen habe ich das nicht.
 
 **Hinweis.** Nach dem Fix gilt ein Lauf mit gescheitertem Börsenwert-Abruf
 als nicht gelungen (Fehlertext im Protokoll). Das ist gewollt, aber eine
@@ -358,6 +393,8 @@ ob die Tests laufen.
 - Streuung σ: derselbe Speicher, `adj_close`, nicht überlappende Fenster von
   63 Handelstagen, IWM einmal von Yahoo geladen.
 - yfinance: je ein Abruf mit unbekanntem Ticker und mit toter Verbindung.
+  Börsenwert live für AAPL, IWM, TSMWF, CYBN, ZZZZQQ, AAI, QTTB. Antworten
+  mit HTTP 500, 503 und 401 nachgestellt, ohne Netz.
 - Zählung: `python -m finance_ai.nachlauf` für 2026q2 und q3, Branch
   `feat/nachlauf-signalmenge`. Ergebnis in
   `docs/plans/2026-12-11-nachlauf-signalmenge.md` auf diesem Branch. Reine
@@ -365,5 +402,8 @@ ob die Tests laufen.
 - Kursspeicher: 40 zufällige von 2.337 Tickern mit 0 Kursen neu abgefragt,
   dazu IWM als Kontrolle.
 - Reviews: `gh pr list --state merged`.
-- Tests auf `fix/boersenwert-netzfehler`: 531 bestanden, 7 abgewählt
-  (Netz-Tests).
+- Tests auf `fix/boersenwert-netzfehler`: 536 bestanden, 7 abgewählt
+  (Netz-Tests). Auf `fix/kursspeicher-leerer-abruf`: 528 bestanden,
+  8 abgewählt.
+- Zwei unabhängige Gegenlesen der Branches durch Subagenten. Ihre Befunde
+  sind in Befund 2 und 5 und in den Branches eingearbeitet.
