@@ -7,8 +7,10 @@ Person mit ihrer Owner-CIK (`RPTOWNERCIK`), nicht je Meldung.
 
 Was geladen wird:
 - Form 4 und Korrekturen (4/A), wie in latency/insider_history.py. Eine
-  Korrektur wiederholt Trades. Für die Regel ist das unschädlich, denn sie
-  fragt nur, in welchen Monaten gehandelt wurde.
+  Korrektur wiederholt Trades. Meist ist das unschädlich, denn die Regel
+  fragt nur, in welchen Monaten gehandelt wurde. Bekannte Schwäche: Berichtigt
+  die Korrektur das Handelsdatum in einen anderen Monat, bleiben beide Monate
+  stehen. Die Person wirkt dann eher wie ein Routine-Händler.
 - Nur Käufe und Verkäufe am Markt (Codes P und S), aber jeder Größe. Andere
   Codes (Zuteilung, Optionsausübung, Schenkung) nutzt die Regel nicht. Mit
   ihnen wäre die Tabelle etwa zehnmal so groß, und sie wird täglich gesichert.
@@ -23,7 +25,8 @@ Unterschiede zum XML einer Meldung:
   solche Transaktionen weg. Der laufende Scan muss sie für die Historie
   ebenfalls behalten, sonst weichen Vorab-Laden und Scan voneinander ab.
 - Zeilen ohne Datum oder mit einem Handelsdatum nach der Meldung (Tippfehler
-  in der Meldung) werden ausgelassen und gezählt.
+  in der Meldung) werden ausgelassen und gezählt. Ebenso Trades, bei denen die
+  CIK der Person oder der Firma fehlt oder keine Zahl ist.
 
 `line` ist die Position unter allen Aktiengeschäften der Meldung, sortiert nach
 dem Schlüssel der SEC. Das entspricht der Reihenfolge im XML.
@@ -59,7 +62,7 @@ FORMS = frozenset({"4", "4/A"})
 @dataclass(frozen=True, slots=True)
 class QuarterTrades:
     trades: list[InsiderTrade]
-    skipped: int  # Zeilen ohne Datum oder mit unmöglichem Datum
+    skipped: int  # Trades ohne Datum, mit unmöglichem Datum oder ohne lesbare CIK
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,9 +102,11 @@ def read_quarter_trades(
             if code not in codes:
                 continue
             day = _date(row["TRANS_DATE"])
-            if day is None or day > filed_at.date():
+            if day is None or day > filed_at.date() or not _is_cik(filing["ISSUERCIK"]):
                 skipped += 1
                 continue
+            readable = [owner for owner in owners.get(accession, ()) if _is_cik(owner)]
+            skipped += len(owners.get(accession, ())) - len(readable)
             trades.extend(
                 InsiderTrade(
                     accession=accession,
@@ -116,9 +121,18 @@ def read_quarter_trades(
                     trade_date=day,
                     filed_at=filed_at,
                 )
-                for owner in owners.get(accession, ())
+                for owner in readable
             )
     return QuarterTrades(trades, skipped)
+
+
+def _is_cik(text: str | None) -> bool:
+    return (text or "").strip().isdigit()
+
+
+def _quarter_of(moment: datetime) -> str:
+    day = moment.astimezone(EASTERN).date()
+    return f"{day.year}q{(day.month - 1) // 3 + 1}"
 
 
 def load_quarter(conn: sqlite3.Connection, quarter: str, path: Path, now: datetime) -> QuarterLoad:
@@ -128,6 +142,13 @@ def load_quarter(conn: sqlite3.Connection, quarter: str, path: Path, now: dateti
     """
     require_quarter(quarter)
     result = read_quarter_trades(path)
+    # Echte Quartale haben Zehntausende Trades. Keiner aus diesem Quartal heißt:
+    # Format geändert oder falsche Datei. Dann darf es nicht als geladen gelten.
+    if not any(_quarter_of(trade.filed_at) == quarter for trade in result.trades):
+        raise ValueError(
+            f"{path.name}: keine Käufe oder Verkäufe mit Meldedatum in {quarter} "
+            "(Format geändert oder falsche Datei?)"
+        )
     new = save_trades(conn, result.trades)
     mark_quarter_loaded(conn, quarter, len(result.trades), now)
     return QuarterLoad(quarter, new, result.skipped)

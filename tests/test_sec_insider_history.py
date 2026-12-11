@@ -36,13 +36,16 @@ def trans_row(accession, key, day, code, shares="100.0", price="10.0", acquired=
     return "\t".join(values.get(column, "") for column in header)
 
 
-def quarter_zip(tmp_path, extra_trans=(), name="2026q3_form345.zip") -> Path:
+def quarter_zip(tmp_path, extra_trans=(), name="2026q3_form345.zip", change=None) -> Path:
+    """`change(name, text)` darf den Inhalt einer Datei ersetzen."""
     path = tmp_path / name
     with zipfile.ZipFile(path, "w") as archive:
         for tsv in EXCERPT.glob("*.tsv"):
             text = tsv.read_text(encoding="utf-8")
             if tsv.name == "NONDERIV_TRANS.tsv" and extra_trans:
                 text = text.rstrip("\n") + "\n" + "\n".join(extra_trans) + "\n"
+            if change is not None:
+                text = change(tsv.name, text)
             archive.writestr(tsv.name, text)
     return path
 
@@ -112,6 +115,44 @@ def test_unreadable_rows_are_skipped_and_counted(tmp_path):
     result = history.read_quarter_trades(quarter_zip(tmp_path, rows))
 
     assert len(by_filing(result, DBD)) == 1 and result.skipped == 2
+
+
+def test_owner_without_a_usable_cik_is_skipped_and_counted(tmp_path):
+    """Sonst blockiert eine kaputte Zeile das ganze Quartal."""
+
+    def broken(name, text):
+        if name == "REPORTINGOWNER.tsv":
+            return text.replace(f"{DBD}\t0001368469\t", f"{DBD}\t\t")
+        return text
+
+    whole = history.read_quarter_trades(quarter_zip(tmp_path))
+    result = history.read_quarter_trades(quarter_zip(tmp_path, change=broken))
+
+    assert by_filing(result, DBD) == []
+    assert len(result.trades) == len(whole.trades) - len(by_filing(whole, DBD))
+    assert result.skipped == len(by_filing(whole, DBD))
+
+
+def test_quarter_without_trades_is_not_remembered(tmp_path):
+    """Leer heißt: Format geändert. Das Quartal darf nicht als geladen gelten."""
+
+    def emptied(name, text):
+        return text.splitlines()[0] + "\n" if name == "NONDERIV_TRANS.tsv" else text
+
+    conn = storage.connect()
+    with pytest.raises(ValueError, match="2026q3"):
+        history.load_quarter(conn, "2026q3", quarter_zip(tmp_path, change=emptied), NOW)
+
+    assert loaded_quarters(conn) == set()
+
+
+def test_file_of_another_quarter_is_refused(tmp_path):
+    conn = storage.connect()
+    with pytest.raises(ValueError, match="2025q4"):
+        history.load_quarter(conn, "2025q4", quarter_zip(tmp_path), NOW)
+
+    assert loaded_quarters(conn) == set()
+    assert owner_trades(conn, AULT, NOW) == []
 
 
 def test_load_quarter_saves_trades_and_remembers_the_quarter(tmp_path):
