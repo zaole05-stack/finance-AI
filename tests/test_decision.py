@@ -95,6 +95,24 @@ def test_signal_without_a_price_stays_open():
     assert d.deferred == [("insider:XXX:0", "kein aktueller Kurs")]
 
 
+def test_waiting_signals_expire_one_by_one():
+    """Kommt immer wieder ein neues Signal dazu, dürfen die alten nicht ewig offen bleiben."""
+    old, fresh = sig("XXX", observed=T0 - 4 * DAY), sig("XXX", n=1)
+    d = decide(MAIN_PORTFOLIO, [old, fresh], {}, T0, PRICES, RULES)
+    assert d.outcomes == [(old.id, None, "Signal älter als 3 Tage, bis dahin kein Kurs")]
+    assert d.deferred == [(fresh.id, "kein aktueller Kurs")]
+
+
+def test_signals_waiting_for_the_market_cap_expire_one_by_one():
+    def down(ticker):
+        raise MarketCapUnavailable("ConnectionError")
+
+    old, fresh = sig("BBB", observed=T0 - 4 * DAY), sig("BBB", n=1)
+    d = decide(MAIN_PORTFOLIO, [old, fresh], {}, T0, PRICES, DecisionRules(), down)
+    assert d.outcomes == [(old.id, None, "Signal älter als 3 Tage")]
+    assert d.deferred == [(fresh.id, "Börsenwert nicht abrufbar (ConnectionError)")]
+
+
 def test_market_cap_filter():
     rules = DecisionRules(max_positions=5)
     caps = {"AAA": D("500000000"), "BBB": D("3000000000")}

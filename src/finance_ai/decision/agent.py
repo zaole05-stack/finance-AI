@@ -26,7 +26,13 @@ Zwei Ausnahmen: Ist der Abruf des Börsenwerts gestört
 (`MarketCapUnavailable`) oder liegt für die Aktie noch kein Kurs vor, gibt es
 kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut, bis
 es zu alt ist. Yahoo liefert für einzelne Ticker zeitweise nichts. Das soll
-keine endgültige Ablehnung sein.
+keine endgültige Ablehnung sein. Beim Warten zählt das Alter jedes einzelnen
+Signals, nicht das des jüngsten zum Ticker. Sonst blieben alte Signale offen,
+solange neue dazukommen, und zählten später bei der Reihung mit.
+
+Der Grund „… bis dahin kein Kurs“ heißt: Bis zum Zeitpunkt der Entscheidung
+lag kein Kurs im Speicher. Er steht auch bei Signalen, die schon beim ersten
+Lauf zu alt waren.
 
 Der Depotbestand ergibt sich aus den bisherigen Orders, nicht aus den
 Ausführungen. Wird eine Kauforder in der Simulation abgelehnt (z. B. zu wenig
@@ -171,6 +177,15 @@ def decide(
             groups[signal.ticker].append(signal)
 
     # 3. Filtern
+    expired = f"Signal älter als {rules.max_signal_age.days} Tage"
+
+    def wait(group: list[Signal], why: str, late: str) -> None:
+        for s in group:
+            if at - s.observed_at > rules.max_signal_age:
+                outcomes.append((s.id, None, late))
+            else:
+                deferred.append((s.id, why))
+
     candidates: list[tuple[str, list[Signal], Decimal]] = []
     for ticker, group in sorted(groups.items()):
         too_old = at - max(s.observed_at for s in group) > rules.max_signal_age
@@ -179,7 +194,7 @@ def decide(
             try:
                 reason = _rejection(ticker, group, held, rules, market_cap)
             except MarketCapUnavailable as error:
-                deferred.extend((s.id, f"Börsenwert nicht abrufbar ({error})") for s in group)
+                wait(group, f"Börsenwert nicht abrufbar ({error})", expired)
                 continue
         if reason is None:
             try:
@@ -187,11 +202,9 @@ def decide(
             except NoPriceError:
                 pass
         if too_old:
-            reason = f"Signal älter als {rules.max_signal_age.days} Tage"
-            if price is None:
-                reason += ", bis dahin kein Kurs"
+            reason = expired if price is not None else f"{expired}, bis dahin kein Kurs"
         elif reason is None and price is None:
-            deferred.extend((s.id, NO_PRICE) for s in group)
+            wait(group, NO_PRICE, f"{expired}, bis dahin kein Kurs")
             continue
         if reason is None and (rules.position_budget / price) < 1:
             reason = f"Kurs {price} USD zu hoch für das Budget je Position"
