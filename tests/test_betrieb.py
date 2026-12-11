@@ -9,7 +9,7 @@ from test_sec_insider_history import quarter_zip
 
 from finance_ai import betrieb
 from finance_ai.core import storage
-from finance_ai.core.insider_history import loaded_quarters
+from finance_ai.core.insider_history import loaded_quarters, mark_quarter_loaded
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
 from finance_ai.decision.regelwerk import code_rules
@@ -135,16 +135,26 @@ def test_edgar_scan_fills_gaps_with_daily_indexes(monkeypatch):
     assert days == [(T0 - timedelta(days=d)).date() for d in (3, 2, 1)]
 
 
+def with_history(conn, years):
+    for year in years:
+        for quarter in (1, 2, 3, 4):
+            mark_quarter_loaded(conn, f"{year}q{quarter}", 30000, START)
+
+
 def test_cli_creates_run_with_current_settings_and_shows_log(tmp_path, capsys):
     db = tmp_path / "finance_ai.sqlite"
     conn = storage.connect(db)
     save_settings(conn, Settings(rules=RULES))
+    with_history(conn, range(START.year - 3, START.year))
     conn.close()
     base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
 
     assert betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
                         clock=lambda: START) == 0
-    assert "t1/main" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "t1/main" in out
+    # Läuft der Testlauf über den Jahreswechsel, braucht die Einstufung auch das laufende Jahr.
+    assert f"Ab {START.year + 1} fehlen" in out and f"{START.year}q4" in out
 
     conn = storage.connect(db)
     run = get_test_run(conn, "t1")
@@ -153,6 +163,35 @@ def test_cli_creates_run_with_current_settings_and_shows_log(tmp_path, capsys):
     assert betrieb.main([*base, "protokoll", "--testlauf", "t1"]) == 0
     with pytest.raises(SystemExit, match="gibt es nicht"):
         betrieb.main([*base, "lauf", "--testlauf", "fehlt"])
+
+
+def test_cli_refuses_a_test_run_while_history_is_incomplete(tmp_path):
+    """Ohne Historie wäre jeder Insider „nicht einstufbar“ und der Routine-Filter wirkungslos."""
+    db = tmp_path / "finance_ai.sqlite"
+    conn = storage.connect(db)
+    with_history(conn, [START.year - 3, START.year - 1])
+    conn.close()
+    create = ["--db", str(db), "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"]
+
+    with pytest.raises(SystemExit, match=f"{START.year - 2}q1.*historie-laden"):
+        betrieb.main(create, clock=lambda: START)
+
+    conn = storage.connect(db)
+    assert get_test_run(conn, "t1") is None
+    conn.close()
+
+
+def test_cli_creates_a_test_run_without_history_only_on_request(tmp_path, capsys):
+    db = tmp_path / "finance_ai.sqlite"
+    create = ["--db", str(db), "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"]
+
+    assert betrieb.main([*create, "--ohne-historie"], clock=lambda: START) == 0
+
+    out = capsys.readouterr().out
+    assert "ohne vollständige Insider-Historie" in out and f"{START.year - 1}q4" in out
+    conn = storage.connect(db)
+    assert get_test_run(conn, "t1") is not None
+    conn.close()
 
 
 def test_history_load_saves_published_quarters_and_names_the_others(tmp_path):

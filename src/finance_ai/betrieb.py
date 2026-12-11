@@ -12,6 +12,10 @@
 Routine-Filter aus den Quartalsdatensätzen der SEC (Beschluss 14). Ohne Angabe
 lädt es die drei Vorjahre und alle abgeschlossenen Quartale des laufenden Jahrs.
 
+`testlauf-anlegen` bricht ab, solange dieser Historie Quartale fehlen. Sonst
+startet ein Testlauf, in dem der Routine-Filter nichts ausschließt. Wer das
+bewusst will, gibt `--ohne-historie` an.
+
 `lauf` ist für den stündlichen Aufruf durch die Windows-Aufgabenplanung
 gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 
@@ -317,6 +321,14 @@ def _require_run(conn: sqlite3.Connection, run_id: str) -> TestRun:
 def _create(conn: sqlite3.Connection, args, now: datetime) -> int:
     from finance_ai.experts.insider import EXPERT
 
+    year = now.astimezone(NEW_YORK).year
+    missing = missing_quarters(conn, year)
+    if missing and not args.ohne_historie:
+        raise SystemExit(
+            f"Insider-Historie unvollständig, es fehlen: {', '.join(missing)}. "
+            "Erst `historie-laden`. Solange Quartale fehlen, stuft der Routine-Filter "
+            "Insider falsch oder gar nicht ein (trotzdem starten: --ohne-historie)."
+        )
     rules = code_rules()
     run = create_test_run(
         conn, args.id, args.name, args.owner, now, load_settings(conn),
@@ -325,6 +337,13 @@ def _create(conn: sqlite3.Connection, args, now: datetime) -> int:
     print(f"Testlauf {run.id} angelegt, Start {run.started_at:%Y-%m-%d %H:%M} UTC.")
     print(f"Portfolios: {', '.join(run.portfolio(s) for s in run.portfolios)}")
     print(f"Regeln im Code: {fingerprint(rules)[:12]}. Einstellungen sind eingefroren.")
+    if missing:
+        print(f"Achtung: Testlauf ohne vollständige Insider-Historie, es fehlen: "
+              f"{', '.join(missing)}. Der Routine-Filter schließt so zu wenig aus.")
+    next_year = missing_quarters(conn, year + 1)
+    if next_year:
+        print(f"Ab {year + 1} fehlen für die Einstufung noch: {', '.join(next_year)}. "
+              "Nach der Veröffentlichung bei der SEC `historie-laden` wiederholen.")
     return 0
 
 
@@ -406,6 +425,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     create.add_argument("--id", required=True)
     create.add_argument("--name", required=True)
     create.add_argument("--owner", required=True)
+    create.add_argument("--ohne-historie", action="store_true",
+                        help="auch anlegen, wenn der Insider-Historie Quartale fehlen")
     run = sub.add_parser("lauf", help="Backup, Scan, Kurse, Entscheidung (stündlich)")
     run.add_argument("--testlauf", required=True)
     log = sub.add_parser("protokoll", help="Die letzten Läufe anzeigen")
