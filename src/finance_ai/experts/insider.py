@@ -38,6 +38,10 @@ oder Director der Meldung, in der Reihenfolge der Meldung. Die Konfidenz
 schaut dagegen auf alle. Ohne `classify` bleibt das Signal ohne diesen Tag.
 Abgelehnt werden Routinekäufe erst vom Entscheidungs-Agenten. Dort sitzt auch
 der Filter auf kleine Firmen, weil er einen aktuellen Börsenwert braucht.
+
+Die Historie wächst mit dem Scan: `on_filing` bekommt jede abgerufene Meldung,
+auch wenn kein Signal entsteht. Der Lauf speichert daraus die Käufe und
+Verkäufe (data/form4_history.py).
 """
 
 from __future__ import annotations
@@ -71,6 +75,9 @@ Clock = Callable[[], datetime]
 # Stuft einen Insider bei einem Emittenten zum Zeitpunkt der Meldung ein:
 # (Owner-CIK, Emittenten-CIK, Zeitpunkt) -> routine, opportunistic oder unclassified.
 Classify = Callable[[str, str, datetime], str]
+# Bekommt jede abgerufene Meldung, auch ohne Signal. Scheitert es mit etwas anderem
+# als `ValueError` oder `OSError`, bricht der Scan ab und wird wiederholt.
+OnFiling = Callable[[Filing], None]
 
 
 class ClassificationError(RuntimeError):
@@ -191,9 +198,10 @@ def scan_day(
     min_value: Decimal = DEFAULT_MIN_VALUE,
     clock: Clock = _now,
     classify: Classify | None = None,
+    on_filing: OnFiling | None = None,
 ) -> list[Signal]:
     """Prüft alle Form-4-Meldungen eines Tages. Bei ~600 Meldungen dauert das gut eine Minute."""
-    return list(_scan(client, form4_filings(client, day), min_value, clock, classify))
+    return list(_scan(client, form4_filings(client, day), min_value, clock, classify, on_filing))
 
 
 def scan_recent(
@@ -202,6 +210,7 @@ def scan_recent(
     min_value: Decimal = DEFAULT_MIN_VALUE,
     clock: Clock = _now,
     classify: Classify | None = None,
+    on_filing: OnFiling | None = None,
 ) -> list[Signal]:
     """Prüft die Form-4-Meldungen seit `since` aus dem Atom-Feed der SEC.
 
@@ -210,13 +219,17 @@ def scan_recent(
     Zeiträume sind unschädlich, weil gespeicherte Signale nicht doppelt
     angelegt werden. Lücken über mehr als einen Geschäftstag holt `scan_day` nach.
     """
-    return list(_scan(client, recent_form4_filings(client, since), min_value, clock, classify))
+    return list(
+        _scan(client, recent_form4_filings(client, since), min_value, clock, classify, on_filing)
+    )
 
 
-def _scan(client, refs, min_value, clock, classify=None) -> Iterable[Signal]:
+def _scan(client, refs, min_value, clock, classify=None, on_filing=None) -> Iterable[Signal]:
     for ref in refs:
         try:
             filing = fetch_filing(client, ref)
+            if filing and on_filing:
+                on_filing(filing)
             signal = (
                 signal_from_filing(filing, clock(), min_value, classify) if filing else None
             )

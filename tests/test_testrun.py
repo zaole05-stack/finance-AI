@@ -259,6 +259,13 @@ def test_code_rules_name_who_is_classified():
     assert routine["Ohne lesbare CIK von Person oder Emittent"] == "unclassified"
 
 
+def test_code_rules_name_where_the_history_comes_from():
+    """Ab dem Jahreswechsel entscheidet auch, was der Scan gesehen hat, über den Tag."""
+    assert code_rules()["Routine"]["Historie"] == (
+        "Quartalsdatensätze der SEC, ergänzt um die Meldungen des laufenden Scans"
+    )
+
+
 def test_fingerprint_ignores_key_order():
     rules = code_rules()
     reordered = dict(reversed(list(rules.items())))

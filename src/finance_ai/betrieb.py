@@ -14,7 +14,8 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Gespeicherte
    Signale werden nicht doppelt angelegt. Jedes Signal bekommt dabei aus der
    Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
-   oder `unclassified` (Beschluss 15);
+   oder `unclassified` (Beschluss 15). Die Käufe und Verkäufe jeder gescannten
+   Meldung kommen in diese Tabelle (Beschluss 14);
 3. Stundenkurse für offene Signale, Bestände und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -49,10 +51,11 @@ from finance_ai.core.testrun import (
     end_test_run,
     get_test_run,
 )
+from finance_ai.data.form4_history import filing_trades
 from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
-from finance_ai.experts.insider import Classify
+from finance_ai.experts.insider import Classify, OnFiling
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
 # Liefert die Signale aus Meldungen zwischen `since` und `now`.
@@ -215,7 +218,34 @@ def history_classifier(conn: sqlite3.Connection) -> Classify:
     return classify
 
 
-def edgar_scan(client, classify: Classify | None = None) -> Scan:
+_log = logging.getLogger(__name__)
+
+
+def history_recorder(conn: sqlite3.Connection) -> OnFiling:
+    """Schreibt die Käufe und Verkäufe einer Meldung in `insider_trades` (Beschluss 14).
+
+    So kennt die Einstufung im nächsten Jahr auch, was seit dem letzten
+    Quartalsdatensatz der SEC gemeldet wurde. Bekannte Trades bleiben
+    unverändert, der Scan darf dieselbe Meldung also beliebig oft liefern.
+    Grenzen: Der Scan sieht nur Meldungen ab dem Teststart und keine
+    Korrekturen (4/A).
+    """
+
+    def record(filing) -> None:
+        result = filing_trades(filing)
+        insider_history.save_trades(conn, result.trades)
+        if result.skipped:
+            _log.warning(
+                "Meldung %s: %d Trades oder Personen für die Insider-Historie ausgelassen",
+                filing.ref.accession, result.skipped,
+            )
+
+    return record
+
+
+def edgar_scan(
+    client, classify: Classify | None = None, on_filing: OnFiling | None = None
+) -> Scan:
     """Atom-Feed für die letzten Stunden, Tagesindizes für längere Lücken.
 
     Der Feed reicht nur einige hundert Meldungen zurück. War der Laptop länger
@@ -225,15 +255,18 @@ def edgar_scan(client, classify: Classify | None = None) -> Scan:
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
     wiederholt: Ein gespeichertes Signal bekäme den Tag nie mehr.
+
+    `on_filing` bekommt jede abgerufene Meldung, auf beiden Wegen. Scheitert es
+    an der Datenbank, scheitert der Scan ebenfalls und wird wiederholt.
     """
     from finance_ai.experts.insider import scan_day, scan_recent
 
     def scan(since: datetime, now: datetime) -> list[Signal]:
-        signals = scan_recent(client, since, classify=classify)
+        signals = scan_recent(client, since, classify=classify, on_filing=on_filing)
         if now - since > timedelta(days=1):
             day = since.date()
             while day < now.date():
-                signals += scan_day(client, day, classify=classify)
+                signals += scan_day(client, day, classify=classify, on_filing=on_filing)
                 day += timedelta(days=1)
         return signals
 
@@ -277,7 +310,8 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
 
     run = _require_run(conn, args.testlauf)
     result = run_once(
-        conn, run, edgar_scan(EdgarClient(sec_user_agent()), history_classifier(conn)),
+        conn, run,
+        edgar_scan(EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn)),
         CachedPriceSource(conn),
         yahoo_market_cap, backup_dir,
     )

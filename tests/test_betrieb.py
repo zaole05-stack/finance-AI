@@ -123,8 +123,8 @@ def test_tickers_cover_pending_signals_holdings_and_benchmark(db):
 
 def test_edgar_scan_fills_gaps_with_daily_indexes(monkeypatch):
     days = []
-    monkeypatch.setattr(insider, "scan_recent", lambda client, since, classify: [])
-    monkeypatch.setattr(insider, "scan_day", lambda client, day, classify: days.append(day) or [])
+    monkeypatch.setattr(insider, "scan_recent", lambda client, since, **_: [])
+    monkeypatch.setattr(insider, "scan_day", lambda client, day, **_: days.append(day) or [])
     scan = betrieb.edgar_scan(client=None)
 
     scan(T0 - timedelta(hours=3), T0)

@@ -1,5 +1,6 @@
 """Tests für M2 mit echten Form-4-Meldungen vom 24.11.2026 (SEC EDGAR, gemeinfrei)."""
 
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
@@ -286,6 +287,57 @@ def test_scans_pass_the_classification_on():
 
     assert [s.tags for s in by_day] == [{OPPORTUNISTIC}]
     assert [s.tags for s in by_feed] == [{OPPORTUNISTIC}]
+
+
+class DayClient:
+    def get(self, url):
+        name = "form.20261124.idx" if url.endswith(".idx") else url.rsplit("/", 1)[-1]
+        return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+def test_scan_hands_every_fetched_filing_on_even_without_a_signal():
+    """Für die Insider-Historie: Sie braucht auch kleine Käufe, Pläne und Fonds."""
+    seen = []
+
+    signals = insider.scan_day(DayClient(), date(2026, 11, 24), clock=lambda: LATER,
+                               on_filing=seen.append)
+
+    assert [s.ticker for s in signals] == ["ALDX"]
+    assert sorted(f.ref.accession for f in seen) == sorted([ALDX, CBK, LEE, NO_TICKER, DGICA])
+    assert all(f.xml.startswith("<?xml") or "<ownershipDocument>" in f.xml for f in seen)
+
+
+def test_feed_scan_hands_filings_on_too():
+    feed = constructed_feed(
+        (ALDX, "0001341235", "Issuer", "2026-11-24T06:58:32-05:00"),
+        (CBK, "0001981546", "Issuer", "2026-11-24T06:40:00-05:00"),
+    )
+    seen = []
+
+    insider.scan_recent(FeedClient(feed), since=eastern("2026-11-24T06:00:00-05:00"),
+                        clock=lambda: LATER, on_filing=seen.append)
+
+    assert [f.ref.accession for f in seen] == [ALDX, CBK]
+
+
+def test_failure_while_handing_a_filing_on_stops_the_scan():
+    """Sonst gälte der Zeitraum als gescannt, und die Meldung fehlte der Historie für immer."""
+    def locked(filing):
+        raise sqlite3.OperationalError("database is locked")
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        insider.scan_day(DayClient(), date(2026, 11, 24), clock=lambda: LATER, on_filing=locked)
+
+
+def test_filing_the_receiver_cannot_read_is_skipped_like_a_broken_one():
+    def picky(filing):
+        if filing.ref.accession == CBK:
+            raise ValueError("Ungültiges XML")
+
+    signals = insider.scan_day(DayClient(), date(2026, 11, 24), clock=lambda: LATER,
+                               on_filing=picky)
+
+    assert [s.ticker for s in signals] == ["ALDX"]
 
 
 @pytest.mark.parametrize(
