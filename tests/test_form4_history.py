@@ -108,6 +108,13 @@ def test_trade_without_readable_price_is_kept_with_zero():
     assert [(t.line, t.shares, t.price) for t in trades] == [(0, D("100"), D("0")), (1, D("0"), D("5"))]
 
 
+@pytest.mark.parametrize("raw", ["-5", "NaN", "Infinity"])
+def test_impossible_amount_is_stored_as_zero_like_in_the_quarterly_loader(raw):
+    trades = filing_trades(constructed(transaction(price=raw), transaction(shares=raw))).trades
+
+    assert [(t.shares, t.price) for t in trades] == [(D("100"), D("0")), (D("0"), D("5"))]
+
+
 def test_joint_filing_is_stored_once_per_person():
     trades = filing_trades(constructed(transaction(), owners=("0000000007", "8"))).trades
 

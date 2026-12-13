@@ -51,7 +51,6 @@ from finance_ai.core.testrun import (
     end_test_run,
     get_test_run,
 )
-from finance_ai.data.form4_history import filing_trades
 from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
@@ -229,10 +228,23 @@ def history_recorder(conn: sqlite3.Connection) -> OnFiling:
     unverändert, der Scan darf dieselbe Meldung also beliebig oft liefern.
     Grenzen: Der Scan sieht nur Meldungen ab dem Teststart und keine
     Korrekturen (4/A).
+
+    Eine Meldung, die sich für die Historie nicht lesen lässt, wird nur
+    gemeldet: Ihr Signal soll daran nicht hängen. Ein Fehler der Datenbank
+    dagegen geht weiter nach oben und lässt den Scan scheitern.
     """
 
+    from finance_ai.data import form4_history
+
     def record(filing) -> None:
-        result = filing_trades(filing)
+        try:
+            result = form4_history.filing_trades(filing)
+        except ValueError as error:
+            _log.warning(
+                "Meldung %s nicht in die Insider-Historie übernommen: %s",
+                filing.ref.accession, error,
+            )
+            return
         insider_history.save_trades(conn, result.trades)
         if result.skipped:
             _log.warning(

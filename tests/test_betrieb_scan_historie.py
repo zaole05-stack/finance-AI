@@ -10,8 +10,10 @@ from test_decision import T0
 from test_insider import ALDX, CBK, FeedClient, constructed_feed, filing
 
 from finance_ai import betrieb
+from finance_ai.core import insider_history
 from finance_ai.core.insider_history import owner_trades
 from finance_ai.core.models import ROUTINE, UNCLASSIFIED
+from finance_ai.data import form4_history
 from finance_ai.experts import insider
 
 CBK_OWNER = "0002087401"  # CFO kauft für ~11.000 USD: kein Signal
@@ -96,14 +98,18 @@ def test_gap_days_are_recorded_too(db, monkeypatch):
     assert seen == [record, record]
 
 
-def test_history_that_cannot_be_written_is_a_scan_error_and_the_next_run_catches_up(db):
+def test_history_that_cannot_be_written_is_a_scan_error_and_the_next_run_catches_up(
+    db, monkeypatch
+):
+    """Sonst gälte der Zeitraum als gescannt, und die Trades fehlten der Historie für immer."""
     conn, run, backups = db
-    client = FeedClient(BOTH, BOTH)
 
-    def locked(filing):
+    def locked(conn, trades):
         raise sqlite3.OperationalError("database is locked")
 
-    failed = once(conn, run, backups, betrieb.edgar_scan(client, on_filing=locked))
+    with monkeypatch.context() as broken:
+        broken.setattr(insider_history, "save_trades", locked)
+        failed = once(conn, run, backups, scan_with_history(conn, BOTH))
 
     assert "Scan: " in failed.error and "locked" in failed.error
     assert failed.scan_until is None and failed.new_signals == 0
@@ -123,6 +129,22 @@ def test_recorder_reports_what_it_left_out(db, caplog):
 
     assert conn.execute("SELECT COUNT(*) FROM insider_trades").fetchone()[0] == 0
     assert ALDX in caplog.text and "ausgelassen" in caplog.text
+
+
+def test_filing_the_history_cannot_read_still_gives_its_signal(db, monkeypatch, caplog):
+    """Eine fehlende Zeile der Historie wiegt weniger als ein verlorenes Signal."""
+    conn, _, _ = db
+
+    def unreadable(filing):
+        raise ValueError("Handelsdatum liegt nach der Meldung")
+
+    monkeypatch.setattr(form4_history, "filing_trades", unreadable)
+
+    signals = scan_with_history(conn, constructed_feed(ALDX_FEED))(START, T0)
+
+    assert [s.ticker for s in signals] == ["ALDX"]
+    assert conn.execute("SELECT COUNT(*) FROM insider_trades").fetchone()[0] == 0
+    assert ALDX in caplog.text and "nicht in die Insider-Historie" in caplog.text
 
 
 def test_cli_run_records_into_its_database(db, tmp_path, monkeypatch):
