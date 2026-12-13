@@ -248,13 +248,15 @@ def poll_days(conn: sqlite3.Connection) -> list[PollDay]:
     return days
 
 
-def _polls(conn: sqlite3.Connection, days: list[PollDay]) -> str:
-    """Abrufe des Feeds: Dauer, Fehler und längste Pause ohne erfolgreichen Abruf.
+def _polls(conn: sqlite3.Connection, days: list[PollDay], start: date, end: date) -> str:
+    """Abrufe des Feeds im Messzeitraum (Tag des Abrufs, ET): Dauer, Fehler, längste Pause.
 
     Pausen zählen nur in der Handelszeit, auch zwischen zwei Läufen.
     """
-    rows = [(from_db_time(s), d, status) for s, d, status in
-            conn.execute("SELECT started_at, duration_s, status FROM polls ORDER BY started_at")]
+    rows = [(at, d, status) for at, d, status in
+            ((from_db_time(s), d, status) for s, d, status in
+             conn.execute("SELECT started_at, duration_s, status FROM polls ORDER BY started_at"))
+            if start <= at.astimezone(EASTERN).date() <= end]
     failures = Counter(status.split(":")[0] for _, _, status in rows if status != "ok")
     failed = sum(failures.values())
     detail = f" ({', '.join(f'{k} {v}' for k, v in failures.most_common())})" if failed else ""
@@ -266,7 +268,7 @@ def _polls(conn: sqlite3.Connection, days: list[PollDay]) -> str:
 |---|---|
 | Abrufe | {len(rows)} |
 | fehlgeschlagen | {failed}{detail} |
-| längste Pause zwischen erfolgreichen Abrufen | {longest:.1f} s |
+| längste Pause ohne erfolgreichen Abruf (Handelszeit) | {longest:.1f} s |
 
 | Abstand | Median | 90. Perzentil | Maximum |
 |---|---|---|---|
@@ -408,7 +410,7 @@ die Werte sind also auf ±1 s genau. Uhr gegen SEC: {clock}.
 Ein Abruf, der länger als der Timeout hängt, wird abgebrochen und zählt als
 fehlgeschlagen. Lange Pausen zeigen, wann wir blind waren.
 
-{_polls(conn, days)}
+{_polls(conn, days, start, end)}
 
 ## Kursbewegung
 

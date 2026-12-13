@@ -536,7 +536,9 @@ und bevor irgendein Kursergebnis angesehen wurde (es gab noch keins).
   als 10 s zwischen den Enden zweier erfolgreicher Abrufe desselben Laufs.
   Die Pause zählt für den Tag des späteren Abrufs. Zwischen zwei Läufen zählt
   keine Pause; die Meldungen nach einem Neustart fallen ohnehin in den
-  Rückstand beim Start.
+  Rückstand beim Start. (Am 13.12.2026 ersetzt: Blind zählt nur in der
+  Handelszeit, dort auch vor dem ersten und zwischen zwei Läufen, siehe
+  Nachtrag unten.)
 - **Das Urteil oben bleibt unverändert und zählt alle Tage.** Ausfälle sind
   echte Kosten unseres Aufbaus; sie herauszurechnen würde das Ergebnis schönen.
 - Der Bericht zeigt je Tag Abrufe, Fehlerquote, Blindzeit und längste Pause,
