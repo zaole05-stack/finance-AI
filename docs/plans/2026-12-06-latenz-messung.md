@@ -620,6 +620,19 @@ ein Abbruch nach Wunsch, und das Intervall würde nicht mehr stimmen.
 - **Das Haupturteil bleibt unverändert** (Messgruppe, Kostenhürde, n ≥ 30,
   90-%-Intervall über ganze Handelstage).
 
+**Im Code abgesichert** (nach dem Code-Review vom 13.12.2026):
+
+- `report` zählt nur Sichtungen mit `seen_at` (ET) vom 07.12.2026 bis zum
+  05.01.2027, mit `--verlaengert` bis zum 03.02.2027. Die Windows-Aufgabe
+  läuft weiter; spätere Tage gehen so nicht ins Urteil ein.
+- `report` bricht ab, solange der letzte Messtag nicht vorbei ist (ET).
+- Blindzeit, Ergänzung zum Nachtrag vom 10.12.: Endet ein Lauf vor
+  Börsenschluss und startet an dem Tag kein neuer (`poll` abgestürzt), ist der
+  Rest bis zum Schluss blind. Ein Handelstag im Zeitraum ganz ohne Lauf steht
+  mit 6,5 h blind in der Tagestabelle. Beides betrifft nur die Nebenangabe ohne
+  gestörte Tage. Der 09.12. war schon vorher gestört, der 08.12. kommt neu
+  dazu.
+
 ## Nicht Teil dieses Plans
 
 - Die Zeit des LLM und der Order-Ausführung. Erst sinnvoll, wenn das Urteil
