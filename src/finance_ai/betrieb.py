@@ -37,10 +37,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from finance_ai.core import storage
+from finance_ai.core import insider_history, storage
 from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
 from finance_ai.core.bugfixes import BugFix, list_bugfixes, save_bugfix
-from finance_ai.core.insider_history import classify_owner
 from finance_ai.core.models import Signal
 from finance_ai.core.settings import load_settings
 from finance_ai.core.testrun import (
@@ -211,7 +210,7 @@ def history_classifier(conn: sqlite3.Connection) -> Classify:
     """
 
     def classify(owner_cik: str, issuer_cik: str, at: datetime) -> str:
-        return classify_owner(conn, owner_cik, issuer_cik, at)
+        return insider_history.classify_owner(conn, owner_cik, issuer_cik, at)
 
     return classify
 
