@@ -7,7 +7,6 @@ Die Regeln stehen in docs/plans/2026-12-06-latenz-messung.md, Abschnitt
 from __future__ import annotations
 
 import random
-from bisect import bisect_right
 import sqlite3
 import statistics
 from collections import Counter, defaultdict
@@ -37,11 +36,28 @@ CLOSE = time(16, 0)
 # and 2028 Holiday and Early Closings Calendar“). Bei Messung nach Februar 2027
 # ergänzen.
 HOLIDAYS = {date(2026, 12, 25), date(2027, 1, 1), date(2027, 1, 18), date(2027, 2, 15)}
-# Gestörte Tage (Nachtrag vom 07.12.2026, nur für die Nebenangabe im Bericht)
+# Gestörte Tage (Nachträge vom 07.12., 10.12. und 13.12.2026, nur für die Nebenangabe im Bericht).
+# Die Fehlerquote zählt nicht mehr: Die SEC liefert den Feed oft erst nach Sekunden.
 BLIND_PAUSE = 10.0  # s ohne erfolgreichen Abruf, ab der wir als blind gelten
-MAX_FAIL_SHARE = 0.05
 MAX_BLIND = 300.0  # s blind pro Tag
 EARLY_CLOSE = {date(2026, 11, 27): time(13, 0), date(2026, 12, 24): time(13, 0)}
+# Messzeitraum (Nachtrag vom 13.12.2026): 20 Handelstage, bei „Offen“ einmal 40.
+MEASURE_START = date(2026, 12, 7)
+MEASURE_END = date(2027, 1, 5)
+EXTENDED_END = date(2027, 2, 3)
+
+
+def session_close(day: date) -> datetime | None:
+    """Börsenschluss (ET) eines Handelstags, None an Wochenenden und Feiertagen."""
+    if day.weekday() >= 5 or day in HOLIDAYS:
+        return None
+    return datetime.combine(day, EARLY_CLOSE.get(day, CLOSE), EASTERN)
+
+
+def trading_days(start: date, end: date) -> list[date]:
+    """Handelstage von `start` bis einschließlich `end`."""
+    days = (start + timedelta(days=i) for i in range((end - start).days + 1))
+    return [d for d in days if session_close(d) is not None]
 
 
 class Verdict(Enum):
@@ -188,76 +204,79 @@ class PollDay:
 
     @property
     def disturbed(self) -> bool:
-        return self.failed / self.polls > MAX_FAIL_SHARE or self.blind_s > MAX_BLIND
+        return self.blind_s > MAX_BLIND
 
 
-def _ok_pauses(conn: sqlite3.Connection) -> list[tuple[datetime, float]]:
-    """Pausen zwischen aufeinanderfolgenden Enden erfolgreicher Abrufe, je mit dem späteren Ende.
+def session_pauses(ok_ends: Sequence[datetime], open_: datetime, close: datetime) -> list[float]:
+    """Pausen ohne erfolgreichen Abruf zwischen `open_` und `close`, in Sekunden.
 
+    Gezählt wird von der Öffnung bis zum ersten Erfolg, zwischen aufeinander
+    folgenden Enden erfolgreicher Abrufe und vom letzten Erfolg bis zum Schluss.
     Sortiert nach dem Ende, weil zwei Threads überlappen: Ein früh gestarteter,
-    langsamer Abruf kann nach einem später gestarteten enden. Zum Lauf gehört
-    ein Abruf nach seinem Beginn. Nur innerhalb eines Laufs: Über Nacht und
-    zwischen Neustarts zählt keine Pause, die Meldungen danach landen ohnehin
-    im Rückstand beim Start.
+    langsamer Abruf kann nach einem später gestarteten enden.
     """
-    starts = sorted(from_db_time(r[0]) for r in conn.execute("SELECT started_at FROM runs"))
-    ends: defaultdict[int, list[datetime]] = defaultdict(list)
-    for s, d in conn.execute("SELECT started_at, duration_s FROM polls WHERE status = 'ok'"):
-        start = from_db_time(s)
-        run = bisect_right(starts, start) - 1
-        if run >= 0:
-            ends[run].append(start + timedelta(seconds=d))
-    pauses = []
-    for run_ends in ends.values():
-        run_ends.sort()
-        pauses += [(b, (b - a).total_seconds()) for a, b in zip(run_ends, run_ends[1:])]
-    return pauses
+    points = [open_, *sorted(e for e in ok_ends if open_ < e < close), close]
+    return [(b - a).total_seconds() for a, b in zip(points, points[1:])]
 
 
 def poll_days(conn: sqlite3.Connection) -> list[PollDay]:
-    """Abrufe je Handelstag (ET), sortiert. Blind = Summe der Pausen über BLIND_PAUSE."""
+    """Abrufe je Tag (ET), sortiert. Blind = Summe der Pausen über BLIND_PAUSE in der Handelszeit.
+
+    Nur die Handelszeit zählt (Nachtrag vom 13.12.2026): ein später Start, ein
+    Absturz ohne neuen Lauf und die Lücke zwischen zwei Läufen sind blind, die
+    Minuten vor 09:30 und nach Börsenschluss nicht. An Tagen ohne Handel ist
+    nichts blind.
+    """
     polls: Counter[date] = Counter()
     failed: Counter[date] = Counter()
-    for started, status in conn.execute("SELECT started_at, status FROM polls"):
-        day = from_db_time(started).astimezone(EASTERN).date()
+    ok_ends: defaultdict[date, list[datetime]] = defaultdict(list)
+    for started, duration, status in conn.execute("SELECT started_at, duration_s, status FROM polls"):
+        start = from_db_time(started)
+        day = start.astimezone(EASTERN).date()
         polls[day] += 1
         failed[day] += status != "ok"
-    longest: defaultdict[date, float] = defaultdict(float)
-    blind: defaultdict[date, float] = defaultdict(float)
-    for at, pause in _ok_pauses(conn):
-        day = at.astimezone(EASTERN).date()
-        longest[day] = max(longest[day], pause)
-        if pause > BLIND_PAUSE:
-            blind[day] += pause
-    return [PollDay(d, polls[d], failed[d], longest[d], blind[d]) for d in sorted(polls)]
+        if status == "ok":
+            end = start + timedelta(seconds=duration)
+            ok_ends[end.astimezone(EASTERN).date()].append(end)
+    days = []
+    for day in sorted(polls):
+        close = session_close(day)
+        pauses = (session_pauses(ok_ends[day], datetime.combine(day, OPEN, EASTERN), close)
+                  if close else [])
+        days.append(PollDay(day, polls[day], failed[day], max(pauses, default=0.0),
+                            sum(p for p in pauses if p > BLIND_PAUSE)))
+    return days
 
 
-def _polls(conn: sqlite3.Connection, days: list[PollDay]) -> str:
-    """Abrufe des Feeds: Dauer, Fehler und längste Pause ohne erfolgreichen Abruf.
+def _polls(conn: sqlite3.Connection, days: list[PollDay], start: date, end: date) -> str:
+    """Abrufe des Feeds im Messzeitraum (Tag des Abrufs, ET): Dauer, Fehler, längste Pause.
 
-    Die Pause zählt nur innerhalb eines Laufs, nicht über Nacht.
+    Pausen zählen nur in der Handelszeit, auch zwischen zwei Läufen.
     """
-    rows = [(from_db_time(s), d, status) for s, d, status in
-            conn.execute("SELECT started_at, duration_s, status FROM polls ORDER BY started_at")]
+    rows = [(at, d, status) for at, d, status in
+            ((from_db_time(s), d, status) for s, d, status in
+             conn.execute("SELECT started_at, duration_s, status FROM polls ORDER BY started_at"))
+            if start <= at.astimezone(EASTERN).date() <= end]
     failures = Counter(status.split(":")[0] for _, _, status in rows if status != "ok")
     failed = sum(failures.values())
     detail = f" ({', '.join(f'{k} {v}' for k, v in failures.most_common())})" if failed else ""
     longest = max([d.longest_pause_s for d in days], default=0.0)
     day_rows = "\n".join(
-        f"| {d.day} | {d.polls} | {d.failed} ({100 * d.failed / d.polls:.1f} %) | {d.blind_s:.0f} s | {d.longest_pause_s:.1f} s | {'ja' if d.disturbed else 'nein'} |"
+        f"| {d.day} | {d.polls} | {f'{d.failed} ({100 * d.failed / d.polls:.1f} %)' if d.polls else '–'} | {d.blind_s:.0f} s | {d.longest_pause_s:.1f} s | {'ja' if d.disturbed else 'nein'} |"
         for d in days)
     return f"""| Kennzahl | Wert |
 |---|---|
 | Abrufe | {len(rows)} |
 | fehlgeschlagen | {failed}{detail} |
-| längste Pause zwischen erfolgreichen Abrufen | {longest:.1f} s |
+| längste Pause ohne erfolgreichen Abruf (Handelszeit) | {longest:.1f} s |
 
 | Abstand | Median | 90. Perzentil | Maximum |
 |---|---|---|---|
 | Dauer | {_delays([d for _, d, _ in rows])} |
 
-Gestört ist ein Tag mit mehr als {100 * MAX_FAIL_SHARE:.0f} % fehlgeschlagenen Abrufen oder mehr als
-{MAX_BLIND:.0f} s blind (Summe der Pausen über {BLIND_PAUSE:.0f} s zwischen erfolgreichen Abrufen).
+Gestört ist ein Tag mit mehr als {MAX_BLIND:.0f} s blind (Summe der Pausen über {BLIND_PAUSE:.0f} s ohne
+erfolgreichen Abruf, nur 09:30 bis Börsenschluss, auch vor dem ersten und zwischen zwei Läufen). Fehlgeschlagene Abrufe allein machen
+einen Tag nicht gestört: Die SEC liefert den Feed oft erst nach Sekunden, der zweite Thread fängt das ab.
 
 | Tag (ET) | Abrufe | fehlgeschlagen | blind | längste Pause | gestört |
 |---|---|---|---|---|---|
@@ -283,9 +302,33 @@ des Mittelwerts von `nachher`: {ci_text}. Das Haupturteil oben hat Vorrang.
 {rows}"""
 
 
-def render_report(conn: sqlite3.Connection) -> str:
-    """Bericht als Markdown: Zählungen, Verzögerungen, Kursbewegungen, Urteil."""
-    sightings = list_sightings(conn)
+def weekly_counts(outcomes: Sequence[Outcome]) -> list[tuple[date, int, int]]:
+    """Messfälle je Woche (Montag, ET): Handelstage mit Messfällen und Zahl der Messfälle."""
+    days: dict[date, set[date]] = {}
+    counts: dict[date, int] = {}
+    for o in outcomes:
+        day = o.sighting.seen_at.astimezone(EASTERN).date()
+        monday = day - timedelta(days=day.weekday())
+        days.setdefault(monday, set()).add(day)
+        counts[monday] = counts.get(monday, 0) + 1
+    return [(monday, len(days[monday]), counts[monday]) for monday in sorted(counts)]
+
+
+def _weeks(outcomes: Sequence[Outcome]) -> str:
+    rows = "\n".join(f"| {monday.isoformat()} | {n_days} | {n} |"
+                     for monday, n_days, n in weekly_counts(outcomes))
+    return ("| Woche ab | Handelstage mit Messfällen | Messfälle mit Kurs |\n|---|---|---|\n"
+            + (rows or "| – | 0 | 0 |"))
+
+
+def render_report(conn: sqlite3.Connection, *, start: date, end: date) -> str:
+    """Bericht als Markdown: Zählungen, Verzögerungen, Kursbewegungen, Urteil.
+
+    Nur Sichtungen mit `seen_at` (ET) von `start` bis `end` zählen. Handelstage
+    im Zeitraum ohne jeden Lauf stehen als ganz blind in der Tagestabelle.
+    """
+    sightings = [s for s in list_sightings(conn)
+                 if start <= s.seen_at.astimezone(EASTERN).date() <= end]
     late_start = {s.accession for s in backlog(conn)}
     live = [s for s in sightings if s.accession not in late_start]
     errors = [s for s in sightings if s.error]
@@ -302,7 +345,13 @@ def render_report(conn: sqlite3.Connection) -> str:
     h = hurdle()
     decision, ci = verdict(results, h)
     ci_text = f"{_pct(ci[0])} bis {_pct(ci[1])}" if ci else "nicht berechnet (n < 30)"
-    days = poll_days(conn)
+    days = [d for d in poll_days(conn) if start <= d.day <= end]
+    seen_days = {d.day for d in days}
+    for day in trading_days(start, end):
+        if day not in seen_days:
+            session = (session_close(day) - datetime.combine(day, OPEN, EASTERN)).total_seconds()
+            days.append(PollDay(day, 0, 0, session, session))
+    days.sort(key=lambda d: d.day)
     disturbed = {d.day for d in days if d.disturbed}
     clean = [o for o in results if o.sighting.seen_at.astimezone(EASTERN).date() not in disturbed]
     clean_decision, clean_ci = verdict(clean, h)
@@ -316,6 +365,7 @@ def render_report(conn: sqlite3.Connection) -> str:
     return f"""# Latenz-Messung am SEC-Atom-Feed
 
 Plan und vorab festgelegtes Urteil: `docs/plans/2026-12-06-latenz-messung.md`.
+Messzeitraum {start} bis {end} (Tag von `seen_at`, ET; Nachtrag vom 13.12.2026).
 
 ## Urteil
 
@@ -338,6 +388,13 @@ Ohne gestörte Tage ({len(disturbed)} von {len(days)} Tagen gestört, ändert da
 | Messgruppe ohne Kurs | {missing} |
 | Vergleichsgruppe mit Kurs (alle Käufe Code P, Handelszeit) | {len(compare_results)} |
 
+## Messgruppe je Woche
+
+Zeigt, ob das Ergebnis an wenigen Tagen hängt (Sperrfristen der Insider um das
+Quartalsende, Nachtrag vom 13.12.2026). Ändert das Urteil nicht.
+
+{_weeks(results)}
+
 ## Verzögerung
 
 Ohne den Rückstand beim Start. Die Annahmezeit der SEC hat nur ganze Sekunden,
@@ -353,7 +410,7 @@ die Werte sind also auf ±1 s genau. Uhr gegen SEC: {clock}.
 Ein Abruf, der länger als der Timeout hängt, wird abgebrochen und zählt als
 fehlgeschlagen. Lange Pausen zeigen, wann wir blind waren.
 
-{_polls(conn, days)}
+{_polls(conn, days, start, end)}
 
 ## Kursbewegung
 

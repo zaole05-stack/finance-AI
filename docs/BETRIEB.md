@@ -89,8 +89,18 @@ Windows-Aufgabenplanung muss A selbst abschalten.
 
 ## Bekannte Lücken
 
-- Routine-Ausschluss wirkt noch nicht: `insider.py` setzt keine Tags, und
-  `insider_trades` wird nicht befüllt (Owner-CIK fehlt in `data/form4.py`, B).
+- Routine-Ausschluss wirkt noch nicht: Kein Signal bekommt einen Tag zum
+  Handelsmuster, und `insider_trades` ist leer. Es fehlen ein Befehl zum
+  Vorab-Laden der Historie (A), die Owner-CIK in `data/form4.py` (B) und die
+  Einstufung im Lauf (BEREICH-A.md, Offen 10). Bis dahin lässt der Tag-Filter
+  alle Signale durch, und das Kontroll-Portfolio bleibt leer.
+- Die Auswertung rechnet noch alle Portfolios eines Testlaufs gleich. Dass das
+  Kontroll-Portfolio nicht fürs Urteil zählt, steht in `run_portfolios`, wird
+  aber noch nicht gelesen (B).
+- Das Dashboard zeigt keine Testläufe. Der Tab „Einstellungen“ ändert nicht die
+  Entscheidungen eines laufenden Testlaufs, wohl aber die Übersicht: Sie rechnet
+  mit den aktuellen Einstellungen (ETF, Startkapital, Kosten, Teststart), nicht
+  mit den eingefrorenen (BEREICH-A.md, Offen 7).
 - Der Börsenwert kommt live aktuell von Yahoo, im Backtest aus SEC-Aktienzahl
   mal Kurs. Das ist nicht dieselbe Regel.
 - Das Ende des Testlaufs setzt niemand automatisch.
