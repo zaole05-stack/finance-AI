@@ -141,7 +141,19 @@ def load_quarter(conn: sqlite3.Connection, quarter: str, path: Path, now: dateti
     Darf beliebig oft laufen: Bekannte Trades bleiben unverändert.
     """
     require_quarter(quarter)
-    result = read_quarter_trades(path)
+    try:
+        result = read_quarter_trades(path)
+    except zipfile.BadZipFile as error:
+        # Meist eine Fehlerseite der SEC statt der ZIP-Datei. Der Download lädt
+        # vorhandene Dateien nie neu, also muss die kaputte weg.
+        path.unlink(missing_ok=True)
+        raise ValueError(
+            f"{path.name} ist keine ZIP-Datei und wurde gelöscht, "
+            "beim nächsten Aufruf wird sie neu geladen"
+        ) from error
+    except KeyError as error:
+        # Fehlende Datei im ZIP oder fehlende Spalte: Format geändert. Neu laden hilft nicht.
+        raise ValueError(f"{path.name}: {error} fehlt (Format geändert?)") from error
     # Echte Quartale haben Zehntausende Trades. Keiner aus diesem Quartal heißt:
     # Format geändert oder falsche Datei. Dann darf es nicht als geladen gelten.
     if not any(_quarter_of(trade.filed_at) == quarter for trade in result.trades):

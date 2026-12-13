@@ -194,3 +194,14 @@ def test_cli_reports_a_failed_download_without_traceback(tmp_path, monkeypatch):
 
     with pytest.raises(SystemExit, match="nicht erreichbar"):
         betrieb.main([*base, "historie-laden"], clock=lambda: T0)
+
+
+def test_cli_reports_a_damaged_download_without_traceback(tmp_path, monkeypatch):
+    broken = tmp_path / "2026q3_form345.zip"
+    broken.write_text("<html>Fehlerseite</html>", encoding="utf-8")
+    monkeypatch.setattr(betrieb, "_sec_downloader", lambda raw_dir: lambda only: {"2026q3": broken})
+    base = ["--db", str(tmp_path / "finance_ai.sqlite"), "--backup-dir", str(tmp_path / "b")]
+
+    with pytest.raises(SystemExit, match="Historie nicht geladen.*gelöscht"):
+        betrieb.main([*base, "historie-laden", "--von", "2026q3", "--bis", "2026q3"],
+                     clock=lambda: T0)
