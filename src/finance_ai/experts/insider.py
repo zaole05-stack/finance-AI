@@ -33,8 +33,9 @@ Routinemäßige Käufer nach Cohen et al.: Die Einstufung braucht mehrere Jahre
 Historie je Person, also eine Datenbank. Der Experte bleibt ohne Datenbank und
 bekommt sie als Funktion gereicht (`classify`). Ist sie gesetzt, trägt jedes
 Signal genau einen der Tags `routine`, `opportunistic` oder `unclassified`.
-Eingestuft wird die Person, die die Zusammenfassung nennt: die erste
-Führungskraft der Meldung. Ohne `classify` bleibt das Signal ohne diesen Tag.
+Eingestuft wird die Person, die die Zusammenfassung nennt: der erste Officer
+oder Director der Meldung, in der Reihenfolge der Meldung. Die Konfidenz
+schaut dagegen auf alle. Ohne `classify` bleibt das Signal ohne diesen Tag.
 Abgelehnt werden Routinekäufe erst vom Entscheidungs-Agenten. Dort sitzt auch
 der Filter auf kleine Firmen, weil er einen aktuellen Börsenwert braucht.
 """
@@ -122,6 +123,10 @@ def signal_from_form4(
     Gilt für beide Wege: live (XML einer Einreichung) und im Backtest
     (Zeilen der Quartals-Datensätze der SEC). So kann der Backtest nicht
     still mit anderen Regeln rechnen als der Testlauf.
+
+    Ausnahme ist das Handelsmuster: Den Tag gibt es nur mit `classify`. Wer es
+    nicht reicht, bekommt Signale ohne diesen Tag, und ein Portfolio, das
+    `routine` ausschließt, lässt sie alle durch.
     """
     if issuer_sic is None or issuer_sic in EXCLUDED_SIC:
         return None
@@ -156,7 +161,7 @@ def _trade_pattern(
     if classify is None:
         return frozenset()
     # Ohne lesbare CIK ist die Person nicht sicher zu erkennen (Beschluss 13).
-    if not owner.cik.isdigit() or not issuer_cik.isdigit():
+    if not (_is_cik(owner.cik) and _is_cik(issuer_cik)):
         return frozenset({UNCLASSIFIED})
     try:
         tag = classify(owner.cik, issuer_cik, at)
@@ -165,6 +170,11 @@ def _trade_pattern(
     if tag not in TRADE_PATTERN_TAGS:
         raise ClassificationError(f"Meldung {accession}: unbekannte Einstufung {tag!r}")
     return frozenset({tag})
+
+
+def _is_cik(text: str) -> bool:
+    """Höchstens zehn Ziffern, wie EDGAR sie vergibt. Alles andere wird nicht nachgeschlagen."""
+    return text.isascii() and text.isdigit() and len(text) <= 10
 
 
 def _confidence(insiders) -> float:

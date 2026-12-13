@@ -41,8 +41,8 @@ def code_rules() -> dict:
             "Einheit": "Insider und Emittent",
             "Stichtag": "01.01. des Signaljahrs, New York",
             # Wer bei einer gemeinsamen Meldung eingestuft wird (experts/insider.py).
-            "Person": "erste Führungskraft der Meldung",
-            "Ohne CIK": "unclassified",
+            "Person": "erster Officer oder Director der Meldung",
+            "Ohne lesbare CIK von Person oder Emittent": "unclassified",
         },
     }
 

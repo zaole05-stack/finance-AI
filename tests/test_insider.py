@@ -198,6 +198,57 @@ def test_insider_without_cik_is_unclassified_without_asking():
     assert signal.tags == {UNCLASSIFIED}
 
 
+@pytest.mark.parametrize(
+    ("owner_cik", "issuer_cik"),
+    [
+        ("abc", "0001341235"),
+        ("0001579179", ""),
+        ("0001579179", "12 34"),
+        ("²", "0001341235"),  # isdigit() sagt ja, int() scheitert
+        ("1" * 11, "0001341235"),  # eine CIK hat höchstens zehn Stellen
+    ],
+)
+def test_unreadable_cik_is_unclassified_without_asking(owner_cik, issuer_cik):
+    source = filing(ALDX)
+    doc = parse_form4(source.xml)
+    doc = replace(doc, issuer_cik=issuer_cik,
+                  owners=tuple(replace(owner, cik=owner_cik) for owner in doc.owners))
+
+    signal = insider.signal_from_form4(
+        doc, **form4_args(source), classify=lambda *_: pytest.fail("unlesbare CIK gefragt")
+    )
+
+    assert signal.tags == {UNCLASSIFIED}
+
+
+def test_joint_filing_is_classified_by_its_first_officer_or_director():
+    """Dieselbe Person nennt die Zusammenfassung. Reine 10%-Eigentümer zählen nicht."""
+    from finance_ai.data.form4 import Owner
+
+    source = filing(ALDX)
+    owners = (
+        Owner("Fonds LP", False, False, True, "", cik="0000000001"),
+        Owner("Erste Direktorin", True, False, False, "", cik="0000000002"),
+        Owner("Zweiter Vorstand", False, True, False, "CEO", cik="0000000003"),
+    )
+    doc = replace(parse_form4(source.xml), owners=owners)
+    asked = []
+
+    signal = insider.signal_from_form4(
+        doc, **form4_args(source), classify=lambda owner, *_: asked.append(owner) or ROUTINE
+    )
+
+    assert asked == ["0000000002"]
+    assert "Erste Direktorin" in signal.summary
+
+
+def test_classification_may_only_answer_with_a_trade_pattern():
+    from finance_ai.core.models import TOP_EXECUTIVE
+
+    with pytest.raises(insider.ClassificationError, match="unbekannte Einstufung"):
+        insider.signal_from_filing(filing(ALDX), LATER, classify=lambda *_: TOP_EXECUTIVE)
+
+
 def test_rejected_filing_is_not_classified():
     refuse = lambda *_: pytest.fail("abgelehnte Meldung eingestuft")  # noqa: E731
 

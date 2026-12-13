@@ -5,11 +5,11 @@ Eigene Datei, damit sie sich nicht mit den offenen Änderungen an test_betrieb.p
 """
 
 import sqlite3
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal as D
 
 import pytest
-from test_betrieb import START, once
+from test_betrieb import HOUR, START, once
 from test_decision import RULES, T0
 from test_insider import ALDX, FeedClient, constructed_feed
 
@@ -89,19 +89,39 @@ def test_gap_days_are_classified_too(db, monkeypatch):
     assert seen == [classify, classify]
 
 
-def test_failed_classification_is_a_scan_error_and_the_scan_is_repeated(db):
+def test_failed_classification_is_a_scan_error_and_the_next_run_catches_up(db):
     conn, run, backups = db
+    client = FeedClient(constructed_feed(ALDX_FEED), constructed_feed(ALDX_FEED))
 
     def broken(owner_cik, issuer_cik, at):
         raise sqlite3.OperationalError("database is locked")
 
-    result = once(conn, run, backups,
-                  betrieb.edgar_scan(FeedClient(constructed_feed(ALDX_FEED)), broken))
+    failed = once(conn, run, backups, betrieb.edgar_scan(client, broken))
 
-    assert "Scan: " in result.error and ALDX in result.error and "locked" in result.error
-    assert result.scan_until is None and result.new_signals == 0
-    assert betrieb.scan_start(conn, run) == START
+    assert "Scan: " in failed.error and ALDX in failed.error and "locked" in failed.error
+    assert failed.scan_until is None and failed.new_signals == 0
     assert storage.get_signal(conn, f"insider:{ALDX}") is None
+
+    again = once(conn, run, backups,
+                 betrieb.edgar_scan(client, betrieb.history_classifier(conn)), at=T0 + HOUR)
+
+    assert again.scan_since == START and again.new_signals == 1
+    assert storage.get_signal(conn, f"insider:{ALDX}").tags == {UNCLASSIFIED}
+
+
+def test_classification_is_as_of_new_year_of_the_filing_year(db):
+    """Stand ist der 01.01. des Meldejahrs in New York, nicht der Tag des Laufs.
+
+    Folge am Jahreswechsel: Ab dem 01.01.2027 zählen 2024 bis 2026. Fehlt 2026 in
+    der Tabelle, ist derselbe Insider ab Mitternacht nicht mehr einstufbar.
+    """
+    conn, _, _ = db
+    earlier_trades(conn, (11, 11, 11))
+    classify = betrieb.history_classifier(conn)
+    new_york = timezone(timedelta(hours=-5))
+
+    assert classify(ALDX_OWNER, ALDX_ISSUER, datetime(2026, 12, 31, 23, 30, tzinfo=new_york)) == ROUTINE
+    assert classify(ALDX_OWNER, ALDX_ISSUER, datetime(2027, 1, 1, 0, 10, tzinfo=new_york)) == UNCLASSIFIED
 
 
 def test_cli_run_classifies_with_the_history_of_its_database(db, tmp_path, monkeypatch):
@@ -116,7 +136,10 @@ def test_cli_run_classifies_with_the_history_of_its_database(db, tmp_path, monke
 
     def fake_run_once(conn, run, scan, prices, market_cap, backup_dir):
         seen["tag"] = seen["classify"](ALDX_OWNER, ALDX_ISSUER, T0)
-        return betrieb.OperationRun(run.id, T0, T0, START, T0, 0, 0, (), None, None)
+        return betrieb.OperationRun(
+            test_run=run.id, started_at=T0, finished_at=T0, scan_since=START, scan_until=T0,
+            new_signals=0, orders=0, missing_prices=(), backup=None, error=None,
+        )
 
     monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.org")
     monkeypatch.setattr(betrieb, "edgar_scan", fake_edgar_scan)
