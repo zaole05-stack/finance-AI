@@ -40,6 +40,9 @@ def code_rules() -> dict:
             "Quelle": "Cohen, Malloy & Pomorski 2012, Abschnitt II",
             "Einheit": "Insider und Emittent",
             "Stichtag": "01.01. des Signaljahrs, New York",
+            # Wer bei einer gemeinsamen Meldung eingestuft wird (experts/insider.py).
+            "Person": "erste Führungskraft der Meldung",
+            "Ohne CIK": "unclassified",
         },
     }
 

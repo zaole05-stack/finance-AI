@@ -1,5 +1,6 @@
 """Tests für M2 mit echten Form-4-Meldungen vom 24.11.2026 (SEC EDGAR, gemeinfrei)."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from finance_ai.core import storage
-from finance_ai.core.models import Side
+from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED, Side
 from finance_ai.data.form4 import parse_form4
 from finance_ai.data.sec_edgar import (
     EdgarClient,
@@ -167,6 +168,75 @@ def test_signal_from_form4_applies_rules_itself():
     assert insider.signal_from_form4(doc, **form4_args(source), min_value=D("300000")) is None
 
 
+def test_signal_gets_the_trade_pattern_of_its_insider():
+    """Die Einstufung kommt als Funktion von außen. Der Experte bleibt ohne Datenbank."""
+    source, asked = filing(ALDX), []
+
+    def classify(owner_cik, issuer_cik, at):
+        asked.append((owner_cik, issuer_cik, at))
+        return ROUTINE
+
+    signal = insider.signal_from_filing(source, LATER, classify=classify)
+
+    assert signal.tags == {ROUTINE}
+    assert asked == [("0001579179", "0001341235", source.accepted_at)]
+
+
+def test_signal_without_classification_has_no_trade_pattern():
+    assert insider.signal_from_filing(filing(ALDX), LATER).tags == frozenset()
+
+
+def test_insider_without_cik_is_unclassified_without_asking():
+    source = filing(ALDX)
+    doc = parse_form4(source.xml)
+    doc = replace(doc, owners=tuple(replace(owner, cik="") for owner in doc.owners))
+
+    signal = insider.signal_from_form4(
+        doc, **form4_args(source), classify=lambda *_: pytest.fail("ohne CIK gefragt")
+    )
+
+    assert signal.tags == {UNCLASSIFIED}
+
+
+def test_rejected_filing_is_not_classified():
+    refuse = lambda *_: pytest.fail("abgelehnte Meldung eingestuft")  # noqa: E731
+
+    assert insider.signal_from_filing(filing(CBK), LATER, classify=refuse) is None
+
+
+@pytest.mark.parametrize("answer", ["keine Einstufung", ValueError("kaputt")])
+def test_failed_classification_stops_the_scan_instead_of_dropping_the_signal(answer):
+    """Der Scan überspringt kaputte Meldungen. Eine gescheiterte Einstufung ist keine."""
+    feed = constructed_feed((ALDX, "0001341235", "Issuer", "2026-11-24T06:58:32-05:00"))
+
+    def classify(owner_cik, issuer_cik, at):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with pytest.raises(insider.ClassificationError, match=ALDX):
+        insider.scan_recent(FeedClient(feed), since=eastern("2026-11-24T06:00:00-05:00"),
+                            clock=lambda: LATER, classify=classify)
+
+
+def test_scans_pass_the_classification_on():
+    class Client:
+        def get(self, url):
+            name = "form.20261124.idx" if url.endswith(".idx") else url.rsplit("/", 1)[-1]
+            return (FIXTURES / name).read_text(encoding="utf-8")
+
+    feed = constructed_feed((ALDX, "0001341235", "Issuer", "2026-11-24T06:58:32-05:00"))
+    opportunistic = lambda *_: OPPORTUNISTIC  # noqa: E731
+
+    by_day = insider.scan_day(Client(), date(2026, 11, 24), clock=lambda: LATER,
+                              classify=opportunistic)
+    by_feed = insider.scan_recent(FeedClient(feed), since=eastern("2026-11-24T06:00:00-05:00"),
+                                  clock=lambda: LATER, classify=opportunistic)
+
+    assert [s.tags for s in by_day] == [{OPPORTUNISTIC}]
+    assert [s.tags for s in by_feed] == [{OPPORTUNISTIC}]
+
+
 @pytest.mark.parametrize(
     ("accession", "reason"),
     [
@@ -303,8 +373,6 @@ def test_issuer_sic_from_header():
 
 @pytest.mark.parametrize("sic", [None, "6798", "6726", "6770"])
 def test_funds_reits_and_spacs_give_no_signal(sic):
-    from dataclasses import replace
-
     assert insider.signal_from_filing(replace(filing(ALDX), issuer_sic=sic), LATER) is None
 
 

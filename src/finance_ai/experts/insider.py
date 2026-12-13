@@ -29,9 +29,14 @@ Zwei Wege zu den Meldungen: `scan_recent` liest den Atom-Feed und liefert
 Signale Minuten nach der Meldung. `scan_day` liest den Tagesindex und holt
 ganze vergangene Tage nach.
 
-Noch nicht umgesetzt: Erkennung routinemäßiger Käufer nach Cohen et al.
-(braucht mehrere Jahre Historie je Person). Der Filter auf kleine Firmen
-sitzt im Entscheidungs-Agenten, weil er einen aktuellen Börsenwert braucht.
+Routinemäßige Käufer nach Cohen et al.: Die Einstufung braucht mehrere Jahre
+Historie je Person, also eine Datenbank. Der Experte bleibt ohne Datenbank und
+bekommt sie als Funktion gereicht (`classify`). Ist sie gesetzt, trägt jedes
+Signal genau einen der Tags `routine`, `opportunistic` oder `unclassified`.
+Eingestuft wird die Person, die die Zusammenfassung nennt: die erste
+Führungskraft der Meldung. Ohne `classify` bleibt das Signal ohne diesen Tag.
+Abgelehnt werden Routinekäufe erst vom Entscheidungs-Agenten. Dort sitzt auch
+der Filter auf kleine Firmen, weil er einen aktuellen Börsenwert braucht.
 """
 
 from __future__ import annotations
@@ -41,7 +46,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from finance_ai.core.models import Side, Signal
+from finance_ai.core.models import TRADE_PATTERN_TAGS, UNCLASSIFIED, Side, Signal
 from finance_ai.data.form4 import Form4, parse_form4
 from finance_ai.data.sec_edgar import (
     EdgarClient,
@@ -62,6 +67,18 @@ TOP_TITLES = ("ceo", "chief executive", "cfo", "chief financial", "president",
 
 log = logging.getLogger(__name__)
 Clock = Callable[[], datetime]
+# Stuft einen Insider bei einem Emittenten zum Zeitpunkt der Meldung ein:
+# (Owner-CIK, Emittenten-CIK, Zeitpunkt) -> routine, opportunistic oder unclassified.
+Classify = Callable[[str, str, datetime], str]
+
+
+class ClassificationError(RuntimeError):
+    """Die Einstufung eines Insiders ist gescheitert.
+
+    Kein `ValueError`: Der Scan überspringt kaputte Meldungen und liefe sonst
+    ohne dieses Signal weiter. Signale werden nur einmal gespeichert, der Tag
+    ließe sich später nicht nachtragen.
+    """
 
 
 def _now() -> datetime:
@@ -72,6 +89,7 @@ def signal_from_filing(
     filing: Filing,
     created_at: datetime,
     min_value: Decimal = DEFAULT_MIN_VALUE,
+    classify: Classify | None = None,
 ) -> Signal | None:
     """Ein Kaufsignal, wenn die Meldung alle Regeln erfüllt, sonst None."""
     if filing.issuer_sic is None or filing.issuer_sic in EXCLUDED_SIC:
@@ -84,6 +102,7 @@ def signal_from_filing(
         issuer_sic=filing.issuer_sic,
         created_at=created_at,
         min_value=min_value,
+        classify=classify,
     )
 
 
@@ -96,6 +115,7 @@ def signal_from_form4(
     issuer_sic: str | None,
     created_at: datetime,
     min_value: Decimal = DEFAULT_MIN_VALUE,
+    classify: Classify | None = None,
 ) -> Signal | None:
     """Die Regeln des Insider-Experten auf eine gelesene Meldung.
 
@@ -126,7 +146,25 @@ def signal_from_form4(
         observed_at=observed_at,
         created_at=created_at,
         confidence=_confidence(insiders),
+        tags=_trade_pattern(accession, insiders[0], doc.issuer_cik, observed_at, classify),
     )
+
+
+def _trade_pattern(
+    accession: str, owner, issuer_cik: str, at: datetime, classify: Classify | None
+) -> frozenset[str]:
+    if classify is None:
+        return frozenset()
+    # Ohne lesbare CIK ist die Person nicht sicher zu erkennen (Beschluss 13).
+    if not owner.cik.isdigit() or not issuer_cik.isdigit():
+        return frozenset({UNCLASSIFIED})
+    try:
+        tag = classify(owner.cik, issuer_cik, at)
+    except Exception as error:
+        raise ClassificationError(f"Meldung {accession}: {error}") from error
+    if tag not in TRADE_PATTERN_TAGS:
+        raise ClassificationError(f"Meldung {accession}: unbekannte Einstufung {tag!r}")
+    return frozenset({tag})
 
 
 def _confidence(insiders) -> float:
@@ -142,9 +180,10 @@ def scan_day(
     day: date,
     min_value: Decimal = DEFAULT_MIN_VALUE,
     clock: Clock = _now,
+    classify: Classify | None = None,
 ) -> list[Signal]:
     """Prüft alle Form-4-Meldungen eines Tages. Bei ~600 Meldungen dauert das gut eine Minute."""
-    return list(_scan(client, form4_filings(client, day), min_value, clock))
+    return list(_scan(client, form4_filings(client, day), min_value, clock, classify))
 
 
 def scan_recent(
@@ -152,6 +191,7 @@ def scan_recent(
     since: datetime,
     min_value: Decimal = DEFAULT_MIN_VALUE,
     clock: Clock = _now,
+    classify: Classify | None = None,
 ) -> list[Signal]:
     """Prüft die Form-4-Meldungen seit `since` aus dem Atom-Feed der SEC.
 
@@ -160,14 +200,16 @@ def scan_recent(
     Zeiträume sind unschädlich, weil gespeicherte Signale nicht doppelt
     angelegt werden. Lücken über mehr als einen Geschäftstag holt `scan_day` nach.
     """
-    return list(_scan(client, recent_form4_filings(client, since), min_value, clock))
+    return list(_scan(client, recent_form4_filings(client, since), min_value, clock, classify))
 
 
-def _scan(client, refs, min_value, clock) -> Iterable[Signal]:
+def _scan(client, refs, min_value, clock, classify=None) -> Iterable[Signal]:
     for ref in refs:
         try:
             filing = fetch_filing(client, ref)
-            signal = signal_from_filing(filing, clock(), min_value) if filing else None
+            signal = (
+                signal_from_filing(filing, clock(), min_value, classify) if filing else None
+            )
         except (ValueError, OSError) as error:
             # Kaputte Meldung oder Netzfehler trotz Wiederholung: Rest des Tages
             # trotzdem prüfen. Ein erneuter Lauf holt Fehlendes nach, ohne Duplikate.
