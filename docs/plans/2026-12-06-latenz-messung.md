@@ -584,6 +584,42 @@ Nach der neuen Regel: 07.12. gestört (3.747 s blind), 09.12. gestört
 (2.747 s, `poll` endete vorzeitig), 10.12. gestört (311 s, längste Pause
 42,8 s). Am 08.12. lief `poll` nicht.
 
+## Nachtrag 13.12.2026: Laufzeit, Verlängerung, kein früher Blick (ENTWURF)
+
+> **Entwurf, noch nicht beschlossen.** Festgelegt nach dem vierten Messtag.
+> `report` lief noch nie, und kein Kursergebnis wurde angesehen. Gezählt wurde
+> nur, wie viele Sichtungen in die Messgruppe fallen (ohne Kurse): 33
+> (07.12.: 3, 09.12.: 1, 10.12.: 9, 11.12.: 20).
+
+**Anlass:** „4 Wochen Handelstage“ legte weder den letzten Tag fest noch, ob
+Tage ohne oder mit abgebrochenem Lauf (08.12., 09.12.) mitzählen. Und die
+Messgruppe erreicht n ≥ 30 schon nach vier Tagen. Ohne feste Regel könnte man
+jetzt `report` laufen lassen und bei passendem Ergebnis aufhören. Das wäre
+ein Abbruch nach Wunsch, und das Intervall würde nicht mehr stimmen.
+
+**Festgelegt:**
+
+- **Laufzeit:** 20 Handelstage der NYSE ab dem 07.12.2026, nach Kalender
+  gezählt (Feiertage wie `HOLIDAYS` in `analysis.py`). Letzter Messtag ist der
+  **05.01.2027**. Tage ohne oder mit abgebrochenem Lauf zählen mit und werden
+  nicht hinten angehängt. Das folgt dem Grundsatz vom 07.12.: Ausfälle sind
+  echte Kosten unseres Aufbaus.
+- **Kein früher Blick:** `report` läuft erst nach dem Kursabruf für den
+  05.01.2027, auch wenn n ≥ 30 vorher erreicht ist. `prices` darf vorher
+  laufen und muss es auch, weil Yahoo Minutenkurse nur für die letzten Wochen
+  liefert. Seine Ausgabe zeigt keine Bewegungen.
+- **Verlängerung:** Lautet das Urteil „Offen“, läuft die Messung bis
+  einschließlich zum 40. Handelstag, dem **03.02.2027**. Dann wird einmal
+  ausgewertet und berichtet, was herauskommt. Eine weitere Verlängerung gibt
+  es nicht.
+- **Sperrfristen:** Ab Mitte Dezember dürften Insider-Käufe seltener werden.
+  Viele Firmen sperren den Handel von Insidern vor dem Quartalsende bis nach
+  den Zahlen (Bettis, Coles & Lemmon, *JFE* 2000). Das ändert nichts am
+  Urteil. Der Bericht zeigt die Messgruppe je Woche, damit erkennbar ist, ob
+  das Ergebnis an wenigen Tagen hängt.
+- **Das Haupturteil bleibt unverändert** (Messgruppe, Kostenhürde, n ≥ 30,
+  90-%-Intervall über ganze Handelstage).
+
 ## Nicht Teil dieses Plans
 
 - Die Zeit des LLM und der Order-Ausführung. Erst sinnvoll, wenn das Urteil

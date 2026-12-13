@@ -293,6 +293,25 @@ des Mittelwerts von `nachher`: {ci_text}. Das Haupturteil oben hat Vorrang.
 {rows}"""
 
 
+def weekly_counts(outcomes: Sequence[Outcome]) -> list[tuple[date, int, int]]:
+    """Messfälle je Woche (Montag, ET): Handelstage mit Messfällen und Zahl der Messfälle."""
+    days: dict[date, set[date]] = {}
+    counts: dict[date, int] = {}
+    for o in outcomes:
+        day = o.sighting.seen_at.astimezone(EASTERN).date()
+        monday = day - timedelta(days=day.weekday())
+        days.setdefault(monday, set()).add(day)
+        counts[monday] = counts.get(monday, 0) + 1
+    return [(monday, len(days[monday]), counts[monday]) for monday in sorted(counts)]
+
+
+def _weeks(outcomes: Sequence[Outcome]) -> str:
+    rows = "\n".join(f"| {monday.isoformat()} | {n_days} | {n} |"
+                     for monday, n_days, n in weekly_counts(outcomes))
+    return ("| Woche ab | Handelstage mit Messfällen | Messfälle mit Kurs |\n|---|---|---|\n"
+            + (rows or "| – | 0 | 0 |"))
+
+
 def render_report(conn: sqlite3.Connection) -> str:
     """Bericht als Markdown: Zählungen, Verzögerungen, Kursbewegungen, Urteil."""
     sightings = list_sightings(conn)
@@ -347,6 +366,13 @@ Ohne gestörte Tage ({len(disturbed)} von {len(days)} Tagen gestört, ändert da
 | Messgruppe mit Kurs | {len(results)} |
 | Messgruppe ohne Kurs | {missing} |
 | Vergleichsgruppe mit Kurs (alle Käufe Code P, Handelszeit) | {len(compare_results)} |
+
+## Messgruppe je Woche
+
+Zeigt, ob das Ergebnis an wenigen Tagen hängt (Sperrfristen der Insider um das
+Quartalsende, Nachtrag vom 13.12.2026). Ändert das Urteil nicht.
+
+{_weeks(results)}
 
 ## Verzögerung
 

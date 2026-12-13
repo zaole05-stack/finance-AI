@@ -27,6 +27,7 @@ from finance_ai.latency.analysis import (
     outcome,
     render_report,
     verdict,
+    weekly_counts,
 )
 from finance_ai.latency.minute_prices import (
     MINUTE,
@@ -764,3 +765,20 @@ def test_poll_stops_at_until_time_et():
     now[0] = et(2026, 12, 7, 16, 5)
     assert stop()
     assert stop_at(None, lambda: now[0])() is False  # ohne --until: läuft bis Strg+C
+
+
+def test_weekly_counts_group_measured_outcomes_by_week_and_day():
+    def o(day: int, hour: int) -> Outcome:
+        return Outcome(sighting(f"T{day}{hour}", accepted=et(2026, 12, day, hour, 0)),
+                       Decimal("0"), Decimal("0"))
+
+    # 07.12. (Mo) und 11.12. (Fr) liegen in einer Woche, 14.12. (Mo) in der nächsten.
+    outcomes = [o(7, 10), o(11, 10), o(11, 11), o(14, 10)]
+    assert weekly_counts(outcomes) == [(date(2026, 12, 7), 2, 3), (date(2026, 12, 14), 1, 1)]
+    assert weekly_counts([]) == []
+
+
+def test_report_shows_measured_group_per_week():
+    text = render_report(conn_with_mixed_sightings())
+    assert "Messgruppe je Woche" in text
+    assert "| Woche ab | Handelstage mit Messfällen | Messfälle mit Kurs |" in text
