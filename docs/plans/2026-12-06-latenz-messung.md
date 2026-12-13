@@ -632,6 +632,17 @@ ein Abbruch nach Wunsch, und das Intervall würde nicht mehr stimmen.
   mit 6,5 h blind in der Tagestabelle. Beides betrifft nur die Nebenangabe ohne
   gestörte Tage. Der 09.12. war schon vorher gestört, der 08.12. kommt neu
   dazu.
+- Blindzeit nur in der Handelszeit (zweite Ergänzung, gleicher Tag, ersetzt
+  die Regel „zwischen zwei Läufen zählt keine Pause“ vom 07.12.): Blind ist
+  jede Pause über 10 s ohne erfolgreichen Abruf zwischen 09:30 und
+  Börsenschluss, gleich ob in einem Lauf, vor dem ersten Lauf (später Start),
+  zwischen zwei Läufen oder nach einem Absturz. Die Minuten vor 09:30 und nach
+  Schluss zählen nicht. Begründung: Meldungen aus einer Lücke landen im
+  Rückstand beim Start und fehlen in der Messgruppe, die Lücke kostet also
+  Messfälle wie jede andere. Wirkung auf die bisherigen Tage: 07.12. jetzt
+  13.391 s blind (der Vormittag vor dem Start um 12:13 zählt), 09.12.
+  22.861 s, 10.12. 300,5 s (knapp gestört, vorher 311 s), 11.12. 174 s
+  (ungestört).
 
 ## Nicht Teil dieses Plans
 

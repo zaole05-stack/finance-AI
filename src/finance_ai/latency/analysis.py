@@ -7,7 +7,6 @@ Die Regeln stehen in docs/plans/2026-12-06-latenz-messung.md, Abschnitt
 from __future__ import annotations
 
 import random
-from bisect import bisect_right
 import sqlite3
 import statistics
 from collections import Counter, defaultdict
@@ -37,7 +36,7 @@ CLOSE = time(16, 0)
 # and 2028 Holiday and Early Closings Calendar“). Bei Messung nach Februar 2027
 # ergänzen.
 HOLIDAYS = {date(2026, 12, 25), date(2027, 1, 1), date(2027, 1, 18), date(2027, 2, 15)}
-# Gestörte Tage (Nachträge vom 07.12. und 10.12.2026, nur für die Nebenangabe im Bericht).
+# Gestörte Tage (Nachträge vom 07.12., 10.12. und 13.12.2026, nur für die Nebenangabe im Bericht).
 # Die Fehlerquote zählt nicht mehr: Die SEC liefert den Feed oft erst nach Sekunden.
 BLIND_PAUSE = 10.0  # s ohne erfolgreichen Abruf, ab der wir als blind gelten
 MAX_BLIND = 300.0  # s blind pro Tag
@@ -208,66 +207,51 @@ class PollDay:
         return self.blind_s > MAX_BLIND
 
 
-def _ok_pauses(conn: sqlite3.Connection) -> list[tuple[datetime, float]]:
-    """Pausen ohne erfolgreichen Abruf innerhalb eines Laufs, je mit dem späteren Zeitpunkt.
+def session_pauses(ok_ends: Sequence[datetime], open_: datetime, close: datetime) -> list[float]:
+    """Pausen ohne erfolgreichen Abruf zwischen `open_` und `close`, in Sekunden.
 
-    Gezählt wird zwischen aufeinanderfolgenden Enden erfolgreicher Abrufe, dazu
-    vom Laufbeginn bis zum ersten Erfolg und vom letzten Erfolg bis zum Ende des
-    letzten Versuchs. So zählt auch ein Ausfall ohne zweiten Erfolg als blind.
-    Endet ein Lauf vor Börsenschluss und startet an dem Tag keiner mehr (poll
-    abgestürzt), ist auch der Rest bis zum Schluss blind.
+    Gezählt wird von der Öffnung bis zum ersten Erfolg, zwischen aufeinander
+    folgenden Enden erfolgreicher Abrufe und vom letzten Erfolg bis zum Schluss.
     Sortiert nach dem Ende, weil zwei Threads überlappen: Ein früh gestarteter,
-    langsamer Abruf kann nach einem später gestarteten enden. Zum Lauf gehört
-    ein Abruf nach seinem Beginn. Über Nacht und zwischen Neustarts zählt keine
-    Pause, die Meldungen danach landen ohnehin im Rückstand beim Start.
+    langsamer Abruf kann nach einem später gestarteten enden.
     """
-    starts = sorted(from_db_time(r[0]) for r in conn.execute("SELECT started_at FROM runs"))
-    ends: defaultdict[int, list[datetime]] = defaultdict(list)
-    last_end: dict[int, datetime] = {}
-    for s, d, status in conn.execute("SELECT started_at, duration_s, status FROM polls"):
-        start = from_db_time(s)
-        run = bisect_right(starts, start) - 1
-        if run < 0:
-            continue
-        end = start + timedelta(seconds=d)
-        last_end[run] = max(last_end.get(run, end), end)
-        if status == "ok":
-            ends[run].append(end)
-    pauses = []
-    for run, last in last_end.items():
-        points = [starts[run], *sorted(ends[run])]
-        if last > points[-1]:
-            points.append(last)
-        close = session_close(points[-1].astimezone(EASTERN).date())
-        next_start = starts[run + 1] if run + 1 < len(starts) else None
-        if close and points[-1] < close and (next_start is None or next_start >= close):
-            points.append(close)
-        pauses += [(b, (b - a).total_seconds()) for a, b in zip(points, points[1:])]
-    return pauses
+    points = [open_, *sorted(e for e in ok_ends if open_ < e < close), close]
+    return [(b - a).total_seconds() for a, b in zip(points, points[1:])]
 
 
 def poll_days(conn: sqlite3.Connection) -> list[PollDay]:
-    """Abrufe je Handelstag (ET), sortiert. Blind = Summe der Pausen über BLIND_PAUSE."""
+    """Abrufe je Tag (ET), sortiert. Blind = Summe der Pausen über BLIND_PAUSE in der Handelszeit.
+
+    Nur die Handelszeit zählt (Nachtrag vom 13.12.2026): ein später Start, ein
+    Absturz ohne neuen Lauf und die Lücke zwischen zwei Läufen sind blind, die
+    Minuten vor 09:30 und nach Börsenschluss nicht. An Tagen ohne Handel ist
+    nichts blind.
+    """
     polls: Counter[date] = Counter()
     failed: Counter[date] = Counter()
-    for started, status in conn.execute("SELECT started_at, status FROM polls"):
-        day = from_db_time(started).astimezone(EASTERN).date()
+    ok_ends: defaultdict[date, list[datetime]] = defaultdict(list)
+    for started, duration, status in conn.execute("SELECT started_at, duration_s, status FROM polls"):
+        start = from_db_time(started)
+        day = start.astimezone(EASTERN).date()
         polls[day] += 1
         failed[day] += status != "ok"
-    longest: defaultdict[date, float] = defaultdict(float)
-    blind: defaultdict[date, float] = defaultdict(float)
-    for at, pause in _ok_pauses(conn):
-        day = at.astimezone(EASTERN).date()
-        longest[day] = max(longest[day], pause)
-        if pause > BLIND_PAUSE:
-            blind[day] += pause
-    return [PollDay(d, polls[d], failed[d], longest[d], blind[d]) for d in sorted(polls)]
+        if status == "ok":
+            end = start + timedelta(seconds=duration)
+            ok_ends[end.astimezone(EASTERN).date()].append(end)
+    days = []
+    for day in sorted(polls):
+        close = session_close(day)
+        pauses = (session_pauses(ok_ends[day], datetime.combine(day, OPEN, EASTERN), close)
+                  if close else [])
+        days.append(PollDay(day, polls[day], failed[day], max(pauses, default=0.0),
+                            sum(p for p in pauses if p > BLIND_PAUSE)))
+    return days
 
 
 def _polls(conn: sqlite3.Connection, days: list[PollDay]) -> str:
     """Abrufe des Feeds: Dauer, Fehler und längste Pause ohne erfolgreichen Abruf.
 
-    Die Pause zählt nur innerhalb eines Laufs, nicht über Nacht.
+    Pausen zählen nur in der Handelszeit, auch zwischen zwei Läufen.
     """
     rows = [(from_db_time(s), d, status) for s, d, status in
             conn.execute("SELECT started_at, duration_s, status FROM polls ORDER BY started_at")]
@@ -289,7 +273,7 @@ def _polls(conn: sqlite3.Connection, days: list[PollDay]) -> str:
 | Dauer | {_delays([d for _, d, _ in rows])} |
 
 Gestört ist ein Tag mit mehr als {MAX_BLIND:.0f} s blind (Summe der Pausen über {BLIND_PAUSE:.0f} s ohne
-erfolgreichen Abruf, ab Laufbeginn bis zum letzten Versuch). Fehlgeschlagene Abrufe allein machen
+erfolgreichen Abruf, nur 09:30 bis Börsenschluss, auch vor dem ersten und zwischen zwei Läufen). Fehlgeschlagene Abrufe allein machen
 einen Tag nicht gestört: Die SEC liefert den Feed oft erst nach Sekunden, der zweite Thread fängt das ab.
 
 | Tag (ET) | Abrufe | fehlgeschlagen | blind | längste Pause | gestört |
