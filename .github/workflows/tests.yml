@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  # Nur PR-Läufe abbrechen: Jeder Merge auf main soll einzeln geprüft werden.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pytest:
