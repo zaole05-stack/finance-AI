@@ -82,6 +82,32 @@ def test_parse_form4_fields():
     )
 
 
+def test_parse_form4_reads_the_cik_of_the_reporting_owner():
+    """Personen sind nur über die CIK sicher zu erkennen, nicht über den Namen (Issue 13)."""
+    assert parse_form4(filing(ALDX).xml).owners[0].cik == "0001579179"
+
+
+def test_parse_form4_gives_each_reporting_owner_its_own_cik():
+    owners = "".join(
+        f"<reportingOwner><reportingOwnerId><rptOwnerCik>{cik}</rptOwnerCik>"
+        f"<rptOwnerName>{name}</rptOwnerName></reportingOwnerId></reportingOwner>"
+        for cik, name in (("0001111111", "Erste Person"), ("0002222222", "Zweite Person"))
+    )
+    doc = parse_form4(f"<ownershipDocument>{owners}</ownershipDocument>")
+
+    assert [(o.name, o.cik) for o in doc.owners] == [
+        ("Erste Person", "0001111111"), ("Zweite Person", "0002222222"),
+    ]
+
+
+def test_parse_form4_without_owner_cik_gives_an_empty_cik():
+    xml = ("<ownershipDocument><reportingOwner><reportingOwnerId>"
+           "<rptOwnerName>Ohne Nummer</rptOwnerName></reportingOwnerId></reportingOwner>"
+           "</ownershipDocument>")
+
+    assert parse_form4(xml).owners[0].cik == ""
+
+
 def test_parse_form4_flags_and_missing_ticker():
     assert parse_form4(filing(LEE).xml).is_10b5_1_plan is True
     assert parse_form4(filing(NO_TICKER).xml).ticker is None
