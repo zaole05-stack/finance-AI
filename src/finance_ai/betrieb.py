@@ -521,6 +521,8 @@ def _require_run(conn: sqlite3.Connection, run_id: str) -> TestRun:
 def _create(conn: sqlite3.Connection, args, now: datetime) -> int:
     from finance_ai.experts.insider import EXPERT
 
+    if get_test_run(conn, args.id) is not None:
+        raise SystemExit(f"Testlauf {args.id!r} gibt es schon. Eine andere --id wählen.")
     rules = code_rules()
     run = create_test_run(
         conn, args.id, args.name, args.owner, now, load_settings(conn),
@@ -599,6 +601,12 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
     from finance_ai.decision.agent import yahoo_market_cap
 
     run = _require_run(conn, args.testlauf)
+    if run.is_ended:
+        # Sonst fragt jeder Aufruf weiter SEC und Yahoo ab und scheitert erst bei der Entscheidung.
+        raise SystemExit(
+            f"Testlauf {run.id!r} ist seit {run.ended_at:%Y-%m-%d %H:%M} UTC beendet. "
+            "Die Aufgabe in der Windows-Aufgabenplanung abschalten."
+        )
     result = run_once(
         conn, run,
         history_checked(conn, run, edgar_scan(

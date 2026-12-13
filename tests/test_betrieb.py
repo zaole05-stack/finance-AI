@@ -157,6 +157,37 @@ def test_cli_creates_run_with_current_settings_and_shows_log(tmp_path, capsys):
         betrieb.main([*base, "lauf", "--testlauf", "fehlt"])
 
 
+def test_cli_names_an_id_that_is_already_taken(tmp_path):
+    db = tmp_path / "finance_ai.sqlite"
+    create = ["--db", str(db), "testlauf-anlegen", "--id", "t1", "--owner", "a"]
+    betrieb.main([*create, "--name", "Erster"], clock=lambda: START)
+
+    with pytest.raises(SystemExit, match="t1.*gibt es schon"):
+        betrieb.main([*create, "--name", "Zweiter"], clock=lambda: T0)
+
+    conn = storage.connect(db)
+    assert get_test_run(conn, "t1").name == "Erster"
+    conn.close()
+
+
+def test_cli_stops_before_scanning_for_an_ended_test_run(tmp_path, monkeypatch):
+    """Die Aufgabenplanung ruft `lauf` nach dem Ende weiter auf. Dann darf nichts mehr abgerufen werden."""
+    db = tmp_path / "finance_ai.sqlite"
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+    betrieb.main([*base, "testlauf-beenden", "--testlauf", "t1", "--bestaetigen"], clock=lambda: T0)
+    monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.com")
+
+    def run_once(*args, **kwargs):
+        raise AssertionError("Lauf trotz Ende gestartet")
+
+    monkeypatch.setattr(betrieb, "run_once", run_once)
+
+    with pytest.raises(SystemExit, match=f"t1.*seit {T0:%Y-%m-%d %H:%M} UTC beendet"):
+        betrieb.main([*base, "lauf", "--testlauf", "t1"])
+
+
 def test_history_load_saves_published_quarters_and_names_the_others(tmp_path):
     conn = storage.connect()
     published = {"2026q3": quarter_zip(tmp_path)}
