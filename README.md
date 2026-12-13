@@ -121,6 +121,6 @@ Rechner und Netz müssen während `poll` durchlaufen, Energiesparmodus aus.
 fragen versetzt ab, zusammen alle 0,5 s; hängende Abrufe brechen nach 2 s ab. Die Daten liegen in `data/latency.sqlite` (nicht committet).
 Der Bericht zeigt je Tag die Fehlerquote der Abrufe und markiert gestörte Tage
 (über 5 min blind; die Fehlerquote zählt nicht, die SEC liefert den Feed oft
-erst nach Sekunden). Ein Tag ohne Lauf oder mit abgestürztem `poll` ist bis
-Börsenschluss blind. Das Urteil zählt trotzdem alle Tage;
+erst nach Sekunden). Blind zählt nur in der Handelszeit, dort aber jede Lücke:
+später Start, Absturz, Neustart, ein Tag ganz ohne Lauf. Das Urteil zählt trotzdem alle Tage;
 das Urteil ohne gestörte Tage ist nur eine Nebenangabe.
