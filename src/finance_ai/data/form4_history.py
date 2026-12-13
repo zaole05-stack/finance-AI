@@ -18,7 +18,9 @@ Dieselben Regeln wie beim Vorab-Laden aus den Quartalsdatensätzen:
   `form4.parse_form4` lässt solche Transaktionen weg, deshalb liest dieses
   Modul die Tabelle selbst.
 - Ausgelassen und gezählt werden Trades ohne lesbares Datum, mit einem
-  Handelsdatum nach der Meldung und Personen ohne lesbare CIK.
+  Handelsdatum nach der Meldung und Personen ohne lesbare CIK. Lesbar heißt
+  hier: höchstens zehn ASCII-Ziffern. Das Vorab-Laden prüft nur auf Ziffern
+  und zählt Ausgelassenes je Zeile statt je Person.
 
 Unterschiede zum Quartalsdatensatz:
 - `filed_at` ist der echte Annahmezeitpunkt, nicht 17:30 Uhr am Meldetag.

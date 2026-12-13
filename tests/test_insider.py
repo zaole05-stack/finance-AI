@@ -320,6 +320,38 @@ def test_feed_scan_hands_filings_on_too():
     assert [f.ref.accession for f in seen] == [ALDX, CBK]
 
 
+def test_every_filing_is_handed_on_before_any_is_classified():
+    """Der Feed kommt neueste zuerst. Die Einstufung soll alles kennen, was der Scan sah."""
+    feed = constructed_feed(
+        (ALDX, "0001341235", "Issuer", "2026-11-24T06:58:32-05:00"),
+        (CBK, "0001981546", "Issuer", "2026-11-24T06:40:00-05:00"),
+    )
+    events = []
+
+    def classify(owner_cik, issuer_cik, at):
+        events.append("classify")
+        return OPPORTUNISTIC
+
+    insider.scan_recent(
+        FeedClient(feed), since=eastern("2026-11-24T06:00:00-05:00"), clock=lambda: LATER,
+        classify=classify, on_filing=lambda filing: events.append(filing.ref.accession),
+    )
+
+    assert events == [ALDX, CBK, "classify"]
+
+
+def test_filing_that_is_no_form4_is_skipped_and_the_rest_of_the_day_is_checked(caplog):
+    class OneBroken(DayClient):
+        def get(self, url):
+            text = super().get(url)
+            return text.replace("ownershipDocument", "otherDocument") if LEE in url else text
+
+    signals = insider.scan_day(OneBroken(), date(2026, 11, 24), clock=lambda: LATER)
+
+    assert [s.ticker for s in signals] == ["ALDX"]
+    assert LEE in caplog.text and "Kein Form-4-Dokument" in caplog.text
+
+
 def test_failure_while_handing_a_filing_on_stops_the_scan():
     """Sonst gälte der Zeitraum als gescannt, und die Meldung fehlte der Historie für immer."""
     def locked(filing):
@@ -329,15 +361,21 @@ def test_failure_while_handing_a_filing_on_stops_the_scan():
         insider.scan_day(DayClient(), date(2026, 11, 24), clock=lambda: LATER, on_filing=locked)
 
 
-def test_filing_the_receiver_cannot_read_is_skipped_like_a_broken_one():
+@pytest.mark.parametrize(("unreadable", "tickers"), [(CBK, ["ALDX"]), (ALDX, [])])
+def test_filing_the_receiver_cannot_read_is_skipped_like_a_broken_one(unreadable, tickers):
+    """Nur diese Meldung fällt weg, mit ihrem Signal. Der Rest des Tages wird geprüft."""
+    seen = []
+
     def picky(filing):
-        if filing.ref.accession == CBK:
+        if filing.ref.accession == unreadable:
             raise ValueError("Ungültiges XML")
+        seen.append(filing.ref.accession)
 
     signals = insider.scan_day(DayClient(), date(2026, 11, 24), clock=lambda: LATER,
                                on_filing=picky)
 
-    assert [s.ticker for s in signals] == ["ALDX"]
+    assert [s.ticker for s in signals] == tickers
+    assert len(seen) == 4
 
 
 @pytest.mark.parametrize(

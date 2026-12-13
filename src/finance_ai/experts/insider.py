@@ -75,8 +75,9 @@ Clock = Callable[[], datetime]
 # Stuft einen Insider bei einem Emittenten zum Zeitpunkt der Meldung ein:
 # (Owner-CIK, Emittenten-CIK, Zeitpunkt) -> routine, opportunistic oder unclassified.
 Classify = Callable[[str, str, datetime], str]
-# Bekommt jede abgerufene Meldung, auch ohne Signal. Scheitert es mit etwas anderem
-# als `ValueError` oder `OSError`, bricht der Scan ab und wird wiederholt.
+# Bekommt jede abgerufene Meldung, auch ohne Signal, und alle Meldungen eines Scans,
+# bevor die erste eingestuft wird. `ValueError` oder `OSError` heißt: Diese Meldung
+# wird übersprungen, auch ihr Signal. Jeder andere Fehler bricht den Scan ab.
 OnFiling = Callable[[Filing], None]
 
 
@@ -225,18 +226,27 @@ def scan_recent(
 
 
 def _scan(client, refs, min_value, clock, classify=None, on_filing=None) -> Iterable[Signal]:
+    # Erst alle Meldungen abrufen und weiterreichen, dann einstufen. Der Feed
+    # liefert die neueste Meldung zuerst; die Einstufung soll aber alles kennen,
+    # was dieser Scan gesehen hat, sonst hinge der Tag an der Reihenfolge.
+    filings: list[Filing] = []
     for ref in refs:
         try:
             filing = fetch_filing(client, ref)
             if filing and on_filing:
                 on_filing(filing)
-            signal = (
-                signal_from_filing(filing, clock(), min_value, classify) if filing else None
-            )
         except (ValueError, OSError) as error:
             # Kaputte Meldung oder Netzfehler trotz Wiederholung: Rest des Tages
             # trotzdem prüfen. Ein erneuter Lauf holt Fehlendes nach, ohne Duplikate.
             log.warning("Meldung %s übersprungen: %s", ref.accession, error)
+            continue
+        if filing:
+            filings.append(filing)
+    for filing in filings:
+        try:
+            signal = signal_from_filing(filing, clock(), min_value, classify)
+        except (ValueError, OSError) as error:
+            log.warning("Meldung %s übersprungen: %s", filing.ref.accession, error)
             continue
         if signal is not None:
             yield signal

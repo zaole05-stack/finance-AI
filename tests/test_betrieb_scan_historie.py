@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from test_betrieb import HOUR, START, once
 from test_betrieb_einstufung import ALDX_FEED, ALDX_ISSUER, ALDX_OWNER, db, earlier_trades  # noqa: F401
 from test_decision import T0
-from test_insider import ALDX, CBK, FeedClient, constructed_feed, filing
+from test_insider import ALDX, CBK, FIXTURES, FeedClient, constructed_feed, filing
 
 from finance_ai import betrieb
 from finance_ai.core import insider_history
@@ -55,17 +55,76 @@ def test_next_year_classifies_with_what_the_scan_saw_this_year(db):
     assert classify(ALDX_OWNER, ALDX_ISSUER, january) == ROUTINE
 
 
-def test_trades_of_the_running_year_do_not_change_its_classification(db):
-    """Stand bleibt der 01.01.: Der Scan vom November ändert keine Einstufung im Dezember."""
+DECEMBER = "0001193125-25-999001"
+JANUARY = "0001193125-26-000002"
+
+
+def variant(accession, accepted, trade_day):
+    """Die echte ALDX-Meldung mit anderem Annahmezeitpunkt und Handelstag."""
+    text = (FIXTURES / f"{ALDX}.txt").read_text(encoding="utf-8").replace(ALDX, accession)
+    for old, new in (
+        ("<ACCEPTANCE-DATETIME>20261124065832", f"<ACCEPTANCE-DATETIME>{accepted}"),
+        ("<value>2026-11-20</value>", f"<value>{trade_day}</value>"),
+    ):
+        assert old in text
+        text = text.replace(old, new)
+    return text
+
+
+class YearChangeClient:
+    """Der CEO kauft am 30.12.2025 (gemeldet am 31.12. um 18 Uhr) und am 05.01.2026."""
+
+    docs = {
+        DECEMBER: variant(DECEMBER, "20251231180000", "2025-12-30"),
+        JANUARY: variant(JANUARY, "20260105090000", "2026-01-05"),
+    }
+
+    def __init__(self, feed, indexes=None):
+        self.pages = [feed]
+        self.indexes = indexes or {}
+
+    def get(self, url):
+        name = url.rsplit("/", 1)[-1]
+        if "getcurrent" in url:
+            return self.pages.pop(0) if self.pages else None
+        if name.endswith(".idx"):
+            return self.indexes.get(name)
+        return self.docs[name.removesuffix(".txt")]
+
+
+IN_JANUARY = (JANUARY, ALDX_ISSUER, "Issuer", "2026-01-05T09:00:00-05:00")
+IN_DECEMBER = (DECEMBER, ALDX_ISSUER, "Issuer", "2025-12-31T18:00:00-05:00")
+# Letzter gelungener Scan am 31.12. um 17 Uhr New York, der nächste erst am 05.01. um 10 Uhr.
+BEFORE_NEW_YEAR = datetime(2025, 12, 31, 17, tzinfo=NEW_YORK)
+AFTER_NEW_YEAR = datetime(2026, 1, 5, 10, tzinfo=NEW_YORK)
+
+
+def tags_after_the_break(conn, client):
+    earlier_trades(conn, (12, 12))  # Käufe im Dezember 2023 und 2024
+    scan = betrieb.edgar_scan(
+        client, betrieb.history_classifier(conn), betrieb.history_recorder(conn)
+    )
+    return {s.id.split(":")[1]: s.tags for s in scan(BEFORE_NEW_YEAR, AFTER_NEW_YEAR)}
+
+
+def test_january_signal_knows_the_december_filing_of_the_same_scan(db):
+    """Der Feed liefert die neueste Meldung zuerst. Der Tag darf davon nicht abhängen."""
     conn, _, _ = db
-    earlier_trades(conn, (1, 5, 9))
-    classify = betrieb.history_classifier(conn)
-    december = datetime(2026, 12, 15, 10, tzinfo=NEW_YORK)
-    before = classify(ALDX_OWNER, ALDX_ISSUER, december)
 
-    scan_with_history(conn, constructed_feed(ALDX_FEED))(START, T0)
+    tags = tags_after_the_break(conn, YearChangeClient(constructed_feed(IN_JANUARY, IN_DECEMBER)))
 
-    assert classify(ALDX_OWNER, ALDX_ISSUER, december) == before
+    assert tags[JANUARY] == {ROUTINE}
+
+
+def test_january_signal_knows_the_december_filing_from_the_daily_index(db):
+    """Nach einer langen Pause reicht der Feed nicht bis Dezember, der Tagesindex schon."""
+    conn, _, _ = db
+    index = f"4   Brady Todd C   {int(ALDX_OWNER)}   20251231   edgar/data/{int(ALDX_OWNER)}/{DECEMBER}.txt\n"
+    client = YearChangeClient(constructed_feed(IN_JANUARY), {"form.20251231.idx": index})
+
+    tags = tags_after_the_break(conn, client)
+
+    assert tags[JANUARY] == {ROUTINE}
 
 
 def test_repeated_scan_does_not_duplicate_the_history(db):

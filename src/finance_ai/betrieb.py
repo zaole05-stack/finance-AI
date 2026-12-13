@@ -207,8 +207,8 @@ def history_classifier(conn: sqlite3.Connection) -> Classify:
     """Stuft Insider aus der Tabelle `insider_trades` dieser Datenbank ein (Beschluss 15).
 
     Der Experte bleibt ohne Datenbank und bekommt diese Funktion gereicht.
-    Stand der Einstufung ist der 01.01. des Signaljahrs: Was der laufende Scan
-    im selben Jahr sieht, ändert sie nicht.
+    Stand der Einstufung ist der 01.01. des Signaljahrs: Was im Signaljahr
+    selbst gemeldet wird, ändert sie nicht.
     """
 
     def classify(owner_cik: str, issuer_cik: str, at: datetime) -> str:
@@ -270,17 +270,21 @@ def edgar_scan(
 
     `on_filing` bekommt jede abgerufene Meldung, auf beiden Wegen. Scheitert es
     an der Datenbank, scheitert der Scan ebenfalls und wird wiederholt.
+
+    Die Tage kommen vor dem Feed, die älteren Meldungen also zuerst: Nach einer
+    Pause über den Jahreswechsel soll ein Signal vom Januar die Meldungen vom
+    Dezember schon kennen.
     """
     from finance_ai.experts.insider import scan_day, scan_recent
 
     def scan(since: datetime, now: datetime) -> list[Signal]:
-        signals = scan_recent(client, since, classify=classify, on_filing=on_filing)
+        signals: list[Signal] = []
         if now - since > timedelta(days=1):
             day = since.date()
             while day < now.date():
                 signals += scan_day(client, day, classify=classify, on_filing=on_filing)
                 day += timedelta(days=1)
-        return signals
+        return signals + scan_recent(client, since, classify=classify, on_filing=on_filing)
 
     return scan
 
