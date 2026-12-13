@@ -1,0 +1,31 @@
+# Startet die Tests ohne Netz bei jedem Pull Request und bei jedem Push auf main.
+# Der Betrieb läuft unter Windows, daher läuft der Test auch dort.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Abhängigkeiten installieren
+        run: python -m pip install -e ".[dev]"
+      - name: Tests ohne Netz
+        run: python -m pytest -q
