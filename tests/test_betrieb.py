@@ -1,5 +1,6 @@
 """Tests für den Einstiegsbefehl (betrieb.py). Kein Netz: Scan und Kurse sind ausgedacht."""
 
+import sqlite3
 from datetime import timedelta
 from decimal import Decimal as D
 
@@ -13,7 +14,12 @@ from datetime import date
 
 from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
 from finance_ai.core.settings import Settings, save_settings
-from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
+from finance_ai.core.testrun import (
+    create_test_run,
+    default_portfolios,
+    end_test_run,
+    get_test_run,
+)
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
@@ -170,22 +176,92 @@ def test_cli_names_an_id_that_is_already_taken(tmp_path):
     conn.close()
 
 
-def test_cli_stops_before_scanning_for_an_ended_test_run(tmp_path, monkeypatch):
-    """Die Aufgabenplanung ruft `lauf` nach dem Ende weiter auf. Dann darf nichts mehr abgerufen werden."""
+@pytest.mark.parametrize("id, name", [("T1", "Test"), ("t1 ", "Test"), ("t1", " ")])
+def test_cli_names_an_invalid_id_or_name(tmp_path, id, name):
+    create = ["--db", str(tmp_path / "finance_ai.sqlite"), "testlauf-anlegen",
+              "--id", id, "--name", name, "--owner", "a"]
+
+    with pytest.raises(SystemExit, match="Nicht angelegt: "):
+        betrieb.main(create, clock=lambda: START)
+
+
+def test_run_after_the_end_only_backs_up_and_loads_prices(db):
+    """Die Aufgabenplanung ruft `lauf` nach dem Ende weiter auf.
+
+    Gescannt und entschieden wird dann nicht mehr. Kurse braucht die Auswertung
+    weiter: Die letzten Orders werden erst mit dem nächsten Balken ausgeführt.
+    """
+    conn, run, backups = db
+    assert once(conn, run, backups, lambda s, n: [sig("AAA")]).orders >= 1
+    ended = end_test_run(conn, run.id, T0 + HOUR)
+    storage.save_new_signals(conn, [sig("CCC")])  # etwa vom Scan eines anderen Testlaufs
+    scans, fetched = [], []
+
+    def scan(since, now):
+        scans.append(since)
+        return [sig("BBB")]
+
+    def fetch(ticker, start, end):
+        fetched.append(ticker)
+        return fetcher(ticker, start, end)
+
+    result = once(conn, ended, backups, scan, at=T0 + 26 * HOUR, fetch=fetch)
+
+    assert result.ok and scans == []
+    assert (result.new_signals, result.orders, result.scan_until) == (0, 0, None)
+    assert result.backup is not None
+    assert set(fetched) == {"AAA", run.settings.benchmark_ticker}
+    assert betrieb.list_operation_runs(conn, run.id)[0] == result
+
+
+def test_cli_says_that_the_test_run_has_ended(tmp_path, capsys, monkeypatch):
     db = tmp_path / "finance_ai.sqlite"
     base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
     betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
                  clock=lambda: START)
     betrieb.main([*base, "testlauf-beenden", "--testlauf", "t1", "--bestaetigen"], clock=lambda: T0)
     monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.com")
+    after = betrieb.OperationRun("t1", T0 + HOUR, T0 + HOUR, START, None, 0, 0, (), None, None)
+    monkeypatch.setattr(betrieb, "run_once", lambda *args, **kwargs: after)
+    capsys.readouterr()
 
-    def run_once(*args, **kwargs):
-        raise AssertionError("Lauf trotz Ende gestartet")
+    assert betrieb.main([*base, "lauf", "--testlauf", "t1"]) == 0
 
-    monkeypatch.setattr(betrieb, "run_once", run_once)
+    out = capsys.readouterr().out
+    assert f"seit {T0:%Y-%m-%d %H:%M} UTC beendet" in out and "Aufgabenplanung" in out
+    assert "Scan fehlgeschlagen" not in out
 
-    with pytest.raises(SystemExit, match=f"t1.*seit {T0:%Y-%m-%d %H:%M} UTC beendet"):
-        betrieb.main([*base, "lauf", "--testlauf", "t1"])
+
+def test_cli_backs_up_the_final_state_when_the_test_run_ends(tmp_path):
+    """Wird die Aufgabe gleich nach dem Ende abgeschaltet, käme sonst kein Backup mehr."""
+    db = tmp_path / "finance_ai.sqlite"
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+
+    betrieb.main([*base, "testlauf-beenden", "--testlauf", "t1", "--bestaetigen"], clock=lambda: T0)
+
+    (copy,) = (tmp_path / "b").glob("*-ende.sqlite")
+    saved = sqlite3.connect(copy)
+    assert saved.execute("SELECT ended_at FROM test_runs WHERE id = 't1'").fetchone()[0] is not None
+    saved.close()
+
+
+def test_cli_reports_a_failed_final_backup_but_keeps_the_end(tmp_path, capsys):
+    db = tmp_path / "finance_ai.sqlite"
+    blocked = tmp_path / "b"
+    blocked.write_text("kein Ordner", encoding="utf-8")
+    base = ["--db", str(db), "--backup-dir", str(blocked)]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+
+    code = betrieb.main([*base, "testlauf-beenden", "--testlauf", "t1", "--bestaetigen"],
+                        clock=lambda: T0)
+
+    assert code == 1 and "Backup des Endstands fehlgeschlagen" in capsys.readouterr().err
+    conn = storage.connect(db)
+    assert get_test_run(conn, "t1").ended_at == T0
+    conn.close()
 
 
 def test_history_load_saves_published_quarters_and_names_the_others(tmp_path):
