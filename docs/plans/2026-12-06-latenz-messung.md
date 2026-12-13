@@ -584,12 +584,12 @@ Nach der neuen Regel: 07.12. gestört (3.747 s blind), 09.12. gestört
 (2.747 s, `poll` endete vorzeitig), 10.12. gestört (311 s, längste Pause
 42,8 s). Am 08.12. lief `poll` nicht.
 
-## Nachtrag 13.12.2026: Laufzeit, Verlängerung, kein früher Blick (ENTWURF)
+## Nachtrag 13.12.2026: Laufzeit, Verlängerung, kein früher Blick
 
-> **Entwurf, noch nicht beschlossen.** Festgelegt nach dem vierten Messtag.
-> `report` lief noch nie, und kein Kursergebnis wurde angesehen. Gezählt wurde
-> nur, wie viele Sichtungen in die Messgruppe fallen (ohne Kurse): 33
-> (07.12.: 3, 09.12.: 1, 10.12.: 9, 11.12.: 20).
+Festgelegt nach dem vierten Messtag. `report` lief noch nie, und kein
+Kursergebnis wurde angesehen. Gezählt wurde nur, wie viele Sichtungen in die
+Messgruppe fallen (ohne Kurse): 33 (07.12.: 3, 09.12.: 1, 10.12.: 9,
+11.12.: 20).
 
 **Anlass:** „4 Wochen Handelstage“ legte weder den letzten Tag fest noch, ob
 Tage ohne oder mit abgebrochenem Lauf (08.12., 09.12.) mitzählen. Und die
