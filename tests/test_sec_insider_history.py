@@ -203,6 +203,32 @@ def test_invalid_quarter_name_is_refused(tmp_path):
         history.load_quarter(storage.connect(), "2026-3", quarter_zip(tmp_path), NOW)
 
 
+def test_damaged_download_is_deleted_so_the_next_call_loads_it_again(tmp_path):
+    """Die SEC liefert manchmal eine Fehlerseite statt der ZIP-Datei."""
+    path = tmp_path / "2026q3_form345.zip"
+    path.write_text("<html>Request Rate Threshold Exceeded</html>", encoding="utf-8")
+    conn = storage.connect()
+
+    with pytest.raises(ValueError, match="2026q3_form345.zip.*gelöscht"):
+        history.load_quarter(conn, "2026q3", path, NOW)
+
+    assert not path.exists()
+    assert loaded_quarters(conn) == set()
+
+
+def test_missing_column_is_reported_as_changed_format(tmp_path):
+    def renamed(name, text):
+        return text.replace("RPTOWNERCIK", "OWNER_CIK", 1) if name == "REPORTINGOWNER.tsv" else text
+
+    path = quarter_zip(tmp_path, change=renamed)
+    conn = storage.connect()
+
+    with pytest.raises(ValueError, match="RPTOWNERCIK"):
+        history.load_quarter(conn, "2026q3", path, NOW)
+
+    assert loaded_quarters(conn) == set()
+
+
 def test_leading_owners_are_officers_and_directors_only(tmp_path):
     owners = history.leading_owners(quarter_zip(tmp_path))
 

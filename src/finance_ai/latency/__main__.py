@@ -4,7 +4,7 @@
     python -m finance_ai.latency history --from 2023q1 --to 2026q3 [--db ...]
     python -m finance_ai.latency prices [--day YYYY-MM-DD] [--db data/latency.sqlite]
     python -m finance_ai.latency owners [--db data/latency.sqlite]
-    python -m finance_ai.latency report [--db data/latency.sqlite] [--out docs/LATENZ-MESSUNG.md]
+    python -m finance_ai.latency report [--verlaengert] [--db data/latency.sqlite] [--out docs/LATENZ-MESSUNG.md]
 """
 
 from __future__ import annotations
@@ -126,13 +126,22 @@ def _owners(args: argparse.Namespace) -> None:
     print(f"{len(result)} Meldungen abgefragt")
 
 
+def today_et() -> date:
+    from finance_ai.data.sec_edgar import EASTERN
+
+    return datetime.now(EASTERN).date()
+
+
 def _report(args: argparse.Namespace) -> None:
-    from finance_ai.latency.analysis import render_report
+    from finance_ai.latency.analysis import EXTENDED_END, MEASURE_END, MEASURE_START, render_report
     from finance_ai.latency.sightings import connect
 
+    end = EXTENDED_END if args.verlaengert else MEASURE_END
+    if today_et() <= end:  # kein früher Blick (Nachtrag vom 13.12.2026)
+        raise SystemExit(f"Die Messung läuft bis {end}. report erst ab dem Tag danach.")
     conn = connect(args.db)
     try:
-        text = render_report(conn)
+        text = render_report(conn, start=MEASURE_START, end=end)
     finally:
         conn.close()
     args.out.write_text(text, encoding="utf-8")
@@ -165,6 +174,8 @@ def main(argv: list[str] | None = None) -> None:
     owners.add_argument("--db", type=Path, default=DEFAULT_DB)
     owners.set_defaults(handler=_owners)
     report = sub.add_parser("report", help="Bericht mit vorab festgelegtem Urteil schreiben")
+    report.add_argument("--verlaengert", action="store_true",
+                        help="Zeitraum bis zum 40. Handelstag (nur nach dem Urteil OFFEN)")
     report.add_argument("--db", type=Path, default=DEFAULT_DB)
     report.add_argument("--out", type=Path, default=Path("docs/LATENZ-MESSUNG.md"))
     report.set_defaults(handler=_report)
