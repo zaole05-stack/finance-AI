@@ -36,7 +36,7 @@ import sqlite3
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -104,6 +104,21 @@ def scan_start(conn: sqlite3.Connection, run: TestRun) -> datetime:
     return storage.from_db_time(row[0]) if row[0] else run.started_at
 
 
+def found_in_run(signals: Sequence[Signal], now: datetime) -> list[Signal]:
+    """Die Signale eines Scans, gestempelt spätestens mit dem Beginn des Laufs `now`.
+
+    Der Lauf nimmt seine Zeit einmal am Anfang und entscheidet über Signale bis
+    dahin. Ein Experte stempelt `created_at` mit der Uhr, wenn er die Meldung
+    liest, also kurz danach. Unverändert käme jedes Signal erst im nächsten
+    Lauf dran, eine Stunde später. Eine Meldung, die erst nach `now`
+    veröffentlicht wurde, behält ihre Zeit: Zum Beginn des Laufs gab es sie
+    noch nicht, über sie entscheidet der nächste.
+    """
+    return [
+        replace(s, created_at=now) if s.observed_at <= now < s.created_at else s for s in signals
+    ]
+
+
 def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set[str]:
     """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF."""
     tickers = {run.settings.benchmark_ticker}
@@ -143,7 +158,7 @@ def run_once(
 
     since, until, new = scan_start(conn, run), None, 0
     try:
-        new = storage.save_new_signals(conn, scan(since, now))
+        new = storage.save_new_signals(conn, found_in_run(scan(since, now), now))
         until = now
     except Exception as error:  # noqa: BLE001
         errors.append(f"Scan: {error}")
