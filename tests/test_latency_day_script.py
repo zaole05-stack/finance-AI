@@ -3,6 +3,7 @@
 Das Tagesskript läuft gegen ein Ersatz-Python (eine .cmd-Datei), nie gegen die SEC.
 """
 
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -17,28 +18,53 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "latency-day.ps1"
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="PowerShell-Skript für Windows")
 
 
-def run_day(tmp_path: Path, fake_cmd: str, seconds: int, retry: int = 1) -> tuple[int, str]:
-    """Startet das Tagesskript ohne Warten, `--until` = jetzt + `seconds` in ET."""
-    fake = tmp_path / "fake-python.cmd"
+def run_once(run_dir: Path, fake_cmd: str, seconds: int, retry: int) -> tuple[int, str, int]:
+    """Ein Lauf des Tagesskripts ohne Warten, `--until` = jetzt + `seconds` in ET.
+
+    Gibt Exitcode, Protokoll und die Sekunden zurück, die dem Skript nach seinem Start
+    („Start“ im Protokoll) bis `--until` blieben. Den Start von PowerShell mit Add-Type
+    kann niemand vorhersagen: Auf dem Windows-Runner von GitHub dauerte er schon über 20 s.
+    """
+    run_dir.mkdir()
+    fake = run_dir / "fake-python.cmd"
     fake.write_text(fake_cmd, encoding="ascii")
-    until = (datetime.now(UTC) + timedelta(seconds=seconds)).astimezone(EASTERN)
-    logs = tmp_path / "logs"
+    until = (datetime.now(UTC) + timedelta(seconds=seconds)).astimezone(EASTERN).replace(microsecond=0)
+    if until.date() != (until - timedelta(seconds=seconds + 60)).date():
+        pytest.skip("--until läge zu nah an Mitternacht ET")
+    logs = run_dir / "logs"
     done = subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
          "-NoWait", "-Until", until.strftime("%H:%M:%S"), "-Python", str(fake),
-         "-LogDir", str(logs), "-RetrySeconds", str(retry), "-Db", str(tmp_path / "x.sqlite")],
-        capture_output=True, timeout=seconds + 60,
+         "-LogDir", str(logs), "-RetrySeconds", str(retry), "-Db", str(run_dir / "x.sqlite")],
+        capture_output=True, timeout=seconds + 120,
     )
     log = "".join(p.read_text(encoding="utf-8-sig") for p in logs.glob("latency-*.log"))
-    return done.returncode, log
+    start = re.search(r"^(\d\d):(\d\d):(\d\d) ET  Start", log, re.MULTILINE)
+    assert start, log
+    h, m, s = map(int, start.groups())
+    available = (until.hour * 3600 + until.minute * 60 + until.second) - (h * 3600 + m * 60 + s)
+    return done.returncode, log, available
+
+
+def run_day(tmp_path: Path, fake_cmd, seconds: int, need: int, retry: int = 1) -> tuple[int, str]:
+    """Wie run_once, aber mit genug Zeit nach dem Start: Blieben weniger als `need` Sekunden
+    bis `--until`, weil PowerShell langsam startete, folgt ein Lauf mit entsprechend
+    größerem Puffer. `fake_cmd` darf von `seconds` abhängen (Aufruf mit dem Puffer)."""
+    for n in range(3):
+        cmd = fake_cmd(seconds) if callable(fake_cmd) else fake_cmd
+        code, log, available = run_once(tmp_path / f"run{n}", cmd, seconds, retry)
+        if available >= need:
+            return code, log
+        seconds += need - available + 5  # Startzeit dieses Laufs nachholen, plus Luft
+    pytest.fail(f"PowerShell startete dreimal zu langsam, zuletzt {available} s Restzeit:\n{log}")
 
 
 @windows_only
 def test_day_keeps_restarting_poll_until_end(tmp_path):
     """Ein früh scheiternder poll wird bis --until neu gestartet, nicht nach 5 Versuchen aufgegeben."""
-    # Ein Versuch dauert etwa 2 s (w32tm, cmd, 1 s Pause). 20 s lassen Luft über 5 Versuche,
-    # auch wenn w32tm ohne Netz länger braucht.
-    code, log = run_day(tmp_path, "@echo fake %*\r\n@exit /b 1\r\n", seconds=20)
+    # Ein Versuch dauert etwa 2 s (w32tm, cmd, 1 s Pause). 18 s nach dem Start lassen Luft
+    # über 5 Versuche, auch wenn w32tm ohne Netz länger braucht.
+    code, log = run_day(tmp_path, "@echo fake %*\r\n@exit /b 1\r\n", seconds=20, need=18)
     assert log.count("poll vorzeitig beendet") > 5, log
     assert "prices" in log and "owners" in log
     assert code == 1  # Messung fehlgeschlagen: die Aufgabe zeigt einen Fehler
@@ -47,11 +73,13 @@ def test_day_keeps_restarting_poll_until_end(tmp_path):
 @windows_only
 def test_day_reports_success_when_poll_runs_to_end(tmp_path):
     """poll läuft bis --until und endet mit 0: kein Neustart, Exitcode 0."""
-    # Der Puffer bis --until muss den Start von PowerShell mit Add-Type abdecken (oft über
-    # 2 s), sonst meldet das Skript „zu spät gestartet“. Der Ersatz-poll läuft darüber hinaus.
-    # Nur poll wartet (~15 s); %3 ist der Unterbefehl nach "-m finance_ai.latency".
-    fake = '@if "%3"=="poll" ping -n 16 127.0.0.1 >nul\r\n@exit /b 0\r\n'
-    code, log = run_day(tmp_path, fake, seconds=10)
+    # Der Ersatz-poll wartet länger als der ganze Puffer, läuft also sicher über --until
+    # hinaus, wie lange PowerShell auch zum Start braucht.
+    # Nur poll wartet; %3 ist der Unterbefehl nach "-m finance_ai.latency".
+    def fake(seconds: int) -> str:
+        return f'@if "%3"=="poll" ping -n {seconds + 6} 127.0.0.1 >nul\r\n@exit /b 0\r\n'
+
+    code, log = run_day(tmp_path, fake, seconds=10, need=3)
     assert "poll bis" in log and "Ende" in log, log
     assert "poll vorzeitig beendet" not in log
     assert code == 0
