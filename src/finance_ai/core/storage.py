@@ -269,9 +269,20 @@ BEGIN
 END;
 """
 
+# Welche Quartalsdatensätze der SEC in `insider_trades` vollständig geladen sind
+# (core/insider_history.py, Beschluss 14). Fehlt ein Quartal, ist die Einstufung
+# als Routine oder opportunistisch nicht verlässlich.
+_INSIDER_HISTORY_QUARTERS_V8 = """
+CREATE TABLE insider_history_quarters (
+    quarter   TEXT PRIMARY KEY CHECK (quarter GLOB '[0-9][0-9][0-9][0-9]q[1-4]'),
+    loaded_at TEXT NOT NULL,
+    trades    INTEGER NOT NULL CHECK (trades >= 0)
+);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
-    _OPERATION_RUNS_V6, _BUG_FIXES_V7,
+    _OPERATION_RUNS_V6, _BUG_FIXES_V7, _INSIDER_HISTORY_QUARTERS_V8,
 )
 
 

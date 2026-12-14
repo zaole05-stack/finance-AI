@@ -1,11 +1,16 @@
 """Einstiegsbefehl für den Dauerbetrieb eines Testlaufs (Bereich A, M6).
 
+    python -m finance_ai.betrieb historie-laden
     python -m finance_ai.betrieb testlauf-anlegen --id insider-91d --name "…" --owner …
     python -m finance_ai.betrieb lauf --testlauf insider-91d
     python -m finance_ai.betrieb protokoll --testlauf insider-91d
     python -m finance_ai.betrieb bugfix --testlauf insider-91d --regel … --grund … --commit …
     python -m finance_ai.betrieb testlauf-beenden --testlauf insider-91d --bestaetigen
     python -m finance_ai.betrieb backup-pruefen
+
+`historie-laden` füllt vor dem Teststart die Insider-Historie für den
+Routine-Filter aus den Quartalsdatensätzen der SEC (Beschluss 14). Ohne Angabe
+lädt es die drei Vorjahre und alle abgeschlossenen Quartale des laufenden Jahrs.
 
 `lauf` ist für den stündlichen Aufruf durch die Windows-Aufgabenplanung
 gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
@@ -34,10 +39,17 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from finance_ai.core import storage
 from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
 from finance_ai.core.bugfixes import BugFix, list_bugfixes, save_bugfix
+from finance_ai.core.insider_history import (
+    NEW_YORK,
+    ROUTINE_YEARS,
+    missing_quarters,
+    quarters_between,
+)
 from finance_ai.core.models import Signal
 from finance_ai.core.settings import load_settings
 from finance_ai.core.testrun import (
@@ -52,11 +64,18 @@ from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
+if TYPE_CHECKING:
+    from finance_ai.data.sec_insider_history import QuarterLoad
+
 # Liefert die Signale aus Meldungen zwischen `since` und `now`.
 Scan = Callable[[datetime, datetime], list[Signal]]
 Clock = Callable[[], datetime]
 
+# Lädt die gewünschten Quartalsdatensätze und gibt die vorhandenen zurück.
+QuarterDownload = Callable[[set[str]], dict[str, Path]]
+
 DEFAULT_DB = Path("data") / "finance_ai.sqlite"
+DEFAULT_RAW_DIR = Path("data") / "raw"
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +241,66 @@ def edgar_scan(client) -> Scan:
 # --- Befehlszeile ------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class HistoryLoad:
+    loaded: list[QuarterLoad]
+    unavailable: list[str]  # bei der SEC (noch) nicht veröffentlicht
+
+
+def load_history(
+    conn: sqlite3.Connection, first: str, last: str, download: QuarterDownload, now: datetime
+) -> HistoryLoad:
+    """Lädt die Insider-Historie der Quartale `first` bis `last` (Beschluss 14)."""
+    from finance_ai.data.sec_insider_history import load_quarter
+
+    wanted = quarters_between(first, last)
+    paths = download(set(wanted))
+    loaded = [load_quarter(conn, quarter, paths[quarter], now) for quarter in wanted
+              if quarter in paths]
+    return HistoryLoad(loaded, [quarter for quarter in wanted if quarter not in paths])
+
+
+def _sec_downloader(raw_dir: Path) -> QuarterDownload:
+    from finance_ai.config import sec_user_agent
+    from finance_ai.data.sec_edgar import EdgarClient
+    from finance_ai.data.sec_insider_datasets import download_quarters
+
+    def download(only: set[str]) -> dict[str, Path]:
+        paths = download_quarters(EdgarClient(sec_user_agent()), raw_dir, only=only)
+        return {path.name.split("_")[0]: path for path in paths}
+
+    return download
+
+
+def _previous_quarter(day) -> str:
+    quarter = (day.month - 1) // 3
+    return f"{day.year - 1}q4" if quarter == 0 else f"{day.year}q{quarter}"
+
+
+def _load_history(conn: sqlite3.Connection, args, now: datetime) -> int:
+    today = now.astimezone(NEW_YORK).date()
+    first = args.von or f"{today.year - ROUTINE_YEARS}q1"
+    last = args.bis or _previous_quarter(today)
+    try:
+        result = load_history(conn, first, last, _sec_downloader(Path(args.daten)), now)
+    except (ValueError, RuntimeError, OSError) as error:
+        raise SystemExit(f"Historie nicht geladen: {error}") from error
+    for entry in result.loaded:
+        skipped = f", {entry.skipped} Zeilen ausgelassen" if entry.skipped else ""
+        print(f"{entry.quarter}: {entry.new} neue Trades{skipped}")
+    if result.unavailable:
+        print(f"Bei der SEC noch nicht veröffentlicht: {', '.join(result.unavailable)}")
+    missing = missing_quarters(conn, today.year)
+    if missing:
+        print(f"Für Einstufungen im Jahr {today.year} fehlen: {', '.join(missing)}")
+    else:
+        print(f"Historie für Einstufungen im Jahr {today.year} vollständig.")
+    next_year = missing_quarters(conn, today.year + 1)
+    if next_year:
+        print(f"Für Einstufungen im Jahr {today.year + 1} fehlen noch: {', '.join(next_year)}")
+    return 1 if missing else 0
+
+
 def _paths(args) -> tuple[Path, Path]:
     db = Path(args.db or os.environ.get("FINANCE_AI_DB", DEFAULT_DB))
     backups = args.backup_dir or os.environ.get("FINANCE_AI_BACKUP_DIR")
@@ -341,6 +420,11 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     end.add_argument("--testlauf", required=True)
     end.add_argument("--bestaetigen", action="store_true")
     sub.add_parser("backup-pruefen", help="Jüngste Kopie probeweise zurückspielen")
+    history = sub.add_parser("historie-laden", help="Insider-Historie für den Routine-Filter laden")
+    history.add_argument("--von", help="erstes Quartal, z. B. 2023q1 (sonst: drei Vorjahre)")
+    history.add_argument("--bis", help="letztes Quartal (sonst: das letzte abgeschlossene)")
+    history.add_argument("--daten", default=str(DEFAULT_RAW_DIR),
+                         help="Ordner für die ZIP-Dateien der SEC")
     args = parser.parse_args(argv)
 
     import finance_ai.config  # noqa: F401  lädt die .env, auch FINANCE_AI_BACKUP_DIR
@@ -352,6 +436,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
     try:
+        if args.command == "historie-laden":
+            return _load_history(conn, args, clock())
         if args.command == "testlauf-anlegen":
             return _create(conn, args, clock())
         if args.command == "lauf":

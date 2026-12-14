@@ -24,15 +24,17 @@ docs/plans/2026-12-06-insider-typ.md, Abschnitt „Regel“:
 Dieselbe Regel setzt latency/insider_type.py für die Latenz-Messung um. Ein
 Test in tests/test_core_insider_history.py prüft, dass beide übereinstimmen.
 
-**Grenze:** Fehlt in der Tabelle ein Quartal, erkennt diese Funktion das nicht.
+**Grenze:** Fehlt in der Tabelle ein Quartal, erkennt `classify_owner` das nicht.
 Ein Routine-Händler kann dann als opportunistisch erscheinen. Deshalb wird die
-Historie vor dem Teststart vollständig geladen (Beschluss 14). Die Parameter
+Historie vor dem Teststart vollständig geladen (Beschluss 14, Befehl
+`betrieb historie-laden`). `missing_quarters` nennt, was noch fehlt. Die Parameter
 (`ROUTINE_YEARS`, `OPEN_MARKET_CODES`) stehen im eingefrorenen Regelwerk
 (decision/regelwerk.py).
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -49,6 +51,7 @@ OPEN_MARKET_CODES = frozenset({"P", "S"})
 ROUTINE_YEARS = 3
 # Stichtag und Jahr eines Signals gelten in der Zeitzone der SEC.
 NEW_YORK = ZoneInfo("America/New_York")
+_QUARTER = re.compile(r"\d{4}q[1-4]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +145,49 @@ def owner_trades(conn: sqlite3.Connection, owner_cik: str, known_at: datetime) -
         )
         for r in rows
     ]
+
+
+def require_quarter(quarter: str) -> str:
+    if not _QUARTER.fullmatch(quarter):
+        raise ValueError(f"Quartal im Format JJJJqN erwartet, nicht {quarter!r}")
+    return quarter
+
+
+def quarters_between(first: str, last: str) -> list[str]:
+    """Alle Quartale von `first` bis `last`, beide eingeschlossen."""
+    year, quarter = (int(part) for part in require_quarter(first).split("q"))
+    end = tuple(int(part) for part in require_quarter(last).split("q"))
+    result = []
+    while (year, quarter) <= end:
+        result.append(f"{year}q{quarter}")
+        year, quarter = (year + 1, 1) if quarter == 4 else (year, quarter + 1)
+    return result
+
+
+def mark_quarter_loaded(conn: sqlite3.Connection, quarter: str, trades: int, at: datetime) -> None:
+    """Merkt ein Quartal (z. B. '2025q4') als vollständig geladen. Der erste Eintrag bleibt."""
+    require_quarter(quarter)
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO insider_history_quarters (quarter, loaded_at, trades) "
+            "VALUES (?, ?, ?)",
+            (quarter, to_db_time(at), trades),
+        )
+
+
+def loaded_quarters(conn: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT quarter FROM insider_history_quarters")}
+
+
+def missing_quarters(conn: sqlite3.Connection, year: int, years: int = ROUTINE_YEARS) -> list[str]:
+    """Quartale, die für Einstufungen im Kalenderjahr `year` gebraucht werden und fehlen.
+
+    Leer heißt: Die `years` Vorjahre sind vollständig geladen. Solange etwas
+    fehlt, kann ein Routine-Händler als opportunistisch erscheinen.
+    """
+    loaded = loaded_quarters(conn)
+    needed = [f"{y}q{q}" for y in range(year - years, year) for q in (1, 2, 3, 4)]
+    return [quarter for quarter in needed if quarter not in loaded]
 
 
 def year_start(year: int) -> datetime:
