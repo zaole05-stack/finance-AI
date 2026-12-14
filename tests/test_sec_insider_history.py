@@ -235,3 +235,14 @@ def test_leading_owners_are_officers_and_directors_only(tmp_path):
     assert owners[GPUS] == (AULT,)  # die Firma daneben hält nur über 10 %
     assert owners[DBD] == ("1368469",)
     assert DLHC not in owners  # nur 10-%-Halter
+
+
+def test_leading_owners_survive_a_row_without_relationship(tmp_path):
+    def cut(name, text):
+        if name != "REPORTINGOWNER.tsv":
+            return text
+        return text.rstrip("\n") + f"\n{DBD}\t0000000042\n"  # Zeile endet nach der CIK
+
+    owners = history.leading_owners(quarter_zip(tmp_path, change=cut))
+
+    assert owners[DBD] == ("1368469",)

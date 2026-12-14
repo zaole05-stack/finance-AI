@@ -8,7 +8,8 @@ Reine Zählung. Keine Rendite, kein Kurserfolg, kein Vergleich mit einem ETF.
 Datencheck von B ersetze die Zählung und ein eigener Nachlauf entfalle. Diese
 Zählung war da schon gebaut. Sie liefert, was dort als „noch nicht abgezogen“
 steht: die Aufteilung in Routine, opportunistisch und nicht einstufbar. Ob
-der Befehl im Projekt bleibt, entscheidet A.
+der Befehl im Projekt bleibt, entscheidet A: Er bleibt (14.12.2026, Nachtrag in
+BEREICH-A.md, Offen 4).
 
 ## Befehl
 

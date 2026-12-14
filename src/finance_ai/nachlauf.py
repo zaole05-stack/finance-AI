@@ -38,11 +38,13 @@ latency/insider_type.py. Beschluss 15 legt sie für Signale noch nicht fest.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import logging
 import sqlite3
 import statistics
 import time
+import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -71,6 +73,8 @@ PatternOf = Callable[[str, str, datetime], str]
 
 ALL, CAP_OK, MAIN = "alle Signale", "Börsenwert bis Grenze", "Haupt-Portfolio"
 _PRIORITY = (OPPORTUNISTIC, ROUTINE)
+# Abbruch, Zeitüberschreitung, abgeschnittene Antwort (IncompleteRead, halbes JSON)
+_NETWORK_ERRORS = (OSError, http.client.HTTPException, json.JSONDecodeError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,17 +260,28 @@ class NoPrices:
 class TolerantPrices:
     """Reicht an `inner` weiter. Scheitert der Abruf, gilt der Kurs als fehlend."""
 
-    def __init__(self, inner: Prices):
+    def __init__(self, inner: Prices, give_up_after: int = 50):
         self._inner = inner
+        self._give_up_after = give_up_after
+        self._worked = False
         self.failed = 0
 
     def check(self, ticker, info, day, price) -> PriceCheck:
         try:
-            return self._inner.check(ticker, info, day, price)
+            result = self._inner.check(ticker, info, day, price)
         except Exception as error:  # yfinance wirft sehr verschiedene Ausnahmen
             self.failed += 1
             log.warning("Kursabruf %s gescheitert: %s", ticker, type(error).__name__)
+            # Scheitert jeder Abruf, liegt es nicht an einzelnen Aktien, sondern am
+            # Code oder an Yahoo. Dann würden alle Signale still als „ohne Kurs“ zählen.
+            if not self._worked and self.failed >= self._give_up_after:
+                raise RuntimeError(
+                    f"Bisher ist jeder Kursabruf gescheitert ({self.failed}), "
+                    f"zuletzt mit {type(error).__name__}"
+                ) from error
             return PriceCheck(PriceStatus.MISSING, None)
+        self._worked = True
+        return result
 
     def last_bar_day(self, ticker) -> date | None:
         return self._inner.last_bar_day(ticker)
@@ -281,13 +296,17 @@ def retrying(
     attempts: int = 3,
     pause: Callable[[float], None] = time.sleep,
 ) -> Callable[[str], object]:
-    """Wiederholt `lookup` bei jedem Fehler. Bleibt er, kommt None und der Schlüssel in `failed`."""
+    """Wiederholt `lookup` bei Netzfehlern. Bleibt er, kommt None und der Schlüssel in `failed`.
+
+    Andere Fehler (etwa ein `KeyError` im Parser) brechen ab. Sonst zählten sie
+    still als „ohne Firmendaten“.
+    """
 
     def wrapped(key: str):
         for attempt in range(attempts):
             try:
                 return lookup(key)
-            except Exception as error:  # auch http.client.IncompleteRead, kein OSError
+            except _NETWORK_ERRORS as error:
                 log.warning("Abruf %s, Versuch %d: %s", key, attempt + 1, type(error).__name__)
                 if attempt + 1 < attempts:
                     pause(2.0 * 2**attempt)
@@ -383,6 +402,28 @@ def open_history(path: Path, first: date, last: date) -> sqlite3.Connection:
     return conn
 
 
+def read_leaders(paths: Iterable[Path]) -> dict[str, tuple[str, ...]]:
+    """Führungskräfte je Meldung aus allen Quartalsdateien.
+
+    Eine kaputte Datei (meist eine Fehlerseite der SEC) wird gelöscht, damit
+    der nächste Aufruf sie neu lädt. Der Download lädt vorhandene Dateien nie neu.
+    """
+    from finance_ai.data.sec_insider_history import leading_owners
+
+    owners: dict[str, tuple[str, ...]] = {}
+    for path in paths:
+        try:
+            owners.update(leading_owners(path))
+        except zipfile.BadZipFile as error:
+            path.unlink(missing_ok=True)
+            raise SystemExit(
+                f"{path.name} ist keine ZIP-Datei und wurde gelöscht. Bitte erneut starten."
+            ) from error
+        except KeyError as error:
+            raise SystemExit(f"{path.name}: {error} fehlt (Format geändert?)") from error
+    return owners
+
+
 def report_paths(wanted: Path | None, data: Path) -> tuple[Path, Path]:
     """Dateien für den Bericht und für die Zahlen als JSON, nie dieselbe."""
     report = wanted or data / "nachlauf.md"
@@ -399,7 +440,6 @@ def main(argv: list[str] | None = None) -> int:
     from finance_ai.data.sec_company import load_company
     from finance_ai.data.sec_edgar import EdgarClient
     from finance_ai.data.sec_insider_datasets import download_quarters, read_quarter
-    from finance_ai.data.sec_insider_history import leading_owners
     from finance_ai.decision.agent import DecisionRules
     from finance_ai.evaluation.backtest import StorePrices
     from finance_ai.paper_trading.daily_prices import DailyPriceStore
@@ -427,9 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     paths = download_quarters(client, args.data / "raw", only=set(wanted))
     if len(paths) != len(wanted):
         raise SystemExit("Nicht alle Quartale sind bei der SEC veröffentlicht.")
-    owners: dict[str, tuple[str, ...]] = {}
-    for path in paths:
-        owners.update(leading_owners(path))
+    owners = read_leaders(paths)
 
     failed: list[str] = []
     companies: dict[str, CompanyInfo | None] = {}

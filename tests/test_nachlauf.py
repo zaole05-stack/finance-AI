@@ -236,3 +236,75 @@ def test_report_and_numbers_never_share_a_file(wanted, report, numbers):
 def test_quarters_turn_into_their_first_and_last_day():
     assert nachlauf._quarter_days("2026q2", "2026q3") == (FIRST, LAST)
     assert nachlauf._quarter_days("2025q4", "2025q4") == (date(2025, 10, 1), date(2025, 12, 31))
+
+
+def test_lookup_does_not_hide_programming_errors():
+    """Nur Netzfehler gelten als „ohne Firmendaten“, ein Fehler im Code bricht ab."""
+
+    def broken(cik):
+        raise KeyError("filings")
+
+    lookup = nachlauf.retrying(broken, [], attempts=3, pause=lambda seconds: None)
+
+    with pytest.raises(KeyError):
+        lookup("1")
+
+
+def test_lookup_retries_a_truncated_json_answer():
+    import json
+
+    def truncated(cik):
+        return json.loads('{"cik": ')
+
+    failed = []
+    assert nachlauf.retrying(truncated, failed, pause=lambda seconds: None)("7") is None
+    assert failed == ["7"]
+
+
+def test_prices_stop_when_every_request_fails():
+    """Scheitert jeder Abruf, liegt es am Code oder an Yahoo, nicht an einzelnen Aktien."""
+
+    class Broken:
+        def check(self, ticker, info, day, price):
+            raise TypeError("'NoneType' object is not subscriptable")
+
+    prices = nachlauf.TolerantPrices(Broken(), give_up_after=3)
+    for _ in range(2):
+        assert prices.check("X", None, date(2026, 5, 4), D(1)).status is PriceStatus.MISSING
+    with pytest.raises(RuntimeError, match="jeder Kursabruf"):
+        prices.check("X", None, date(2026, 5, 4), D(1))
+
+
+def test_prices_keep_going_once_one_request_worked():
+    calls = []
+
+    class Flaky:
+        def check(self, ticker, info, day, price):
+            calls.append(ticker)
+            if len(calls) == 1:
+                return PriceCheck(PriceStatus.OK, ticker)
+            raise ValueError("kein Kurs")
+
+    prices = nachlauf.TolerantPrices(Flaky(), give_up_after=3)
+    for _ in range(6):
+        prices.check("X", None, date(2026, 5, 4), D(1))
+    assert prices.failed == 5
+
+
+def test_damaged_quarter_file_is_deleted_and_named(tmp_path):
+    good = quarter_zip(tmp_path)
+    broken = tmp_path / "2026q2_form345.zip"
+    broken.write_text("<html>Fehlerseite</html>", encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="2026q2_form345.zip.*gelöscht"):
+        nachlauf.read_leaders([broken, good])
+
+    assert not broken.exists() and good.exists()
+
+
+def test_quarter_file_with_changed_format_is_named(tmp_path):
+    def renamed(name, text):
+        return text.replace("RPTOWNER_RELATIONSHIP", "ROLLE", 1) if name == "REPORTINGOWNER.tsv" else text
+
+    with pytest.raises(SystemExit, match="RPTOWNER_RELATIONSHIP"):
+        nachlauf.read_leaders([quarter_zip(tmp_path, change=renamed)])

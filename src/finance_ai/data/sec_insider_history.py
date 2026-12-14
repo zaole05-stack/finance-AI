@@ -144,7 +144,8 @@ def leading_owners(path: Path) -> dict[str, tuple[str, ...]]:
     found: dict[str, list[str]] = defaultdict(list)
     with zipfile.ZipFile(path) as archive:
         for row in _rows(archive, "REPORTINGOWNER.tsv"):
-            roles = {part.strip().lower() for part in row["RPTOWNER_RELATIONSHIP"].split(",")}
+            relationship = row["RPTOWNER_RELATIONSHIP"] or ""  # None bei abgeschnittener Zeile
+            roles = {part.strip().lower() for part in relationship.split(",")}
             if roles & {"officer", "director"} and _is_cik(row["RPTOWNERCIK"]):
                 found[row["ACCESSION_NUMBER"]].append(str(int(row["RPTOWNERCIK"])))
     return {accession: tuple(ciks) for accession, ciks in found.items()}
