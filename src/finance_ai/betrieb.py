@@ -395,9 +395,13 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
 
     Gedacht für die Wochen zwischen dem letzten Quartalsdatensatz und dem
     Teststart, die weder `historie-laden` noch der Scan abdecken. Ohne Angabe:
-    vom Tag nach dem jüngsten geladenen Quartal bis gestern (New York). Jeder
-    Tag darf wiederholt werden. Ein Tag braucht mehrere Minuten, weil jede
-    Meldung einzeln abgerufen wird.
+    vom Tag nach dem jüngsten geladenen Quartal bis gestern (New York). Der
+    Starttag des Testlaufs gehört dazu, weil der Scan ihn erst ab der
+    Startuhrzeit sieht. Jeder Tag darf wiederholt werden. Jede Meldung wird
+    einzeln abgerufen: Für ein ganzes Quartal sind das mehrere Stunden.
+
+    Es gibt keinen Feiertagskalender. Ein Werktag ohne Tagesindex zwischen
+    geladenen Tagen wird genannt, aber nicht als Fehler gewertet.
     """
     from finance_ai.config import sec_user_agent
     from finance_ai.data import form4_backfill, sec_edgar
@@ -407,26 +411,47 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
         raise SystemExit(
             "Kein Quartal geladen. Erst `historie-laden`, oder den ersten Tag mit --von angeben."
         )
-    last = args.bis or now.astimezone(NEW_YORK).date() - timedelta(days=1)
+    today = now.astimezone(NEW_YORK).date()
+    last = args.bis or today - timedelta(days=1)
     if first > last:
         raise SystemExit(f"Der erste Tag {first} liegt nach dem letzten {last}.")
-    client = sec_edgar.EdgarClient(sec_user_agent())
+    try:
+        user_agent = sec_user_agent()
+    except RuntimeError as error:
+        raise SystemExit(f"Historie nicht nachgeladen: {error}") from error
+    client = sec_edgar.EdgarClient(user_agent, min_interval=form4_backfill.REQUEST_INTERVAL)
+    print(f"Lade {first} bis {last} ({(last - first).days + 1} Tage).", flush=True)
+
+    def repeat(entry) -> str:
+        return f"--von {entry.day} --bis {entry.day}"
+
     days = []
+    incomplete = []  # veröffentlichte Tage, denen Meldungen fehlen
     day = first
     while day <= last:
         try:
             result = form4_backfill.load_day(conn, client, day)
         except (OSError, sqlite3.Error) as error:
+            before = "".join(f" Vorher unvollständig: {repeat(entry)}." for entry in incomplete)
             raise SystemExit(
                 f"Abgebrochen am {day}: {error}. Was bis dahin geladen ist, bleibt. "
-                f"Fortsetzen mit --von {day}."
+                f"Fortsetzen mit --von {day}.{before}"
             ) from error
         days.append(result)
-        if result.published:
+        if result.published and not result.filings:
+            # An jedem Werktag gibt es Hunderte Form 4: Der Index ist unvollständig.
+            print(f"{day}: Tagesindex ohne Form-4-Meldung", flush=True)
+            incomplete.append(result)
+        elif result.published:
             skipped = f", {result.skipped} ausgelassen" if result.skipped else ""
             failed = f", {len(result.failed)} nicht geladen" if result.failed else ""
             print(f"{day}: {result.filings} Meldungen, {result.new} neue Trades{skipped}{failed}",
                   flush=True)
+            # Gleich nennen: Ein späterer Abbruch überspringt den Schlussbericht.
+            for reason in result.failed:
+                print(f"  {reason}", flush=True)
+            if result.failed:
+                incomplete.append(result)
         elif day.weekday() < 5:
             print(f"{day}: kein Tagesindex", flush=True)
         day += timedelta(days=1)
@@ -434,22 +459,35 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
     loaded = [entry for entry in days if entry.published]
     print(f"{len(loaded)} Tage, {sum(entry.filings for entry in loaded)} Meldungen, "
           f"{sum(entry.new for entry in loaded)} neue Trades.")
-    incomplete = [entry for entry in loaded if entry.failed]
     for entry in incomplete:
-        print(f"Nicht geladen am {entry.day} (wiederholen mit --von {entry.day} --bis {entry.day}):")
-        for reason in entry.failed:
-            print(f"  {reason}")
+        print(f"Unvollständig: {entry.day} (wiederholen mit {repeat(entry)})")
     # Tage ohne Index am Ende des Zeitraums: Ob Feiertag oder noch nicht
     # veröffentlicht, lässt sich erst sagen, wenn ein späterer Tag einen Index hat.
     waiting = []
-    for entry in reversed(days):
-        if entry.published:
-            break
+    while days and not days[-1].published:
+        entry = days.pop()
         if entry.day.weekday() < 5:
             waiting.append(entry.day)
     if waiting:
         print(f"Ab {waiting[-1]} gibt es keinen Tagesindex: Feiertag oder noch nicht "
               f"veröffentlicht. Später wiederholen mit --von {waiting[-1]}.")
+    gaps = [str(e.day) for e in days if not e.published and e.day.weekday() < 5]
+    if gaps:
+        print(f"Werktage ohne Tagesindex: {', '.join(gaps)}. Feiertage sind in Ordnung, "
+              "jeden anderen Tag einzeln wiederholen.")
+    if first.year < today.year:
+        print(f"Tage aus {first.year} zählen schon für die Einstufung. Signale, die vor "
+              "diesem Lauf entstanden sind, behalten ihr Tag.")
+    running = conn.execute(
+        "SELECT id, started_at FROM test_runs WHERE ended_at IS NULL "
+        "ORDER BY started_at DESC LIMIT 1"
+    ).fetchone()
+    if running:
+        start_day = storage.from_db_time(running[1]).astimezone(NEW_YORK).date()
+        if last < start_day:
+            print(f"Testlauf {running[0]} sieht seinen Starttag {start_day} erst ab der "
+                  f"Startuhrzeit. Bis dahin nachladen: --von {last + timedelta(days=1)} "
+                  f"--bis {start_day}.")
     return 1 if incomplete or waiting else 0
 
 

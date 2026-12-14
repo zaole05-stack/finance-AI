@@ -1,5 +1,6 @@
 """Tests: Nachladen der Insider-Historie aus einem Tagesindex (data/form4_backfill.py). Kein Netz."""
 
+import http.client
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -60,6 +61,13 @@ def broken_xml(accession):
     return text.replace("</ownershipDocument>", "")
 
 
+def left_out_trade():
+    """Die ALDX-Meldung mit einem Handelstag, den die Historie nicht annimmt."""
+    text = (FIXTURES / f"{ALDX}.txt").read_text(encoding="utf-8")
+    assert "<value>2026-11-20</value>" in text
+    return text.replace("<value>2026-11-20</value>", "<value>2206-11-20</value>")
+
+
 def test_day_from_the_index_fills_the_history():
     conn = storage.connect()
 
@@ -106,11 +114,12 @@ def test_day_without_index_is_not_published():
     "reply",
     [
         OSError("Zeitüberschreitung"),
+        http.client.IncompleteRead(b""),  # kein OSError
         None,  # 404
         "<SEC-DOCUMENT>ohne Annahmezeit und ohne XML",
         broken_xml(CBK),
     ],
-    ids=["netzfehler", "nicht gefunden", "kein XML", "kaputtes XML"],
+    ids=["netzfehler", "abgebrochene Antwort", "nicht gefunden", "kein XML", "kaputtes XML"],
 )
 def test_filing_that_cannot_be_loaded_is_named_and_the_rest_is_loaded(reply):
     conn = storage.connect()
@@ -133,6 +142,27 @@ def test_dead_network_stops_the_day_instead_of_trying_every_filing():
     assert len(client.filings_requested) == 3
 
 
+def test_broken_replies_in_a_row_stop_the_day_like_a_dead_network():
+    conn = storage.connect()
+    down = {a: http.client.IncompleteRead(b"") for a in (ALDX, CBK, LEE, NO_TICKER, DGICA)}
+
+    with pytest.raises(OSError, match="2 Abrufe in Folge gescheitert"):
+        form4_backfill.load_day(conn, Edgar(NOV_24, down), DAY, max_failures=2)
+
+
+def test_what_was_loaded_before_the_day_stopped_stays(tmp_path):
+    path = tmp_path / "finance_ai.sqlite"
+    conn = storage.connect(path)
+    # Reihenfolge im Index: NO_TICKER, ALDX, CBK, DGICA, LEE
+    down = {a: OSError("keine Verbindung") for a in (CBK, DGICA, LEE)}
+
+    with pytest.raises(OSError):
+        form4_backfill.load_day(conn, Edgar(NOV_24, down), DAY, max_failures=3)
+
+    other = storage.connect(path)
+    assert rows(other) == 2
+
+
 def test_scattered_network_failures_do_not_stop_the_day():
     conn = storage.connect()
     # Reihenfolge im Index: NO_TICKER, ALDX, CBK, DGICA, LEE
@@ -146,11 +176,8 @@ def test_scattered_network_failures_do_not_stop_the_day():
 
 def test_trades_the_history_leaves_out_are_counted():
     conn = storage.connect()
-    text = (FIXTURES / f"{ALDX}.txt").read_text(encoding="utf-8")
-    assert "<value>2026-11-20</value>" in text
-    client = Edgar(NOV_24, {ALDX: text.replace("<value>2026-11-20</value>", "<value>2206-11-20</value>")})
 
-    result = form4_backfill.load_day(conn, client, DAY)
+    result = form4_backfill.load_day(conn, Edgar(NOV_24, {ALDX: left_out_trade()}), DAY)
 
     assert (result.new, result.skipped, result.failed) == (7, 1, ())
 

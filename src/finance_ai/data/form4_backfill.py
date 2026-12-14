@@ -5,7 +5,8 @@ Quartalsende, der laufende Scan sieht Meldungen erst ab dem Teststart. Was
 dazwischen gemeldet wurde, fehlt in `insider_trades`. Ab dem 01.01. des
 Folgejahrs zählt dieses Jahr für die Einstufung (Beschlüsse 13 bis 15 in
 docs/BEREICH-A.md): Wer nur in den fehlenden Wochen handelte, wäre dann
-`unclassified` statt `routine` oder `opportunistic`.
+`unclassified`, und wessen gemeinsamer Monat in der Lücke liegt,
+`opportunistic` statt `routine`.
 
 `load_day` holt für einen Tag jede Form-4-Meldung aus dem Tagesindex und
 speichert ihre Käufe und Verkäufe mit denselben Regeln wie der laufende Scan
@@ -20,11 +21,19 @@ Eigenheiten:
 - Eine Meldung, die sich nicht abrufen oder nicht lesen lässt, wird genannt
   und übersprungen. Scheitern mehrere Abrufe in Folge am Netz, bricht der Tag
   ab, statt jede weitere Meldung einzeln mit Wiederholungen zu versuchen.
-- Ein Tag hat rund 600 bis 1000 Form-4-Meldungen, also ebenso viele Abrufe.
+- Jede Meldung ist ein Abruf. Im Quartalsdatensatz 2025q4 hatte ein Werktag
+  zwischen 185 und 1590 Form-4-Meldungen (Median 555), am Wochenende keine.
+  Ein veröffentlichter Index ganz ohne Form 4 ist deshalb verdächtig; das
+  beurteilt der Aufrufer (`DayLoad.filings == 0`).
+- Der Befehl ruft mit `REQUEST_INTERVAL` ab, weit unter der Grenze der SEC
+  von 10 Abrufen je Sekunde: Die Grenze gilt je Absender, und der stündliche
+  Lauf sowie die Latenzmessung rufen gleichzeitig ab. Die Dauer mit echten
+  Antwortzeiten ist nicht gemessen.
 """
 
 from __future__ import annotations
 
+import http.client
 import sqlite3
 from dataclasses import dataclass
 from datetime import date
@@ -40,6 +49,8 @@ from finance_ai.data.sec_edgar import (
 
 # So viele am Netz gescheiterte Abrufe in Folge beenden den Tag.
 MAX_FAILURES_IN_A_ROW = 5
+# Sekunden zwischen zwei Abrufen: höchstens 2 je Sekunde, wie `latency owners`.
+REQUEST_INTERVAL = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +79,8 @@ def load_day(
     for ref in refs:
         try:
             text = client.get(ref.txt_url)
-        except OSError as error:
+        # Eine mitten abgebrochene Antwort (IncompleteRead) ist kein OSError.
+        except (OSError, http.client.HTTPException) as error:
             in_a_row += 1
             if in_a_row >= max_failures:
                 raise OSError(
