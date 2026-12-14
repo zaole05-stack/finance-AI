@@ -1,6 +1,7 @@
 """Einstiegsbefehl für den Dauerbetrieb eines Testlaufs (Bereich A, M6).
 
     python -m finance_ai.betrieb historie-laden
+    python -m finance_ai.betrieb historie-nachladen
     python -m finance_ai.betrieb testlauf-anlegen --id insider-91d --name "…" --owner …
     python -m finance_ai.betrieb lauf --testlauf insider-91d
     python -m finance_ai.betrieb protokoll --testlauf insider-91d
@@ -41,7 +42,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -371,6 +372,87 @@ def _load_history(conn: sqlite3.Connection, args, now: datetime) -> int:
     return 1 if missing else 0
 
 
+def _day(text: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"Tag im Format JJJJ-MM-TT erwartet, nicht {text!r}"
+        ) from None
+
+
+def _after_last_quarter(conn: sqlite3.Connection) -> date | None:
+    """Erster Tag nach dem jüngsten geladenen Quartal."""
+    loaded = insider_history.loaded_quarters(conn)
+    if not loaded:
+        return None
+    year, quarter = max(tuple(int(part) for part in entry.split("q")) for entry in loaded)
+    return date(year + 1, 1, 1) if quarter == 4 else date(year, quarter * 3 + 1, 1)
+
+
+def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
+    """Lädt die Insider-Historie tageweise aus den Tagesindizes der SEC nach.
+
+    Gedacht für die Wochen zwischen dem letzten Quartalsdatensatz und dem
+    Teststart, die weder `historie-laden` noch der Scan abdecken. Ohne Angabe:
+    vom Tag nach dem jüngsten geladenen Quartal bis gestern (New York). Jeder
+    Tag darf wiederholt werden. Ein Tag braucht mehrere Minuten, weil jede
+    Meldung einzeln abgerufen wird.
+    """
+    from finance_ai.config import sec_user_agent
+    from finance_ai.data import form4_backfill, sec_edgar
+
+    first = args.von or _after_last_quarter(conn)
+    if first is None:
+        raise SystemExit(
+            "Kein Quartal geladen. Erst `historie-laden`, oder den ersten Tag mit --von angeben."
+        )
+    last = args.bis or now.astimezone(NEW_YORK).date() - timedelta(days=1)
+    if first > last:
+        raise SystemExit(f"Der erste Tag {first} liegt nach dem letzten {last}.")
+    client = sec_edgar.EdgarClient(sec_user_agent())
+    days = []
+    day = first
+    while day <= last:
+        try:
+            result = form4_backfill.load_day(conn, client, day)
+        except (OSError, sqlite3.Error) as error:
+            raise SystemExit(
+                f"Abgebrochen am {day}: {error}. Was bis dahin geladen ist, bleibt. "
+                f"Fortsetzen mit --von {day}."
+            ) from error
+        days.append(result)
+        if result.published:
+            skipped = f", {result.skipped} ausgelassen" if result.skipped else ""
+            failed = f", {len(result.failed)} nicht geladen" if result.failed else ""
+            print(f"{day}: {result.filings} Meldungen, {result.new} neue Trades{skipped}{failed}",
+                  flush=True)
+        elif day.weekday() < 5:
+            print(f"{day}: kein Tagesindex", flush=True)
+        day += timedelta(days=1)
+
+    loaded = [entry for entry in days if entry.published]
+    print(f"{len(loaded)} Tage, {sum(entry.filings for entry in loaded)} Meldungen, "
+          f"{sum(entry.new for entry in loaded)} neue Trades.")
+    incomplete = [entry for entry in loaded if entry.failed]
+    for entry in incomplete:
+        print(f"Nicht geladen am {entry.day} (wiederholen mit --von {entry.day} --bis {entry.day}):")
+        for reason in entry.failed:
+            print(f"  {reason}")
+    # Tage ohne Index am Ende des Zeitraums: Ob Feiertag oder noch nicht
+    # veröffentlicht, lässt sich erst sagen, wenn ein späterer Tag einen Index hat.
+    waiting = []
+    for entry in reversed(days):
+        if entry.published:
+            break
+        if entry.day.weekday() < 5:
+            waiting.append(entry.day)
+    if waiting:
+        print(f"Ab {waiting[-1]} gibt es keinen Tagesindex: Feiertag oder noch nicht "
+              f"veröffentlicht. Später wiederholen mit --von {waiting[-1]}.")
+    return 1 if incomplete or waiting else 0
+
+
 def _paths(args) -> tuple[Path, Path]:
     db = Path(args.db or os.environ.get("FINANCE_AI_DB", DEFAULT_DB))
     backups = args.backup_dir or os.environ.get("FINANCE_AI_BACKUP_DIR")
@@ -497,6 +579,12 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     history.add_argument("--bis", help="letztes Quartal (sonst: das letzte abgeschlossene)")
     history.add_argument("--daten", default=str(DEFAULT_RAW_DIR),
                          help="Ordner für die ZIP-Dateien der SEC")
+    backfill = sub.add_parser(
+        "historie-nachladen", help="Insider-Historie tageweise aus den Tagesindizes ergänzen"
+    )
+    backfill.add_argument("--von", type=_day,
+                          help="erster Tag, JJJJ-MM-TT (sonst: nach dem jüngsten geladenen Quartal)")
+    backfill.add_argument("--bis", type=_day, help="letzter Tag (sonst: gestern in New York)")
     args = parser.parse_args(argv)
 
     import finance_ai.config  # noqa: F401  lädt die .env, auch FINANCE_AI_BACKUP_DIR
@@ -510,6 +598,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     try:
         if args.command == "historie-laden":
             return _load_history(conn, args, clock())
+        if args.command == "historie-nachladen":
+            return _backfill_history(conn, args, clock())
         if args.command == "testlauf-anlegen":
             return _create(conn, args, clock())
         if args.command == "lauf":
