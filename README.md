@@ -105,16 +105,22 @@ Quartalsdatensätzen der SEC laden (für die Nebenauswertung nach Insider-Typ,
 Ab Januar 2027 mit `--to 2026q4` wiederholen, sobald die SEC das Quartal
 veröffentlicht. Bis dahin stehen Käufe aus 2027 im Bericht unter „Daten fehlen“.
 
-Nach vier Wochen, schreibt `docs/LATENZ-MESSUNG.md`:
+Ab dem 06.01.2027 (Messzeitraum 07.12.2026 bis 05.01.2027), schreibt
+`docs/LATENZ-MESSUNG.md`. Vorher bricht `report` ab: kein früher Blick.
 
 ```powershell
 .venv\Scripts\python -m finance_ai.latency report
 ```
+
+Lautet das Urteil „Offen“, läuft die Messung weiter bis zum 03.02.2027. Ab dem
+04.02.2027 dann `report --verlaengert`.
 
 Rechner und Netz müssen während `poll` durchlaufen, Energiesparmodus aus.
 `poll` prüft beim Start die Uhr gegen die SEC und bricht ab, wenn sie mehr als
 2 s abweicht (vorher `w32tm /resync` als Administrator hilft). Zwei Threads
 fragen versetzt ab, zusammen alle 0,5 s; hängende Abrufe brechen nach 2 s ab. Die Daten liegen in `data/latency.sqlite` (nicht committet).
 Der Bericht zeigt je Tag die Fehlerquote der Abrufe und markiert gestörte Tage
-(über 5 % Fehler oder über 5 min blind). Das Urteil zählt trotzdem alle Tage;
+(über 5 min blind; die Fehlerquote zählt nicht, die SEC liefert den Feed oft
+erst nach Sekunden). Blind zählt nur in der Handelszeit, dort aber jede Lücke:
+später Start, Absturz, Neustart, ein Tag ganz ohne Lauf. Das Urteil zählt trotzdem alle Tage;
 das Urteil ohne gestörte Tage ist nur eine Nebenangabe.
