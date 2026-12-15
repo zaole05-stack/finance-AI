@@ -8,13 +8,37 @@ sie nach, sobald der Laptop wieder an ist.
 
 1. `.env` aus `.env.example` anlegen: `SEC_USER_AGENT` und `FINANCE_AI_BACKUP_DIR`.
    Das Backup-Ziel ist ein OneDrive-Ordner, die Datenbank selbst bleibt in `data/`.
-2. Regeln im Dashboard prüfen. Mit dem Anlegen werden sie eingefroren, zusammen
+2. Insider-Historie laden, erst die Quartale, dann die Tage seit dem letzten
+   Quartal (für die Einstufung Routine/Opportunist, Beschluss 15):
+
+   ```
+   python -m finance_ai.betrieb historie-laden
+   python -m finance_ai.betrieb historie-nachladen
+   ```
+
+3. Prüfen, ob alles stimmt:
+
+   ```
+   python -m finance_ai.betrieb startklar
+   ```
+
+   Jede Zeile beginnt mit `OK`, `WARNUNG` oder `FEHLT`. Bei `FEHLT` endet der
+   Befehl mit Exit-Code 1, und der Testlauf wird noch nicht angelegt. Geprüft
+   werden `SEC_USER_AGENT`, dass die Datenbank nicht in OneDrive liegt, dass
+   `FINANCE_AI_BACKUP_DIR` gesetzt ist und die jüngste Kopie sich zurückspielen
+   lässt, ob die Insider-Historie für dieses Jahr Lücken hat und was fürs
+   nächste Jahr noch fehlt, und bei laufenden Testläufen, ob die Regeln im
+   Code noch dem eingefrorenen Stand entsprechen.
+4. Regeln im Dashboard prüfen. Mit dem Anlegen werden sie eingefroren, zusammen
    mit den Regeln im Code (`decision/regelwerk.py`).
-3. Testlauf anlegen:
+5. Testlauf anlegen:
 
    ```
    python -m finance_ai.betrieb testlauf-anlegen --id insider-91d --name "Insider, 91 Tage" --owner zaole05-stack
    ```
+
+6. Nach dem ersten `lauf` noch einmal `startklar`: Erst dann gibt es eine
+   Kopie, die sich probeweise zurückspielen lässt (Offen 8).
 
 ## Aufgabenplanung
 
@@ -37,7 +61,10 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
 
 1. Tägliches Backup, falls fällig.
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Für Lücken über
-   einen Tag kommen die Tagesindizes der SEC dazu.
+   einen Tag kommen die Tagesindizes der SEC dazu. Fehlen Tage in der
+   Insider-Historie, wartet der Scan, und das Protokoll nennt die Tage und den
+   Befehl zum Nachladen. Im Dezember sagt der Lauf, was vor dem 01.01. noch
+   nachzuladen ist.
 3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände und den ETF.
 4. Entscheidung mit den eingefrorenen Regeln, zum Zeitpunkt „jetzt“.
 5. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
@@ -89,11 +116,8 @@ Windows-Aufgabenplanung muss A selbst abschalten.
 
 ## Bekannte Lücken
 
-- Routine-Ausschluss wirkt noch nicht: Kein Signal bekommt einen Tag zum
-  Handelsmuster, und `insider_trades` ist leer. Es fehlen ein Befehl zum
-  Vorab-Laden der Historie (A), die Owner-CIK in `data/form4.py` (B) und die
-  Einstufung im Lauf (BEREICH-A.md, Offen 10). Bis dahin lässt der Tag-Filter
-  alle Signale durch, und das Kontroll-Portfolio bleibt leer.
+- Feiertage kennt die Prüfung der Insider-Historie nicht. Ein Werktag ohne
+  Tagesindex zählt erst als geladen, wenn ein späterer Tag veröffentlicht ist.
 - Die Auswertung rechnet noch alle Portfolios eines Testlaufs gleich. Dass das
   Kontroll-Portfolio nicht fürs Urteil zählt, steht in `run_portfolios`, wird
   aber noch nicht gelesen (B).
