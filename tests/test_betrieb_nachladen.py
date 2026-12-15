@@ -10,7 +10,9 @@ from test_insider import ALDX, CBK, DGICA, LEE, NO_TICKER
 
 from finance_ai import betrieb
 from finance_ai.core import storage
-from finance_ai.core.insider_history import mark_quarter_loaded
+from datetime import date
+
+from finance_ai.core.insider_history import loaded_days, mark_quarter_loaded
 from finance_ai.core.settings import Settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, end_test_run
 from finance_ai.data import form4_backfill, sec_edgar
@@ -311,3 +313,51 @@ def test_cli_is_quiet_about_a_test_that_has_ended(cli, capsys):
     cli(Edgar(NOV_24), "--von", "2026-11-24", "--bis", "2026-11-24")
 
     assert "Testlauf" not in capsys.readouterr().out
+
+
+def days_in(path):
+    conn = storage.connect(path)
+    try:
+        return loaded_days(conn)
+    finally:
+        conn.close()
+
+
+def test_cli_records_complete_days_and_holidays_before_a_loaded_day(cli):
+    """Nur so kann der Lauf später prüfen, ob die Lücke geschlossen ist."""
+    friday = NOV_24 | {"form.20261127.idx": NOV_24["form.20261124.idx"]}
+
+    cli(Edgar(friday), "--von", "2026-11-24", "--bis", "2026-11-30")
+
+    # 25. und 26.11. ohne Index vor einem Tag mit Index: Feiertag. 28./29.: Wochenende.
+    # 30.11. ohne Index am Ende: vielleicht noch nicht veröffentlicht.
+    assert days_in(cli.path) == {date(2026, 11, d) for d in (24, 25, 26, 27)}
+
+
+def test_cli_does_not_record_a_day_with_filings_it_could_not_load(cli):
+    client = Edgar(NOV_24, {CBK: OSError("Zeitüberschreitung")})
+
+    cli(client, "--von", "2026-11-24", "--bis", "2026-11-24")
+
+    assert days_in(cli.path) == set()
+
+
+def test_cli_does_not_record_an_index_without_any_form_4(cli):
+    cli(Edgar({"form.20261124.idx": ""}), "--von", "2026-11-24", "--bis", "2026-11-24")
+
+    assert days_in(cli.path) == set()
+
+
+def test_cli_records_the_days_before_it_stops(cli):
+    dead = [f"0000000001-26-00000{n}" for n in range(5)]
+    indexes = NOV_24 | {
+        "form.20261125.idx": "".join(
+            f"4   Example Owner   1   20261125   edgar/data/1/{a}.txt\n" for a in dead
+        )
+    }
+
+    with pytest.raises(SystemExit):
+        cli(Edgar(indexes, {a: OSError("keine Verbindung") for a in dead}),
+            "--von", "2026-11-24", "--bis", "2026-11-25")
+
+    assert days_in(cli.path) == {date(2026, 11, 24)}

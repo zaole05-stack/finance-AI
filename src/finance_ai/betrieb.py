@@ -21,7 +21,9 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
    Signale werden nicht doppelt angelegt. Jedes Signal bekommt dabei aus der
    Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
    oder `unclassified` (Beschluss 15). Die Käufe und Verkäufe jeder gescannten
-   Meldung kommen in diese Tabelle (Beschluss 14);
+   Meldung kommen in diese Tabelle (Beschluss 14). Fehlen der Tabelle Werktage,
+   die die Einstufung braucht, wartet der Scan, bis sie mit `historie-laden`
+   oder `historie-nachladen` geladen sind;
 3. Stundenkurse für offene Signale, Bestände und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
@@ -427,6 +429,7 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
 
     days = []
     incomplete = []  # veröffentlichte Tage, denen Meldungen fehlen
+    no_index = []  # Werktage ohne Index: Feiertag, sobald ein späterer Tag einen hat
     day = first
     while day <= last:
         try:
@@ -438,6 +441,14 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
                 f"Fortsetzen mit --von {day}.{before}"
             ) from error
         days.append(result)
+        if result.published:
+            for holiday in no_index:
+                insider_history.mark_day_loaded(conn, holiday, filings=0, trades=0, at=now)
+            no_index.clear()
+        if result.published and result.filings and not result.failed:
+            insider_history.mark_day_loaded(
+                conn, day, filings=result.filings, trades=result.new, at=now
+            )
         if result.published and not result.filings:
             # An jedem Werktag gibt es Hunderte Form 4: Der Index ist unvollständig.
             print(f"{day}: Tagesindex ohne Form-4-Meldung", flush=True)
@@ -454,6 +465,7 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
                 incomplete.append(result)
         elif day.weekday() < 5:
             print(f"{day}: kein Tagesindex", flush=True)
+            no_index.append(day)
         day += timedelta(days=1)
 
     loaded = [entry for entry in days if entry.published]
@@ -518,6 +530,67 @@ def _create(conn: sqlite3.Connection, args, now: datetime) -> int:
     return 0
 
 
+class IncompleteHistoryError(RuntimeError):
+    """Der Insider-Historie fehlen Tage, die die Einstufung braucht."""
+
+
+def day_ranges(days: Sequence[date]) -> str:
+    """Fasst Werktage zu Spannen zusammen, ein Wochenende unterbricht sie nicht."""
+    spans: list[list[date]] = []
+    for day in days:
+        if spans and _next_weekday(spans[-1][1]) == day:
+            spans[-1][1] = day
+        else:
+            spans.append([day, day])
+    return ", ".join(f"{a}" if a == b else f"{a} bis {b}" for a, b in spans)
+
+
+def _next_weekday(day: date) -> date:
+    day += timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
+
+
+def history_checked(conn: sqlite3.Connection, run: TestRun, scan: Scan) -> Scan:
+    """Scannt erst, wenn die Insider-Historie für die Einstufung vollständig ist.
+
+    Ein gespeichertes Signal behält seinen Tag. Fehlen der Historie Tage, wäre
+    ein Routinekäufer für immer `unclassified` und käme ins Hauptportfolio.
+    Deshalb wartet der Scan, bis die Lücke geladen ist; der Lauf meldet den
+    Fehler, und der nächste Lauf scannt ab derselben Stelle (Beschluss 14).
+    Geprüft werden alle Jahre, aus denen der Scan Signale liefern kann.
+    """
+    start_day = run.started_at.astimezone(NEW_YORK).date()
+
+    def checked(since: datetime, now: datetime) -> list[Signal]:
+        first = since.astimezone(NEW_YORK).year
+        for year in range(first, now.astimezone(NEW_YORK).year + 1):
+            gaps = insider_history.missing_days(conn, year, until=start_day)
+            if gaps:
+                raise IncompleteHistoryError(
+                    f"Insider-Historie für Einstufungen im Jahr {year} unvollständig, es fehlen "
+                    f"{day_ranges(gaps)}. Ganze Quartale mit `historie-laden`, einzelne Tage "
+                    "mit `historie-nachladen --von … --bis …` nachladen. "
+                    "Bis dahin wartet der Scan."
+                )
+        return scan(since, now)
+
+    return checked
+
+
+def next_year_gaps(conn: sqlite3.Connection, run: TestRun, now: datetime) -> str | None:
+    """Was vor dem 01.01. noch nachzuladen ist, damit der Scan dann nicht wartet."""
+    today = now.astimezone(NEW_YORK).date()
+    start_day = run.started_at.astimezone(NEW_YORK).date()
+    gaps = [day for day in insider_history.missing_days(conn, today.year + 1, until=start_day)
+            if day < today]
+    if not gaps:
+        return None
+    return (f"Vor dem 01.01.{today.year + 1} nachladen, sonst wartet dann der Scan: "
+            f"{day_ranges(gaps)}.")
+
+
 def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
     from finance_ai.config import sec_user_agent
     from finance_ai.data.sec_edgar import EdgarClient
@@ -526,11 +599,16 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
     run = _require_run(conn, args.testlauf)
     result = run_once(
         conn, run,
-        edgar_scan(EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn)),
+        history_checked(conn, run, edgar_scan(
+            EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
+        )),
         CachedPriceSource(conn),
         yahoo_market_cap, backup_dir,
     )
     print(_line(result))
+    later = next_year_gaps(conn, run, result.started_at)
+    if later:
+        print(later)
     return 0 if result.ok else 1
 
 
