@@ -1,5 +1,6 @@
 """Einstiegsbefehl für den Dauerbetrieb eines Testlaufs (Bereich A, M6).
 
+    python -m finance_ai.betrieb startklar
     python -m finance_ai.betrieb historie-laden
     python -m finance_ai.betrieb historie-nachladen
     python -m finance_ai.betrieb testlauf-anlegen --id insider-91d --name "…" --owner …
@@ -65,6 +66,7 @@ from finance_ai.core.testrun import (
     default_portfolios,
     end_test_run,
     get_test_run,
+    list_test_runs,
 )
 from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
@@ -655,6 +657,110 @@ def _check_backup(backup_dir: Path) -> int:
     return 0
 
 
+def _restore_problem(path: Path) -> str | None:
+    """Spielt eine Kopie in einen Wegwerf-Ordner zurück. None: Sie ist brauchbar."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "restore.sqlite"
+        try:
+            restore(path, target)
+            storage.connect(target).close()  # Auch dieses Programm muss sie öffnen können.
+        except (BackupError, storage.SchemaTooNewError, sqlite3.Error) as error:
+            return str(error)
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Check:
+    status: str  # "OK", "WARNUNG" oder "FEHLT"
+    name: str
+    text: str
+
+
+def readiness(
+    conn: sqlite3.Connection, db: Path, backup_dir: Path, backup_chosen: bool, now: datetime
+) -> list[Check]:
+    """Was vor dem Start eines Testlaufs stimmen muss (BETRIEB.md, „Vor dem Start“).
+
+    FEHLT verhindert einen verlässlichen Testlauf. WARNUNG ist heute noch kein
+    Fehler, wird aber einer, wenn niemand handelt.
+    """
+    from finance_ai.config import MissingSetting, sec_user_agent
+    from finance_ai.decision.regelwerk import changed_rules, code_rules
+
+    checks: list[Check] = []
+    try:
+        sec_user_agent()
+        checks.append(Check("OK", "SEC_USER_AGENT", "gesetzt"))
+    except MissingSetting as error:
+        checks.append(Check("FEHLT", "SEC_USER_AGENT", str(error)))
+
+    if any("onedrive" in part.lower() for part in db.resolve().parts):
+        checks.append(Check("FEHLT", "Datenbank", f"{db} liegt in OneDrive: Sperrfehler und "
+                            "Konfliktkopien (Beschluss 8). Nur das Backup gehört dorthin."))
+    else:
+        checks.append(Check("OK", "Datenbank", str(db)))
+
+    if not backup_chosen:
+        checks.append(Check("FEHLT", "Backup-Ordner", "FINANCE_AI_BACKUP_DIR ist nicht gesetzt. "
+                            "Die Kopie läge sonst auf demselben Laptop (Beschluss 8: OneDrive)."))
+    elif not backup_dir.is_dir():
+        checks.append(Check("FEHLT", "Backup-Ordner", f"{backup_dir} gibt es nicht."))
+    else:
+        checks.append(Check("OK", "Backup-Ordner", str(backup_dir)))
+        latest = latest_backup(backup_dir)
+        if latest is None:
+            checks.append(Check("WARNUNG", "Backup zurückspielen", "noch keine Kopie. Der erste "
+                                "`lauf` legt eine an, danach `backup-pruefen` (Offen 8)."))
+        elif problem := _restore_problem(latest):
+            checks.append(Check("FEHLT", "Backup zurückspielen", f"{latest.name}: {problem}"))
+        else:
+            checks.append(Check("OK", "Backup zurückspielen", f"{latest.name} lässt sich "
+                                "zurückspielen"))
+
+    today = now.astimezone(NEW_YORK).date()
+    gaps = insider_history.missing_days(conn, today.year)
+    name = f"Insider-Historie {today.year}"
+    if gaps:
+        checks.append(Check("FEHLT", name, f"Es fehlen {day_ranges(gaps)}. Ganze Quartale mit "
+                            "`historie-laden`, einzelne Tage mit `historie-nachladen`."))
+    else:
+        checks.append(Check("OK", name, "vollständig für Einstufungen in diesem Jahr"))
+    # Den Tagesindex von heute gibt es erst morgen; ab morgen liefert ihn der Scan.
+    later = [day for day in insider_history.missing_days(conn, today.year + 1, until=today)
+             if day < today]
+    name = f"Insider-Historie {today.year + 1}"
+    if later:
+        checks.append(Check("WARNUNG", name, f"Vor dem 01.01. nachladen, sonst wartet dann der "
+                            f"Scan: {day_ranges(later)} (`historie-nachladen`)."))
+    else:
+        checks.append(Check("OK", name, "bis gestern vollständig"))
+
+    current = code_rules()
+    for run in list_test_runs(conn):
+        if run.is_ended:
+            continue
+        changed = changed_rules(json.loads(run.code_rules), current)
+        if changed:
+            checks.append(Check("FEHLT", f"Testlauf {run.id}", "Regeln im Code geändert: "
+                                f"{', '.join(changed)}. Der Lauf entscheidet so nicht."))
+        else:
+            checks.append(Check("OK", f"Testlauf {run.id}", "Regeln im Code unverändert"))
+    return checks
+
+
+def _ready(conn: sqlite3.Connection, args, db: Path, backup_dir: Path, now: datetime) -> int:
+    chosen = bool(args.backup_dir or os.environ.get("FINANCE_AI_BACKUP_DIR"))
+    checks = readiness(conn, db, backup_dir, chosen, now)
+    for check in checks:
+        print(f"{check.status:<7} {check.name}: {check.text}")
+    if any(check.status == "FEHLT" for check in checks):
+        print("Nicht startklar.")
+        return 1
+    print("Startklar." if all(c.status == "OK" for c in checks)
+          else "Startklar, aber die Warnungen oben beachten.")
+    return 0
+
+
 def _line(r: OperationRun) -> str:
     scan = "Scan fehlgeschlagen" if r.scan_until is None else f"{r.new_signals} neue Signale"
     parts = [f"{r.started_at:%Y-%m-%d %H:%M} UTC", scan, f"{r.orders} Orders"]
@@ -690,6 +796,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     end.add_argument("--testlauf", required=True)
     end.add_argument("--bestaetigen", action="store_true")
     sub.add_parser("backup-pruefen", help="Jüngste Kopie probeweise zurückspielen")
+    sub.add_parser("startklar", help="Vor dem Start prüfen: Backup, Historie, Regeln")
     history = sub.add_parser("historie-laden", help="Insider-Historie für den Routine-Filter laden")
     history.add_argument("--von", help="erstes Quartal, z. B. 2023q1 (sonst: drei Vorjahre)")
     history.add_argument("--bis", help="letztes Quartal (sonst: das letzte abgeschlossene)")
@@ -712,6 +819,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
     try:
+        if args.command == "startklar":
+            return _ready(conn, args, db, backup_dir, clock())
         if args.command == "historie-laden":
             return _load_history(conn, args, clock())
         if args.command == "historie-nachladen":
