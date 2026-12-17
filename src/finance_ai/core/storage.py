@@ -269,11 +269,36 @@ BEGIN
 END;
 """
 
+# Welche Quartalsdatensätze der SEC in `insider_trades` vollständig geladen sind
+# (core/insider_history.py, Beschluss 14). Fehlt ein Quartal, ist die Einstufung
+# als Routine oder opportunistisch nicht verlässlich.
+_INSIDER_HISTORY_QUARTERS_V8 = """
+CREATE TABLE insider_history_quarters (
+    quarter   TEXT PRIMARY KEY CHECK (quarter GLOB '[0-9][0-9][0-9][0-9]q[1-4]'),
+    loaded_at TEXT NOT NULL,
+    trades    INTEGER NOT NULL CHECK (trades >= 0)
+);
+"""
+
+# Welche Tage aus den Tagesindizes der SEC vollständig in `insider_trades`
+# stehen (`betrieb historie-nachladen`). Sie schließen die Lücke zwischen dem
+# letzten Quartalsdatensatz und dem Teststart. `filings = 0`: kein Tagesindex,
+# obwohl ein späterer Tag einen hat (Feiertag).
+_INSIDER_HISTORY_DAYS_V9 = """
+CREATE TABLE insider_history_days (
+    day       TEXT PRIMARY KEY
+              CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    loaded_at TEXT NOT NULL,
+    filings   INTEGER NOT NULL CHECK (filings >= 0),
+    trades    INTEGER NOT NULL CHECK (trades >= 0)  -- neu gespeicherte Trades
+);
+"""
+
 # Erkannte Anpassungen der Kursreihe, vor allem Splits
 # (paper_trading/market_data.py, Lückenanalyse Befund 4). `factor` ist neuer
 # durch alter Kurs. Ab `effective_from` sah ein Lauf Kurse in neuer Größe,
 # Orders von davor rechnen in alten Stück.
-_PRICE_ADJUSTMENTS_V8 = """
+_PRICE_ADJUSTMENTS_V10 = """
 CREATE TABLE price_adjustments (
     ticker      TEXT NOT NULL,
     effective_from TEXT NOT NULL,
@@ -284,7 +309,8 @@ CREATE TABLE price_adjustments (
 
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
-    _OPERATION_RUNS_V6, _BUG_FIXES_V7, _PRICE_ADJUSTMENTS_V8,
+    _OPERATION_RUNS_V6, _BUG_FIXES_V7, _INSIDER_HISTORY_QUARTERS_V8,
+    _INSIDER_HISTORY_DAYS_V9, _PRICE_ADJUSTMENTS_V10,
 )
 
 
