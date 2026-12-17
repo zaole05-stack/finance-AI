@@ -17,7 +17,9 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 
 1. tägliches Backup, falls fällig (Beschluss 8);
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Gespeicherte
-   Signale werden nicht doppelt angelegt;
+   Signale werden nicht doppelt angelegt. Jedes Signal bekommt dabei aus der
+   Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
+   oder `unclassified` (Beschluss 15);
 3. Stundenkurse für offene Signale, Bestände und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
@@ -41,7 +43,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from finance_ai.core import storage
+from finance_ai.core import insider_history, storage
 from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
 from finance_ai.core.bugfixes import BugFix, list_bugfixes, save_bugfix
 from finance_ai.core.insider_history import (
@@ -62,6 +64,7 @@ from finance_ai.core.testrun import (
 from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
+from finance_ai.experts.insider import Classify
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
 if TYPE_CHECKING:
@@ -217,21 +220,39 @@ def list_operation_runs(conn: sqlite3.Connection, run_id: str, limit: int = 20) 
 # --- Anbindung an SEC und Yahoo ------------------------------------------------------
 
 
-def edgar_scan(client) -> Scan:
+def history_classifier(conn: sqlite3.Connection) -> Classify:
+    """Stuft Insider aus der Tabelle `insider_trades` dieser Datenbank ein (Beschluss 15).
+
+    Der Experte bleibt ohne Datenbank und bekommt diese Funktion gereicht.
+    Stand der Einstufung ist der 01.01. des Signaljahrs: Was der laufende Scan
+    im selben Jahr sieht, ändert sie nicht.
+    """
+
+    def classify(owner_cik: str, issuer_cik: str, at: datetime) -> str:
+        return insider_history.classify_owner(conn, owner_cik, issuer_cik, at)
+
+    return classify
+
+
+def edgar_scan(client, classify: Classify | None = None) -> Scan:
     """Atom-Feed für die letzten Stunden, Tagesindizes für längere Lücken.
 
     Der Feed reicht nur einige hundert Meldungen zurück. War der Laptop länger
     aus, holen die Tagesindizes die Tage seit `since` nach. Doppelte Signale
     sind unschädlich.
+
+    Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
+    die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
+    wiederholt: Ein gespeichertes Signal bekäme den Tag nie mehr.
     """
     from finance_ai.experts.insider import scan_day, scan_recent
 
     def scan(since: datetime, now: datetime) -> list[Signal]:
-        signals = scan_recent(client, since)
+        signals = scan_recent(client, since, classify=classify)
         if now - since > timedelta(days=1):
             day = since.date()
             while day < now.date():
-                signals += scan_day(client, day)
+                signals += scan_day(client, day, classify=classify)
                 day += timedelta(days=1)
         return signals
 
@@ -335,7 +356,8 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
 
     run = _require_run(conn, args.testlauf)
     result = run_once(
-        conn, run, edgar_scan(EdgarClient(sec_user_agent())), CachedPriceSource(conn),
+        conn, run, edgar_scan(EdgarClient(sec_user_agent()), history_classifier(conn)),
+        CachedPriceSource(conn),
         yahoo_market_cap, backup_dir,
     )
     print(_line(result))

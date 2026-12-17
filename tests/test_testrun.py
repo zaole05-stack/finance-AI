@@ -252,6 +252,13 @@ def test_code_rules_name_the_routine_rule():
     assert routine["Quelle"].startswith("Cohen, Malloy & Pomorski 2012")
 
 
+def test_code_rules_name_who_is_classified():
+    """Welche Person einer Meldung eingestuft wird, entscheidet über den Tag des Signals."""
+    routine = code_rules()["Routine"]
+    assert routine["Person"] == "erster Officer oder Director der Meldung"
+    assert routine["Ohne lesbare CIK von Person oder Emittent"] == "unclassified"
+
+
 def test_fingerprint_ignores_key_order():
     rules = code_rules()
     reordered = dict(reversed(list(rules.items())))
