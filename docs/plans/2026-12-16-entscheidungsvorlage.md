@@ -11,7 +11,7 @@ System zum ersten Mal selbst Orders auf.
 Seit dem 29.11. kommen alle Commits von A. Im Dezember gab es keinen Review und
 einen einzigen Kommentar in einem PR, ebenfalls von A. Am Code liegt es nicht, dass der Pilot
 noch nicht starten kann. Es fehlen Entscheidungen, und es fehlen Reviews: Regel 3
-verlangt eine zweite Person, und 17 PRs warten.
+verlangt eine zweite Person, und 11 PRs warten (Stand 18.12.).
 
 Alle offenen Fragen stehen hier an einer Stelle. Zu jeder gibt es einen Vorschlag
 und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
@@ -44,7 +44,7 @@ und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
 | **E9** | Fenster-Regel im Backtest-Urteil | `vor-etf` | B | 15.01. |
 | **E10** | Abrechnung wenig gehandelter Werte im Backtest | B macht einen Vorschlag mit Quelle | B | 15.01. |
 | **E11** | Vergleichs-ETF | IWM | alle | 15.01. |
-| **E12** | Reviews der offenen PRs | B prüft #49, #51, #53, #54 und #45 | B | 15.01. |
+| **E12** | Reviews der offenen PRs | B prüft #44, #55, #58 und #45, bestätigt Entscheidung 6 aus #54 | B | 15.01. |
 | **E13** | Auswertung der Beobachtungs-Portfolios und Testläufe im Dashboard | bis nach dem Piloten verschieben | B | 15.01. |
 
 Die Punkte E3 bis E11 gehören zum Regelwerk. Es wird eingefroren, bevor der
@@ -217,18 +217,22 @@ Regel gilt dann in Backtest und Betrieb gleich.
 
 ### E12 – Reviews
 
-17 PRs sind offen, alle von A. Vorschlag für B, in dieser Reihenfolge:
+Stand 18.12.: 11 PRs sind offen, alle von A. #49, #51, #53 und #54 sind
+gemergt. Vorschlag für B, in dieser Reihenfolge:
 
-1. #49: Form 4 liest die CIK des Insiders. Die Datei gehört laut CODEOWNERS
-   B.
-2. #51, #53, #54: Der Lauf stuft ein, ergänzt die Historie und lädt Tage nach.
-   Damit ist auch Offen 10 entschieden („wer stuft ein“): der Lauf, nicht der
-   Experte. Dazu kommt Entscheidung 6 aus #54: Bei Lücken in der Historie
-   wartet der Scan.
-3. #45: Lückenanalyse.
+1. Entscheidung 6 aus #54 nachträglich bestätigen: Bei Lücken in der Historie
+   wartet der Scan. Damit ist auch Offen 10 entschieden („wer stuft ein“): der
+   Lauf, nicht der Experte.
+2. #55 und #58: Der Scan füllt die Lücke vor dem Feed aus den Tagesindizes und
+   meldet gescheiterte Abrufe. Beide ändern `experts/insider.py` und
+   `data/sec_edgar.py`, die laut CODEOWNERS B gehören.
+3. #44: Kursspeicher, `daily_prices.py` gehört A und B gemeinsam.
+4. #45: Lückenanalyse.
 
-Die übrigen PRs (#39, #43, #44, #46 bis #48, #55 bis #59) kann jede zweite
-Person prüfen. #40 hat einen Konflikt, den A löst.
+Die übrigen PRs (#39, #40, #43, #47, #48, #57) kann jede zweite Person prüfen.
+#43 steckt ganz in #47. Damit beim Mergen möglichst wenig nachzuarbeiten ist:
+#39, #44, #40, #43, #47, #55, #58, #57, #48. #57 und #48 berühren dieselben
+Stellen in `betrieb.py` wie die PRs davor, A passt sie dann an.
 
 ### E13 – Auswertung und Dashboard
 
