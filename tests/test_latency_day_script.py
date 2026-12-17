@@ -6,6 +6,7 @@ Das Tagesskript läuft gegen ein Ersatz-Python (eine .cmd-Datei), nie gegen die 
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -39,33 +40,64 @@ def run_once(run_dir: Path, fake_cmd: str, seconds: int, retry: int) -> tuple[in
         capture_output=True, timeout=seconds + 120,
     )
     log = "".join(p.read_text(encoding="utf-8-sig") for p in logs.glob("latency-*.log"))
-    start = re.search(r"^(\d\d):(\d\d):(\d\d) ET  Start", log, re.MULTILINE)
+    start = log_times(log, "Start")
     assert start, log
-    h, m, s = map(int, start.groups())
-    available = (until.hour * 3600 + until.minute * 60 + until.second) - (h * 3600 + m * 60 + s)
+    available = _seconds(until.strftime("%H:%M:%S")) - start[0]
     return done.returncode, log, available
 
 
-def run_day(tmp_path: Path, fake_cmd, seconds: int, need: int, retry: int = 1) -> tuple[int, str]:
+def _seconds(hms: str) -> int:
+    h, m, s = map(int, hms.split(":"))
+    return h * 3600 + m * 60 + s
+
+
+def log_times(log: str, text: str) -> list[int]:
+    """Uhrzeiten (Sekunden seit Mitternacht ET) der Protokollzeilen, die mit `text` beginnen."""
+    pattern = rf"^(\d\d:\d\d:\d\d) ET  {re.escape(text)}"
+    return [_seconds(t) for t in re.findall(pattern, log, re.MULTILINE)]
+
+
+def run_day(
+    tmp_path: Path,
+    fake_cmd: str | Callable[[int], str],
+    seconds: int,
+    need: int | Callable[[str], int],
+    retry: int = 1,
+) -> tuple[int, str]:
     """Wie run_once, aber mit genug Zeit nach dem Start: Blieben weniger als `need` Sekunden
-    bis `--until`, weil PowerShell langsam startete, folgt ein Lauf mit entsprechend
-    größerem Puffer. `fake_cmd` darf von `seconds` abhängen (Aufruf mit dem Puffer)."""
+    bis `--until`, folgt ein Lauf mit entsprechend größerem Puffer. `need` darf vom Protokoll
+    des Laufs abhängen (etwa von der gemessenen Dauer eines Versuchs), `fake_cmd` von
+    `seconds` (Aufruf mit dem Puffer)."""
     for n in range(3):
         cmd = fake_cmd(seconds) if callable(fake_cmd) else fake_cmd
         code, log, available = run_once(tmp_path / f"run{n}", cmd, seconds, retry)
-        if available >= need:
+        wanted = need(log) if callable(need) else need
+        if available >= wanted:
             return code, log
-        seconds += need - available + 5  # Startzeit dieses Laufs nachholen, plus Luft
-    pytest.fail(f"PowerShell startete dreimal zu langsam, zuletzt {available} s Restzeit:\n{log}")
+        seconds += wanted - available + 5  # fehlende Zeit dieses Laufs nachholen, plus Luft
+    pytest.fail(
+        f"Dreimal zu wenig Zeit nach dem Start: {available} s statt {wanted} s. Ursache kann "
+        f"ein langsamer Start von PowerShell oder ein langsamer Versuch (w32tm) sein:\n{log}"
+    )
 
 
 @windows_only
 def test_day_keeps_restarting_poll_until_end(tmp_path):
     """Ein früh scheiternder poll wird bis --until neu gestartet, nicht nach 5 Versuchen aufgegeben."""
-    # Ein Versuch dauert etwa 2 s (w32tm, cmd, 1 s Pause). 18 s nach dem Start lassen Luft
-    # über 5 Versuche, auch wenn w32tm ohne Netz länger braucht.
-    code, log = run_day(tmp_path, "@echo fake %*\r\n@exit /b 1\r\n", seconds=20, need=18)
+    # Ein Versuch dauert lokal etwa 2 s, auf dem Windows-Runner von GitHub etwa 5 s, weil
+    # w32tm dort 4 s braucht. Damit mehr als 5 Versuche sicher in die Zeit passen, richtet
+    # sich der Puffer nach dem längsten gemessenen Abstand zwischen zwei Versuchen.
+    def need(log: str) -> int:
+        starts = log_times(log, "poll bis")
+        gap = max((b - a for a, b in zip(starts, starts[1:], strict=False)), default=5)
+        return 7 * max(gap, 1) + 2
+
+    code, log = run_day(tmp_path, "@echo fake %*\r\n@exit /b 1\r\n", seconds=20, need=need)
     assert log.count("poll vorzeitig beendet") > 5, log
+    # Aufgehört hat das Skript erst, als --until erreicht war: Der letzte Versuch begann
+    # frühestens 2 s vor --until (Sekunden im Protokoll abgeschnitten, poll braucht etwas).
+    until = _seconds(re.search(r"poll bis (\d\d:\d\d:\d\d) ET", log).group(1))
+    assert log_times(log, "poll bis")[-1] >= until - 2, log
     assert "prices" in log and "owners" in log
     assert code == 1  # Messung fehlgeschlagen: die Aufgabe zeigt einen Fehler
 
