@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -138,3 +139,25 @@ def test_daily_backup_prunes_old_copies(conn, tmp_path):
     kept = _stamps(tmp_path)
     assert len(kept) < 21
     assert kept[-1] == f"{NOW:%Y%m%dT%H%M%SZ}"
+
+
+def test_locked_old_copy_does_not_fail_the_new_backup(conn, tmp_path, monkeypatch, caplog):
+    """Unter Windows kann OneDrive eine Kopie sperren. Die neue Kopie gilt trotzdem."""
+    for day in range(20):
+        backup(conn, tmp_path, "taeglich", NOW - timedelta(days=20 - day))
+    unlink = Path.unlink
+    locked = sorted(tmp_path.glob("*-taeglich.sqlite"))[0]
+
+    def unlink_unless_locked(self, *args, **kwargs):
+        if self == locked:
+            raise PermissionError(32, "Datei wird verwendet", str(self))
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink_unless_locked)
+
+    path = backup_if_due(conn, tmp_path, NOW)
+
+    assert path is not None and path.exists()
+    assert locked.exists()
+    assert locked.name in caplog.text
+    assert len(_stamps(tmp_path)) < 20  # die übrigen alten Kopien sind weg

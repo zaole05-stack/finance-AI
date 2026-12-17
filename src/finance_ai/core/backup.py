@@ -10,11 +10,14 @@ synchronisierten Ordner wie OneDrive (siehe docs/BEREICH-A.md, Beschluss 8).
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 PREFIX = "finance_ai"
 _STAMP = "%Y%m%dT%H%M%SZ"
@@ -172,7 +175,15 @@ def prune_daily(
         else:
             newest_per_week[stamp.isocalendar()[:2]] = path
     keep.update(newest_per_week.values())
-    removed = [path for _, path in daily if path not in keep]
-    for path in removed:
-        path.unlink()
+    removed = []
+    for path in (p for _, p in daily if p not in keep):
+        try:
+            path.unlink()
+        except OSError as error:
+            # Etwa von OneDrive gesperrt. Die neue Kopie ist schon fertig, ein
+            # Fehler hier ließe sie im Protokoll wie gescheitert aussehen. Der
+            # nächste Durchlauf versucht es wieder.
+            log.warning("Alte Tageskopie %s nicht gelöscht: %s", path.name, error)
+            continue
+        removed.append(path)
     return removed
