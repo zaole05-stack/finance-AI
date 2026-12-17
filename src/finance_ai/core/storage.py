@@ -280,9 +280,24 @@ CREATE TABLE insider_history_quarters (
 );
 """
 
+# Welche Tage aus den Tagesindizes der SEC vollständig in `insider_trades`
+# stehen (`betrieb historie-nachladen`). Sie schließen die Lücke zwischen dem
+# letzten Quartalsdatensatz und dem Teststart. `filings = 0`: kein Tagesindex,
+# obwohl ein späterer Tag einen hat (Feiertag).
+_INSIDER_HISTORY_DAYS_V9 = """
+CREATE TABLE insider_history_days (
+    day       TEXT PRIMARY KEY
+              CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    loaded_at TEXT NOT NULL,
+    filings   INTEGER NOT NULL CHECK (filings >= 0),
+    trades    INTEGER NOT NULL CHECK (trades >= 0)  -- neu gespeicherte Trades
+);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
     _OPERATION_RUNS_V6, _BUG_FIXES_V7, _INSIDER_HISTORY_QUARTERS_V8,
+    _INSIDER_HISTORY_DAYS_V9,
 )
 
 

@@ -9,7 +9,9 @@ from test_sec_insider_history import quarter_zip
 
 from finance_ai import betrieb
 from finance_ai.core import storage
-from finance_ai.core.insider_history import loaded_quarters
+from datetime import date
+
+from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
 from finance_ai.decision.regelwerk import code_rules
@@ -205,3 +207,76 @@ def test_cli_reports_a_damaged_download_without_traceback(tmp_path, monkeypatch)
     with pytest.raises(SystemExit, match="Historie nicht geladen.*gelöscht"):
         betrieb.main([*base, "historie-laden", "--von", "2026q3", "--bis", "2026q3"],
                      clock=lambda: T0)
+
+
+def quarters(conn, *years):
+    for year in years:
+        for q in (1, 2, 3, 4):
+            mark_quarter_loaded(conn, f"{year}q{q}", trades=1, at=START)
+
+
+def test_scan_waits_while_the_history_has_gaps(db):
+    """Sonst bekäme ein Signal für immer `unclassified` und Routinekäufe kämen durch."""
+    conn, run, backups = db
+    quarters(conn, 2023, 2025)  # 2024 fehlt
+    seen = []
+
+    def scan(since, now):
+        seen.append(since)
+        return [sig("AAA")]
+
+    result = once(conn, run, backups, betrieb.history_checked(conn, run, scan))
+
+    assert seen == [] and result.scan_until is None and result.new_signals == 0
+    assert "Scan: Insider-Historie" in result.error
+    assert "2024-01-01 bis 2024-12-31" in result.error and "historie-laden" in result.error
+
+
+def test_scan_runs_when_the_history_is_complete(db):
+    conn, run, backups = db
+    quarters(conn, 2023, 2024, 2025)
+
+    result = once(conn, run, backups, betrieb.history_checked(conn, run, lambda s, n: [sig("AAA")]))
+
+    assert result.ok and result.new_signals == 1
+
+
+def test_after_new_year_the_weeks_before_the_test_start_must_be_loaded(db):
+    """Testlauf beginnt am 24.11.2026; 2026q4 gibt es erst im Januar."""
+    conn, run, backups = db
+    quarters(conn, 2023, 2024, 2025)
+    for q in (1, 2, 3):
+        mark_quarter_loaded(conn, f"2026q{q}", trades=1, at=START)
+    january = T0.replace(year=2027, month=1, day=4)
+    check = betrieb.history_checked(conn, run, lambda s, n: [])
+
+    gap = "2026-10-01 bis 2026-11-24.*nachladen"
+    with pytest.raises(betrieb.IncompleteHistoryError, match=gap):
+        check(START, january)
+
+    day = date(2026, 10, 1)
+    while day <= date(2026, 11, 24):
+        mark_day_loaded(conn, day, filings=1, trades=1, at=START)
+        day += timedelta(days=1)
+    assert check(START, january) == []
+
+
+def test_history_gaps_are_shown_as_ranges():
+    days = [date(2026, 11, 24), date(2026, 11, 25), date(2026, 11, 27), date(2026, 11, 30)]
+
+    assert betrieb.day_ranges(days) == "2026-11-24 bis 2026-11-25, 2026-11-27 bis 2026-11-30"
+    assert betrieb.day_ranges([date(2026, 11, 24)]) == "2026-11-24"
+
+
+def test_run_says_in_december_what_to_load_before_new_year(db):
+    conn, run, _ = db
+    quarters(conn, 2023, 2024, 2025)
+    for q in (1, 2, 3):
+        mark_quarter_loaded(conn, f"2026q{q}", trades=1, at=START)
+
+    note = betrieb.next_year_gaps(conn, run, T0.replace(day=26))
+
+    assert note.startswith("Vor dem 01.01.2027 nachladen")
+    assert "2026-10-01 bis 2026-11-24" in note
+    mark_quarter_loaded(conn, "2026q4", trades=1, at=START)
+    assert betrieb.next_year_gaps(conn, run, T0.replace(day=26)) is None
