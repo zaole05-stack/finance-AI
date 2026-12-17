@@ -1,6 +1,8 @@
 """Einstiegsbefehl für den Dauerbetrieb eines Testlaufs (Bereich A, M6).
 
+    python -m finance_ai.betrieb startklar
     python -m finance_ai.betrieb historie-laden
+    python -m finance_ai.betrieb historie-nachladen
     python -m finance_ai.betrieb testlauf-anlegen --id insider-91d --name "…" --owner …
     python -m finance_ai.betrieb lauf --testlauf insider-91d
     python -m finance_ai.betrieb protokoll --testlauf insider-91d
@@ -17,7 +19,12 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 
 1. tägliches Backup, falls fällig (Beschluss 8);
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Gespeicherte
-   Signale werden nicht doppelt angelegt;
+   Signale werden nicht doppelt angelegt. Jedes Signal bekommt dabei aus der
+   Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
+   oder `unclassified` (Beschluss 15). Die Käufe und Verkäufe jeder gescannten
+   Meldung kommen in diese Tabelle (Beschluss 14). Fehlen der Tabelle Werktage,
+   die die Einstufung braucht, wartet der Scan, bis sie mit `historie-laden`
+   oder `historie-nachladen` geladen sind;
 3. Stundenkurse für offene Signale, Bestände und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
@@ -31,17 +38,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sqlite3
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from finance_ai.core import storage
+from finance_ai.core import insider_history, storage
 from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
 from finance_ai.core.bugfixes import BugFix, list_bugfixes, save_bugfix
 from finance_ai.core.insider_history import (
@@ -58,10 +66,12 @@ from finance_ai.core.testrun import (
     default_portfolios,
     end_test_run,
     get_test_run,
+    list_test_runs,
 )
 from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
+from finance_ai.experts.insider import Classify, OnFiling
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
 if TYPE_CHECKING:
@@ -232,23 +242,88 @@ def list_operation_runs(conn: sqlite3.Connection, run_id: str, limit: int = 20) 
 # --- Anbindung an SEC und Yahoo ------------------------------------------------------
 
 
-def edgar_scan(client) -> Scan:
+def history_classifier(conn: sqlite3.Connection) -> Classify:
+    """Stuft Insider aus der Tabelle `insider_trades` dieser Datenbank ein (Beschluss 15).
+
+    Der Experte bleibt ohne Datenbank und bekommt diese Funktion gereicht.
+    Stand der Einstufung ist der 01.01. des Signaljahrs: Was im Signaljahr
+    selbst gemeldet wird, ändert sie nicht.
+    """
+
+    def classify(owner_cik: str, issuer_cik: str, at: datetime) -> str:
+        return insider_history.classify_owner(conn, owner_cik, issuer_cik, at)
+
+    return classify
+
+
+_log = logging.getLogger(__name__)
+
+
+def history_recorder(conn: sqlite3.Connection) -> OnFiling:
+    """Schreibt die Käufe und Verkäufe einer Meldung in `insider_trades` (Beschluss 14).
+
+    So kennt die Einstufung im nächsten Jahr auch, was seit dem letzten
+    Quartalsdatensatz der SEC gemeldet wurde. Bekannte Trades bleiben
+    unverändert, der Scan darf dieselbe Meldung also beliebig oft liefern.
+    Grenzen: Der Scan sieht nur Meldungen ab dem Teststart und keine
+    Korrekturen (4/A).
+
+    Eine Meldung, die sich für die Historie nicht lesen lässt, wird nur
+    gemeldet: Ihr Signal soll daran nicht hängen. Ein Fehler der Datenbank
+    dagegen geht weiter nach oben und lässt den Scan scheitern.
+    """
+
+    from finance_ai.data import form4_history
+
+    def record(filing) -> None:
+        try:
+            result = form4_history.filing_trades(filing)
+        except ValueError as error:
+            _log.warning(
+                "Meldung %s nicht in die Insider-Historie übernommen: %s",
+                filing.ref.accession, error,
+            )
+            return
+        insider_history.save_trades(conn, result.trades)
+        if result.skipped:
+            _log.warning(
+                "Meldung %s: %d Trades oder Personen für die Insider-Historie ausgelassen",
+                filing.ref.accession, result.skipped,
+            )
+
+    return record
+
+
+def edgar_scan(
+    client, classify: Classify | None = None, on_filing: OnFiling | None = None
+) -> Scan:
     """Atom-Feed für die letzten Stunden, Tagesindizes für längere Lücken.
 
     Der Feed reicht nur einige hundert Meldungen zurück. War der Laptop länger
     aus, holen die Tagesindizes die Tage seit `since` nach. Doppelte Signale
     sind unschädlich.
+
+    Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
+    die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
+    wiederholt: Ein gespeichertes Signal bekäme den Tag nie mehr.
+
+    `on_filing` bekommt jede abgerufene Meldung, auf beiden Wegen. Scheitert es
+    an der Datenbank, scheitert der Scan ebenfalls und wird wiederholt.
+
+    Die Tage kommen vor dem Feed, die älteren Meldungen also zuerst: Nach einer
+    Pause über den Jahreswechsel soll ein Signal vom Januar die Meldungen vom
+    Dezember schon kennen.
     """
     from finance_ai.experts.insider import scan_day, scan_recent
 
     def scan(since: datetime, now: datetime) -> list[Signal]:
-        signals = scan_recent(client, since)
+        signals: list[Signal] = []
         if now - since > timedelta(days=1):
             day = since.date()
             while day < now.date():
-                signals += scan_day(client, day)
+                signals += scan_day(client, day, classify=classify, on_filing=on_filing)
                 day += timedelta(days=1)
-        return signals
+        return signals + scan_recent(client, since, classify=classify, on_filing=on_filing)
 
     return scan
 
@@ -316,6 +391,135 @@ def _load_history(conn: sqlite3.Connection, args, now: datetime) -> int:
     return 1 if missing else 0
 
 
+def _day(text: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"Tag im Format JJJJ-MM-TT erwartet, nicht {text!r}"
+        ) from None
+
+
+def _after_last_quarter(conn: sqlite3.Connection) -> date | None:
+    """Erster Tag nach dem jüngsten geladenen Quartal."""
+    loaded = insider_history.loaded_quarters(conn)
+    if not loaded:
+        return None
+    year, quarter = max(tuple(int(part) for part in entry.split("q")) for entry in loaded)
+    return date(year + 1, 1, 1) if quarter == 4 else date(year, quarter * 3 + 1, 1)
+
+
+def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
+    """Lädt die Insider-Historie tageweise aus den Tagesindizes der SEC nach.
+
+    Gedacht für die Wochen zwischen dem letzten Quartalsdatensatz und dem
+    Teststart, die weder `historie-laden` noch der Scan abdecken. Ohne Angabe:
+    vom Tag nach dem jüngsten geladenen Quartal bis gestern (New York). Der
+    Starttag des Testlaufs gehört dazu, weil der Scan ihn erst ab der
+    Startuhrzeit sieht. Jeder Tag darf wiederholt werden. Jede Meldung wird
+    einzeln abgerufen: Für ein ganzes Quartal sind das mehrere Stunden.
+
+    Es gibt keinen Feiertagskalender. Ein Werktag ohne Tagesindex zwischen
+    geladenen Tagen wird genannt, aber nicht als Fehler gewertet.
+    """
+    from finance_ai.config import sec_user_agent
+    from finance_ai.data import form4_backfill, sec_edgar
+
+    first = args.von or _after_last_quarter(conn)
+    if first is None:
+        raise SystemExit(
+            "Kein Quartal geladen. Erst `historie-laden`, oder den ersten Tag mit --von angeben."
+        )
+    today = now.astimezone(NEW_YORK).date()
+    last = args.bis or today - timedelta(days=1)
+    if first > last:
+        raise SystemExit(f"Der erste Tag {first} liegt nach dem letzten {last}.")
+    try:
+        user_agent = sec_user_agent()
+    except RuntimeError as error:
+        raise SystemExit(f"Historie nicht nachgeladen: {error}") from error
+    client = sec_edgar.EdgarClient(user_agent, min_interval=form4_backfill.REQUEST_INTERVAL)
+    print(f"Lade {first} bis {last} ({(last - first).days + 1} Tage).", flush=True)
+
+    def repeat(entry) -> str:
+        return f"--von {entry.day} --bis {entry.day}"
+
+    days = []
+    incomplete = []  # veröffentlichte Tage, denen Meldungen fehlen
+    no_index = []  # Werktage ohne Index: Feiertag, sobald ein späterer Tag einen hat
+    day = first
+    while day <= last:
+        try:
+            result = form4_backfill.load_day(conn, client, day)
+        except (OSError, sqlite3.Error) as error:
+            before = "".join(f" Vorher unvollständig: {repeat(entry)}." for entry in incomplete)
+            raise SystemExit(
+                f"Abgebrochen am {day}: {error}. Was bis dahin geladen ist, bleibt. "
+                f"Fortsetzen mit --von {day}.{before}"
+            ) from error
+        days.append(result)
+        if result.published:
+            for holiday in no_index:
+                insider_history.mark_day_loaded(conn, holiday, filings=0, trades=0, at=now)
+            no_index.clear()
+        if result.published and result.filings and not result.failed:
+            insider_history.mark_day_loaded(
+                conn, day, filings=result.filings, trades=result.new, at=now
+            )
+        if result.published and not result.filings:
+            # An jedem Werktag gibt es Hunderte Form 4: Der Index ist unvollständig.
+            print(f"{day}: Tagesindex ohne Form-4-Meldung", flush=True)
+            incomplete.append(result)
+        elif result.published:
+            skipped = f", {result.skipped} ausgelassen" if result.skipped else ""
+            failed = f", {len(result.failed)} nicht geladen" if result.failed else ""
+            print(f"{day}: {result.filings} Meldungen, {result.new} neue Trades{skipped}{failed}",
+                  flush=True)
+            # Gleich nennen: Ein späterer Abbruch überspringt den Schlussbericht.
+            for reason in result.failed:
+                print(f"  {reason}", flush=True)
+            if result.failed:
+                incomplete.append(result)
+        elif day.weekday() < 5:
+            print(f"{day}: kein Tagesindex", flush=True)
+            no_index.append(day)
+        day += timedelta(days=1)
+
+    loaded = [entry for entry in days if entry.published]
+    print(f"{len(loaded)} Tage, {sum(entry.filings for entry in loaded)} Meldungen, "
+          f"{sum(entry.new for entry in loaded)} neue Trades.")
+    for entry in incomplete:
+        print(f"Unvollständig: {entry.day} (wiederholen mit {repeat(entry)})")
+    # Tage ohne Index am Ende des Zeitraums: Ob Feiertag oder noch nicht
+    # veröffentlicht, lässt sich erst sagen, wenn ein späterer Tag einen Index hat.
+    waiting = []
+    while days and not days[-1].published:
+        entry = days.pop()
+        if entry.day.weekday() < 5:
+            waiting.append(entry.day)
+    if waiting:
+        print(f"Ab {waiting[-1]} gibt es keinen Tagesindex: Feiertag oder noch nicht "
+              f"veröffentlicht. Später wiederholen mit --von {waiting[-1]}.")
+    gaps = [str(e.day) for e in days if not e.published and e.day.weekday() < 5]
+    if gaps:
+        print(f"Werktage ohne Tagesindex: {', '.join(gaps)}. Feiertage sind in Ordnung, "
+              "jeden anderen Tag einzeln wiederholen.")
+    if first.year < today.year:
+        print(f"Tage aus {first.year} zählen schon für die Einstufung. Signale, die vor "
+              "diesem Lauf entstanden sind, behalten ihr Tag.")
+    running = conn.execute(
+        "SELECT id, started_at FROM test_runs WHERE ended_at IS NULL "
+        "ORDER BY started_at DESC LIMIT 1"
+    ).fetchone()
+    if running:
+        start_day = storage.from_db_time(running[1]).astimezone(NEW_YORK).date()
+        if last < start_day:
+            print(f"Testlauf {running[0]} sieht seinen Starttag {start_day} erst ab der "
+                  f"Startuhrzeit. Bis dahin nachladen: --von {last + timedelta(days=1)} "
+                  f"--bis {start_day}.")
+    return 1 if incomplete or waiting else 0
+
+
 def _paths(args) -> tuple[Path, Path]:
     db = Path(args.db or os.environ.get("FINANCE_AI_DB", DEFAULT_DB))
     backups = args.backup_dir or os.environ.get("FINANCE_AI_BACKUP_DIR")
@@ -343,6 +547,67 @@ def _create(conn: sqlite3.Connection, args, now: datetime) -> int:
     return 0
 
 
+class IncompleteHistoryError(RuntimeError):
+    """Der Insider-Historie fehlen Tage, die die Einstufung braucht."""
+
+
+def day_ranges(days: Sequence[date]) -> str:
+    """Fasst Werktage zu Spannen zusammen, ein Wochenende unterbricht sie nicht."""
+    spans: list[list[date]] = []
+    for day in days:
+        if spans and _next_weekday(spans[-1][1]) == day:
+            spans[-1][1] = day
+        else:
+            spans.append([day, day])
+    return ", ".join(f"{a}" if a == b else f"{a} bis {b}" for a, b in spans)
+
+
+def _next_weekday(day: date) -> date:
+    day += timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
+
+
+def history_checked(conn: sqlite3.Connection, run: TestRun, scan: Scan) -> Scan:
+    """Scannt erst, wenn die Insider-Historie für die Einstufung vollständig ist.
+
+    Ein gespeichertes Signal behält seinen Tag. Fehlen der Historie Tage, wäre
+    ein Routinekäufer für immer `unclassified` und käme ins Hauptportfolio.
+    Deshalb wartet der Scan, bis die Lücke geladen ist; der Lauf meldet den
+    Fehler, und der nächste Lauf scannt ab derselben Stelle (Beschluss 14).
+    Geprüft werden alle Jahre, aus denen der Scan Signale liefern kann.
+    """
+    start_day = run.started_at.astimezone(NEW_YORK).date()
+
+    def checked(since: datetime, now: datetime) -> list[Signal]:
+        first = since.astimezone(NEW_YORK).year
+        for year in range(first, now.astimezone(NEW_YORK).year + 1):
+            gaps = insider_history.missing_days(conn, year, until=start_day)
+            if gaps:
+                raise IncompleteHistoryError(
+                    f"Insider-Historie für Einstufungen im Jahr {year} unvollständig, es fehlen "
+                    f"{day_ranges(gaps)}. Ganze Quartale mit `historie-laden`, einzelne Tage "
+                    "mit `historie-nachladen --von … --bis …` nachladen. "
+                    "Bis dahin wartet der Scan."
+                )
+        return scan(since, now)
+
+    return checked
+
+
+def next_year_gaps(conn: sqlite3.Connection, run: TestRun, now: datetime) -> str | None:
+    """Was vor dem 01.01. noch nachzuladen ist, damit der Scan dann nicht wartet."""
+    today = now.astimezone(NEW_YORK).date()
+    start_day = run.started_at.astimezone(NEW_YORK).date()
+    gaps = [day for day in insider_history.missing_days(conn, today.year + 1, until=start_day)
+            if day < today]
+    if not gaps:
+        return None
+    return (f"Vor dem 01.01.{today.year + 1} nachladen, sonst wartet dann der Scan: "
+            f"{day_ranges(gaps)}.")
+
+
 def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
     from finance_ai.config import sec_user_agent
     from finance_ai.data.sec_edgar import EdgarClient
@@ -350,10 +615,17 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
 
     run = _require_run(conn, args.testlauf)
     result = run_once(
-        conn, run, edgar_scan(EdgarClient(sec_user_agent())), CachedPriceSource(conn),
+        conn, run,
+        history_checked(conn, run, edgar_scan(
+            EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
+        )),
+        CachedPriceSource(conn),
         yahoo_market_cap, backup_dir,
     )
     print(_line(result))
+    later = next_year_gaps(conn, run, result.started_at)
+    if later:
+        print(later)
     return 0 if result.ok else 1
 
 
@@ -400,6 +672,110 @@ def _check_backup(backup_dir: Path) -> int:
     return 0
 
 
+def _restore_problem(path: Path) -> str | None:
+    """Spielt eine Kopie in einen Wegwerf-Ordner zurück. None: Sie ist brauchbar."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "restore.sqlite"
+        try:
+            restore(path, target)
+            storage.connect(target).close()  # Auch dieses Programm muss sie öffnen können.
+        except (BackupError, storage.SchemaTooNewError, sqlite3.Error) as error:
+            return str(error)
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Check:
+    status: str  # "OK", "WARNUNG" oder "FEHLT"
+    name: str
+    text: str
+
+
+def readiness(
+    conn: sqlite3.Connection, db: Path, backup_dir: Path, backup_chosen: bool, now: datetime
+) -> list[Check]:
+    """Was vor dem Start eines Testlaufs stimmen muss (BETRIEB.md, „Vor dem Start“).
+
+    FEHLT verhindert einen verlässlichen Testlauf. WARNUNG ist heute noch kein
+    Fehler, wird aber einer, wenn niemand handelt.
+    """
+    from finance_ai.config import MissingSetting, sec_user_agent
+    from finance_ai.decision.regelwerk import changed_rules, code_rules
+
+    checks: list[Check] = []
+    try:
+        sec_user_agent()
+        checks.append(Check("OK", "SEC_USER_AGENT", "gesetzt"))
+    except MissingSetting as error:
+        checks.append(Check("FEHLT", "SEC_USER_AGENT", str(error)))
+
+    if any("onedrive" in part.lower() for part in db.resolve().parts):
+        checks.append(Check("FEHLT", "Datenbank", f"{db} liegt in OneDrive: Sperrfehler und "
+                            "Konfliktkopien (Beschluss 8). Nur das Backup gehört dorthin."))
+    else:
+        checks.append(Check("OK", "Datenbank", str(db)))
+
+    if not backup_chosen:
+        checks.append(Check("FEHLT", "Backup-Ordner", "FINANCE_AI_BACKUP_DIR ist nicht gesetzt. "
+                            "Die Kopie läge sonst auf demselben Laptop (Beschluss 8: OneDrive)."))
+    elif not backup_dir.is_dir():
+        checks.append(Check("FEHLT", "Backup-Ordner", f"{backup_dir} gibt es nicht."))
+    else:
+        checks.append(Check("OK", "Backup-Ordner", str(backup_dir)))
+        latest = latest_backup(backup_dir)
+        if latest is None:
+            checks.append(Check("WARNUNG", "Backup zurückspielen", "noch keine Kopie. Der erste "
+                                "`lauf` legt eine an, danach `backup-pruefen` (Offen 8)."))
+        elif problem := _restore_problem(latest):
+            checks.append(Check("FEHLT", "Backup zurückspielen", f"{latest.name}: {problem}"))
+        else:
+            checks.append(Check("OK", "Backup zurückspielen", f"{latest.name} lässt sich "
+                                "zurückspielen"))
+
+    today = now.astimezone(NEW_YORK).date()
+    gaps = insider_history.missing_days(conn, today.year)
+    name = f"Insider-Historie {today.year}"
+    if gaps:
+        checks.append(Check("FEHLT", name, f"Es fehlen {day_ranges(gaps)}. Ganze Quartale mit "
+                            "`historie-laden`, einzelne Tage mit `historie-nachladen`."))
+    else:
+        checks.append(Check("OK", name, "vollständig für Einstufungen in diesem Jahr"))
+    # Den Tagesindex von heute gibt es erst morgen; ab morgen liefert ihn der Scan.
+    later = [day for day in insider_history.missing_days(conn, today.year + 1, until=today)
+             if day < today]
+    name = f"Insider-Historie {today.year + 1}"
+    if later:
+        checks.append(Check("WARNUNG", name, f"Vor dem 01.01. nachladen, sonst wartet dann der "
+                            f"Scan: {day_ranges(later)} (`historie-nachladen`)."))
+    else:
+        checks.append(Check("OK", name, "bis gestern vollständig"))
+
+    current = code_rules()
+    for run in list_test_runs(conn):
+        if run.is_ended:
+            continue
+        changed = changed_rules(json.loads(run.code_rules), current)
+        if changed:
+            checks.append(Check("FEHLT", f"Testlauf {run.id}", "Regeln im Code geändert: "
+                                f"{', '.join(changed)}. Der Lauf entscheidet so nicht."))
+        else:
+            checks.append(Check("OK", f"Testlauf {run.id}", "Regeln im Code unverändert"))
+    return checks
+
+
+def _ready(conn: sqlite3.Connection, args, db: Path, backup_dir: Path, now: datetime) -> int:
+    chosen = bool(args.backup_dir or os.environ.get("FINANCE_AI_BACKUP_DIR"))
+    checks = readiness(conn, db, backup_dir, chosen, now)
+    for check in checks:
+        print(f"{check.status:<7} {check.name}: {check.text}")
+    if any(check.status == "FEHLT" for check in checks):
+        print("Nicht startklar.")
+        return 1
+    print("Startklar." if all(c.status == "OK" for c in checks)
+          else "Startklar, aber die Warnungen oben beachten.")
+    return 0
+
+
 def _line(r: OperationRun) -> str:
     scan = "Scan fehlgeschlagen" if r.scan_until is None else f"{r.new_signals} neue Signale"
     parts = [f"{r.started_at:%Y-%m-%d %H:%M} UTC", scan, f"{r.orders} Orders"]
@@ -435,11 +811,18 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     end.add_argument("--testlauf", required=True)
     end.add_argument("--bestaetigen", action="store_true")
     sub.add_parser("backup-pruefen", help="Jüngste Kopie probeweise zurückspielen")
+    sub.add_parser("startklar", help="Vor dem Start prüfen: Backup, Historie, Regeln")
     history = sub.add_parser("historie-laden", help="Insider-Historie für den Routine-Filter laden")
     history.add_argument("--von", help="erstes Quartal, z. B. 2023q1 (sonst: drei Vorjahre)")
     history.add_argument("--bis", help="letztes Quartal (sonst: das letzte abgeschlossene)")
     history.add_argument("--daten", default=str(DEFAULT_RAW_DIR),
                          help="Ordner für die ZIP-Dateien der SEC")
+    backfill = sub.add_parser(
+        "historie-nachladen", help="Insider-Historie tageweise aus den Tagesindizes ergänzen"
+    )
+    backfill.add_argument("--von", type=_day,
+                          help="erster Tag, JJJJ-MM-TT (sonst: nach dem jüngsten geladenen Quartal)")
+    backfill.add_argument("--bis", type=_day, help="letzter Tag (sonst: gestern in New York)")
     args = parser.parse_args(argv)
 
     import finance_ai.config  # noqa: F401  lädt die .env, auch FINANCE_AI_BACKUP_DIR
@@ -451,8 +834,12 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
     try:
+        if args.command == "startklar":
+            return _ready(conn, args, db, backup_dir, clock())
         if args.command == "historie-laden":
             return _load_history(conn, args, clock())
+        if args.command == "historie-nachladen":
+            return _backfill_history(conn, args, clock())
         if args.command == "testlauf-anlegen":
             return _create(conn, args, clock())
         if args.command == "lauf":
