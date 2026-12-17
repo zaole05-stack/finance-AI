@@ -300,3 +300,37 @@ def test_split_detected_despite_revised_latest_bar():
     src._clock = lambda: t(21, day=23)
     src.download("ABC", t(0, day=23), t(21, day=23))
     assert src.adjustments("ABC") == [(t(17, 30, day=23), D("0.5"))]
+
+
+def test_adjustment_is_decided_under_the_write_lock(tmp_path, monkeypatch):
+    """Dashboard und Lauf laden womöglich gleichzeitig. Ohne Sperre beim Vergleich
+    rechneten beide dieselben alten Balken um, der Faktor zählte doppelt."""
+    import sqlite3
+
+    db = tmp_path / "kurse.sqlite"
+    conn = storage.connect(db)
+    src = CachedPriceSource(conn, fake_fetcher(hourly("ABC", 23, ["100"] * 4)),
+                            clock=lambda: t(20, day=23))
+    src.download("ABC", t(0, day=23), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4))
+    src._clock = lambda: t(21, day=23)
+    locked = []
+    original = CachedPriceSource._apply_adjustment
+
+    def probe(self, bars, seen_at):
+        other = sqlite3.connect(db, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            locked.append(False)
+            other.rollback()
+        except sqlite3.OperationalError:
+            locked.append(True)
+        finally:
+            other.close()
+        return original(self, bars, seen_at)
+
+    monkeypatch.setattr(CachedPriceSource, "_apply_adjustment", probe)
+    src.download("ABC", t(0, day=23), t(21, day=23))
+    assert locked == [True]
+    assert src.adjustments("ABC") == [(t(21, day=23), D("0.5"))]
+    conn.close()

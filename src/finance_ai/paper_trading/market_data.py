@@ -119,6 +119,10 @@ class CachedPriceSource:
                 f"und {end.isoformat()} (Stundenkurse gibt es nur für die letzten 730 Tage)"
             )
         with self._conn:
+            # Sperrt schon vor dem Vergleich. Sonst sähen Dashboard und Lauf, die
+            # gleichzeitig laden, beide die alten Balken und rechneten sie zweimal um.
+            if not self._conn.in_transaction:
+                self._conn.execute("BEGIN IMMEDIATE")
             self._apply_adjustment(bars, min(now, end))
             self._conn.executemany(
                 """
