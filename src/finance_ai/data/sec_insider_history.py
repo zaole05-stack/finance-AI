@@ -135,6 +135,22 @@ def _quarter_of(moment: datetime) -> str:
     return f"{day.year}q{(day.month - 1) // 3 + 1}"
 
 
+def leading_owners(path: Path) -> dict[str, tuple[str, ...]]:
+    """Je Meldung die Owner-CIKs der Führungskräfte (Officer oder Director).
+
+    Nur ihretwegen entsteht ein Signal (experts/insider.py). Meldungen ohne
+    Führungskraft fehlen im Ergebnis. Zeilen ohne lesbare CIK auch.
+    """
+    found: dict[str, list[str]] = defaultdict(list)
+    with zipfile.ZipFile(path) as archive:
+        for row in _rows(archive, "REPORTINGOWNER.tsv"):
+            relationship = row["RPTOWNER_RELATIONSHIP"] or ""  # None bei abgeschnittener Zeile
+            roles = {part.strip().lower() for part in relationship.split(",")}
+            if roles & {"officer", "director"} and _is_cik(row["RPTOWNERCIK"]):
+                found[row["ACCESSION_NUMBER"]].append(str(int(row["RPTOWNERCIK"])))
+    return {accession: tuple(ciks) for accession, ciks in found.items()}
+
+
 def load_quarter(conn: sqlite3.Connection, quarter: str, path: Path, now: datetime) -> QuarterLoad:
     """Speichert die Trades eines Quartals und merkt das Quartal als geladen.
 

@@ -133,6 +133,17 @@ def test_owner_without_a_usable_cik_is_skipped_and_counted(tmp_path):
     assert result.skipped == len(by_filing(whole, DBD))
 
 
+def test_leading_owner_without_a_usable_cik_is_left_out(tmp_path):
+    def broken(name, text):
+        if name == "REPORTINGOWNER.tsv":
+            return text.replace(f"{DBD}\t0001368469\t", f"{DBD}\tn/a\t")
+        return text
+
+    leaders = history.leading_owners(quarter_zip(tmp_path, change=broken))
+
+    assert DBD not in leaders and leaders[GPUS] == (AULT,)
+
+
 def test_quarter_without_trades_is_not_remembered(tmp_path):
     """Leer heißt: Format geändert. Das Quartal darf nicht als geladen gelten."""
 
@@ -216,3 +227,22 @@ def test_missing_column_is_reported_as_changed_format(tmp_path):
         history.load_quarter(conn, "2026q3", path, NOW)
 
     assert loaded_quarters(conn) == set()
+
+
+def test_leading_owners_are_officers_and_directors_only(tmp_path):
+    owners = history.leading_owners(quarter_zip(tmp_path))
+
+    assert owners[GPUS] == (AULT,)  # die Firma daneben hält nur über 10 %
+    assert owners[DBD] == ("1368469",)
+    assert DLHC not in owners  # nur 10-%-Halter
+
+
+def test_leading_owners_survive_a_row_without_relationship(tmp_path):
+    def cut(name, text):
+        if name != "REPORTINGOWNER.tsv":
+            return text
+        return text.rstrip("\n") + f"\n{DBD}\t0000000042\n"  # Zeile endet nach der CIK
+
+    owners = history.leading_owners(quarter_zip(tmp_path, change=cut))
+
+    assert owners[DBD] == ("1368469",)
