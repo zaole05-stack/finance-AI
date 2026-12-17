@@ -79,9 +79,9 @@ def test_scan_without_classification_leaves_the_signal_untagged():
 def test_gap_days_are_classified_too(db, monkeypatch):
     conn, _, _ = db
     seen = []
-    monkeypatch.setattr(insider, "scan_recent", lambda client, since, classify: [])
+    monkeypatch.setattr(insider, "scan_recent", lambda client, since, **_: [])
     monkeypatch.setattr(insider, "scan_day",
-                        lambda client, day, classify: seen.append(classify) or [])
+                        lambda client, day, classify, **_: seen.append(classify) or [])
     classify = betrieb.history_classifier(conn)
 
     betrieb.edgar_scan(None, classify)(T0 - timedelta(days=2), T0)
@@ -130,7 +130,7 @@ def test_cli_run_classifies_with_the_history_of_its_database(db, tmp_path, monke
     conn.close()
     seen = {}
 
-    def fake_edgar_scan(client, classify=None):
+    def fake_edgar_scan(client, classify=None, on_filing=None):
         seen["classify"] = classify
         return lambda since, now: []
 

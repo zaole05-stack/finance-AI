@@ -19,7 +19,8 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Gespeicherte
    Signale werden nicht doppelt angelegt. Jedes Signal bekommt dabei aus der
    Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
-   oder `unclassified` (Beschluss 15);
+   oder `unclassified` (Beschluss 15). Die Käufe und Verkäufe jeder gescannten
+   Meldung kommen in diese Tabelle (Beschluss 14);
 3. Stundenkurse für offene Signale, Bestände und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -64,7 +66,7 @@ from finance_ai.core.testrun import (
 from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
-from finance_ai.experts.insider import Classify
+from finance_ai.experts.insider import Classify, OnFiling
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
 if TYPE_CHECKING:
@@ -224,8 +226,8 @@ def history_classifier(conn: sqlite3.Connection) -> Classify:
     """Stuft Insider aus der Tabelle `insider_trades` dieser Datenbank ein (Beschluss 15).
 
     Der Experte bleibt ohne Datenbank und bekommt diese Funktion gereicht.
-    Stand der Einstufung ist der 01.01. des Signaljahrs: Was der laufende Scan
-    im selben Jahr sieht, ändert sie nicht.
+    Stand der Einstufung ist der 01.01. des Signaljahrs: Was im Signaljahr
+    selbst gemeldet wird, ändert sie nicht.
     """
 
     def classify(owner_cik: str, issuer_cik: str, at: datetime) -> str:
@@ -234,7 +236,47 @@ def history_classifier(conn: sqlite3.Connection) -> Classify:
     return classify
 
 
-def edgar_scan(client, classify: Classify | None = None) -> Scan:
+_log = logging.getLogger(__name__)
+
+
+def history_recorder(conn: sqlite3.Connection) -> OnFiling:
+    """Schreibt die Käufe und Verkäufe einer Meldung in `insider_trades` (Beschluss 14).
+
+    So kennt die Einstufung im nächsten Jahr auch, was seit dem letzten
+    Quartalsdatensatz der SEC gemeldet wurde. Bekannte Trades bleiben
+    unverändert, der Scan darf dieselbe Meldung also beliebig oft liefern.
+    Grenzen: Der Scan sieht nur Meldungen ab dem Teststart und keine
+    Korrekturen (4/A).
+
+    Eine Meldung, die sich für die Historie nicht lesen lässt, wird nur
+    gemeldet: Ihr Signal soll daran nicht hängen. Ein Fehler der Datenbank
+    dagegen geht weiter nach oben und lässt den Scan scheitern.
+    """
+
+    from finance_ai.data import form4_history
+
+    def record(filing) -> None:
+        try:
+            result = form4_history.filing_trades(filing)
+        except ValueError as error:
+            _log.warning(
+                "Meldung %s nicht in die Insider-Historie übernommen: %s",
+                filing.ref.accession, error,
+            )
+            return
+        insider_history.save_trades(conn, result.trades)
+        if result.skipped:
+            _log.warning(
+                "Meldung %s: %d Trades oder Personen für die Insider-Historie ausgelassen",
+                filing.ref.accession, result.skipped,
+            )
+
+    return record
+
+
+def edgar_scan(
+    client, classify: Classify | None = None, on_filing: OnFiling | None = None
+) -> Scan:
     """Atom-Feed für die letzten Stunden, Tagesindizes für längere Lücken.
 
     Der Feed reicht nur einige hundert Meldungen zurück. War der Laptop länger
@@ -244,17 +286,24 @@ def edgar_scan(client, classify: Classify | None = None) -> Scan:
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
     wiederholt: Ein gespeichertes Signal bekäme den Tag nie mehr.
+
+    `on_filing` bekommt jede abgerufene Meldung, auf beiden Wegen. Scheitert es
+    an der Datenbank, scheitert der Scan ebenfalls und wird wiederholt.
+
+    Die Tage kommen vor dem Feed, die älteren Meldungen also zuerst: Nach einer
+    Pause über den Jahreswechsel soll ein Signal vom Januar die Meldungen vom
+    Dezember schon kennen.
     """
     from finance_ai.experts.insider import scan_day, scan_recent
 
     def scan(since: datetime, now: datetime) -> list[Signal]:
-        signals = scan_recent(client, since, classify=classify)
+        signals: list[Signal] = []
         if now - since > timedelta(days=1):
             day = since.date()
             while day < now.date():
-                signals += scan_day(client, day, classify=classify)
+                signals += scan_day(client, day, classify=classify, on_filing=on_filing)
                 day += timedelta(days=1)
-        return signals
+        return signals + scan_recent(client, since, classify=classify, on_filing=on_filing)
 
     return scan
 
@@ -356,7 +405,8 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
 
     run = _require_run(conn, args.testlauf)
     result = run_once(
-        conn, run, edgar_scan(EdgarClient(sec_user_agent()), history_classifier(conn)),
+        conn, run,
+        edgar_scan(EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn)),
         CachedPriceSource(conn),
         yahoo_market_cap, backup_dir,
     )
