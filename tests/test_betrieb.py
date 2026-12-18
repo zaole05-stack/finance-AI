@@ -14,6 +14,7 @@ from datetime import date
 from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
+from finance_ai.decision.agent import DecisionRules, MarketCapUnavailable
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
@@ -106,6 +107,39 @@ def test_failed_price_download_skips_the_decision(db):
     assert "Keine Entscheidung" in result.error
     assert storage.list_orders(conn) == []
     # Das Signal bleibt offen und wird im nächsten Lauf entschieden.
+    assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
+
+
+def test_no_decision_when_even_the_benchmark_has_no_prices(db):
+    """yfinance meldet eine Störung oft als leere Antwort statt als Fehler."""
+    conn, run, backups = db
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=lambda t, s, e: [])
+
+    assert "Keine Entscheidung" in result.error
+    assert run.settings.benchmark_ticker in result.error
+    portfolio = run.portfolio(run.portfolios[0])
+    assert storage.list_decisions(conn, portfolio) == []
+    assert storage.pending_signals(conn, portfolio, T0)
+
+
+def test_failed_market_cap_lookup_is_logged_and_the_signal_stays_open(db):
+    conn, _, backups = db
+    run = create_test_run(
+        conn, "mit-grenze", "Insider", "a", START, Settings(rules=DecisionRules(max_positions=2)),
+        default_portfolios([insider.EXPERT]), code_rules=code_rules(),
+    )
+
+    def down(ticker):
+        raise MarketCapUnavailable("ConnectionError")
+
+    prices = CachedPriceSource(conn, fetcher, clock=lambda: T0)
+    result = betrieb.run_once(
+        conn, run, lambda s, n: [sig("AAA")], prices, down, backups, clock=lambda: T0
+    )
+
+    assert result.error == "Börsenwert: Abruf gescheitert für AAA. Die Signale bleiben offen."
+    assert result.orders == 0
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
 
 

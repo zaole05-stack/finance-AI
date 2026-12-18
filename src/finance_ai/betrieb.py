@@ -73,6 +73,7 @@ from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
 from finance_ai.paper_trading.market_data import CachedPriceSource
+from finance_ai.paper_trading.prices import NoPriceError
 
 if TYPE_CHECKING:
     from finance_ai.data.sec_insider_history import QuarterLoad
@@ -162,12 +163,23 @@ def run_once(
     orders = 0
     try:
         missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now)
+        etf = run.settings.benchmark_ticker
+        if etf in missing:
+            # yfinance meldet Störungen oft als leere Antwort. Ohne diese Prüfung
+            # bekäme jedes Signal der Stunde endgültig „kein aktueller Kurs“.
+            raise NoPriceError(f"auch für den Vergleichs-ETF {etf} keine Kurse")
     except Exception as error:  # noqa: BLE001
         errors.append(f"Kurse: {error}. Keine Entscheidung in diesem Lauf.")
     else:
         try:
             decisions = run_test_run(conn, run, now, prices, market_cap)
             orders = sum(len(d.orders) for d in decisions)
+            unavailable = sorted({d.signals[sid].ticker for d in decisions for sid, _ in d.deferred})
+            if unavailable:
+                errors.append(
+                    f"Börsenwert: Abruf gescheitert für {', '.join(unavailable)}. "
+                    "Die Signale bleiben offen."
+                )
         except Exception as error:  # noqa: BLE001
             errors.append(f"Entscheidung: {error}")
 
