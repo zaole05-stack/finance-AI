@@ -9,6 +9,7 @@
     python -m finance_ai.betrieb bugfix --testlauf insider-91d --regel … --grund … --commit …
     python -m finance_ai.betrieb testlauf-beenden --testlauf insider-91d --bestaetigen
     python -m finance_ai.betrieb backup-pruefen
+    python -m finance_ai.betrieb waechter-pruefen
 
 `historie-laden` füllt vor dem Teststart die Insider-Historie für den
 Routine-Filter aus den Quartalsdatensätzen der SEC (Beschluss 14). Ohne Angabe
@@ -28,7 +29,8 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 3. Stundenkurse für offene Signale, Bestände und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
-5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt.
+5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
+6. ein Lebenszeichen an den Wächter, falls eingerichtet (`waechter.py`).
 
 Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würden
 Signale wegen eines Netzfehlers dauerhaft mit „kein aktueller Kurs“ abgelehnt.
@@ -53,6 +55,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from finance_ai import waechter
 from finance_ai.core import insider_history, storage
 from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
 from finance_ai.core.backup import backup as write_backup
@@ -628,6 +631,7 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
         yahoo_market_cap, backup_dir,
     )
     print(_line(result, run))
+    _heartbeat()
     if run.is_ended:
         print(f"Testlauf {run.id} ist seit {run.ended_at:%Y-%m-%d %H:%M} UTC beendet: nur noch "
               "Backup und Kurse. Die Aufgabe in der Windows-Aufgabenplanung abschalten, "
@@ -637,6 +641,37 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
         if later:
             print(later)
     return 0 if result.ok else 1
+
+
+def _heartbeat() -> None:
+    """Meldet dem Wächter, dass der Lauf durch ist. Ein Fehler dabei ändert am Lauf nichts."""
+    from finance_ai.config import MissingSetting, heartbeat_url
+
+    try:
+        url = heartbeat_url()
+        if url:
+            waechter.send_heartbeat(url)
+    except MissingSetting as error:
+        print(f"Wächter: {error}")
+    except waechter.HeartbeatError as error:
+        print(f"Wächter: Lebenszeichen nicht angekommen ({error}).")
+
+
+def _check_heartbeat() -> int:
+    """Sendet ein Lebenszeichen zur Probe. Anders als im Lauf ist ein Fehler hier einer."""
+    from finance_ai.config import MissingSetting, heartbeat_url
+
+    try:
+        url = heartbeat_url()
+        if url is None:
+            print("FINANCE_AI_HEARTBEAT_URL ist nicht gesetzt (docs/BETRIEB.md, „Wächter“).")
+            return 1
+        waechter.send_heartbeat(url)
+    except (MissingSetting, waechter.HeartbeatError) as error:
+        print(f"FEHLER Wächter: {error}")
+        return 1
+    print("Lebenszeichen angekommen. Ab jetzt erwartet der Wächter das nächste.")
+    return 0
 
 
 def _bugfix(conn: sqlite3.Connection, args, now: datetime) -> int:
@@ -715,7 +750,7 @@ def readiness(
     FEHLT verhindert einen verlässlichen Testlauf. WARNUNG ist heute noch kein
     Fehler, wird aber einer, wenn niemand handelt.
     """
-    from finance_ai.config import MissingSetting, sec_user_agent
+    from finance_ai.config import MissingSetting, heartbeat_url, sec_user_agent
     from finance_ai.decision.regelwerk import changed_rules, code_rules
 
     checks: list[Check] = []
@@ -724,6 +759,15 @@ def readiness(
         checks.append(Check("OK", "SEC_USER_AGENT", "gesetzt"))
     except MissingSetting as error:
         checks.append(Check("FEHLT", "SEC_USER_AGENT", str(error)))
+
+    try:
+        if heartbeat_url():
+            checks.append(Check("OK", "Wächter", "Adresse gesetzt, Probe mit `waechter-pruefen`"))
+        else:
+            checks.append(Check("WARNUNG", "Wächter", "FINANCE_AI_HEARTBEAT_URL ist nicht gesetzt. "
+                                "Steht der Lauf still, meldet das niemand."))
+    except MissingSetting as error:
+        checks.append(Check("FEHLT", "Wächter", str(error)))
 
     if any("onedrive" in part.lower() for part in db.resolve().parts):
         checks.append(Check("FEHLT", "Datenbank", f"{db} liegt in OneDrive: Sperrfehler und "
@@ -832,6 +876,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     end.add_argument("--testlauf", required=True)
     end.add_argument("--bestaetigen", action="store_true")
     sub.add_parser("backup-pruefen", help="Jüngste Kopie probeweise zurückspielen")
+    sub.add_parser("waechter-pruefen", help="Lebenszeichen an den Wächter zur Probe senden")
     sub.add_parser("startklar", help="Vor dem Start prüfen: Backup, Historie, Regeln")
     history = sub.add_parser("historie-laden", help="Insider-Historie für den Routine-Filter laden")
     history.add_argument("--von", help="erstes Quartal, z. B. 2023q1 (sonst: drei Vorjahre)")
@@ -852,6 +897,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     if args.command == "backup-pruefen":
         # Ohne die laufende Datenbank: Die kann im Ernstfall gerade fehlen.
         return _check_backup(backup_dir)
+    if args.command == "waechter-pruefen":
+        return _check_heartbeat()
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
     try:

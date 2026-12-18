@@ -24,7 +24,7 @@ sie nach, sobald der Laptop wieder an ist.
 
    Jede Zeile beginnt mit `OK`, `WARNUNG` oder `FEHLT`. Bei `FEHLT` endet der
    Befehl mit Exit-Code 1, und der Testlauf wird noch nicht angelegt. Geprüft
-   werden `SEC_USER_AGENT`, dass die Datenbank nicht in OneDrive liegt, dass
+   werden `SEC_USER_AGENT`, ob ein Wächter eingerichtet ist, dass die Datenbank nicht in OneDrive liegt, dass
    `FINANCE_AI_BACKUP_DIR` gesetzt ist und die jüngste Kopie sich zurückspielen
    lässt, ob die Insider-Historie für dieses Jahr Lücken hat und was fürs
    nächste Jahr noch fehlt, und bei laufenden Testläufen, ob die Regeln im
@@ -68,11 +68,50 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
 3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände und den ETF.
 4. Entscheidung mit den eingefrorenen Regeln, zum Zeitpunkt „jetzt“.
 5. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
+6. Ein Lebenszeichen an den Wächter, falls eingerichtet.
 
 Scheitert der Kursabruf, wird nicht entschieden. Sonst würden Signale wegen
 eines Netzfehlers dauerhaft abgelehnt. Weichen die Regeln im Code vom Stand
 beim Anlegen ab, verweigert die Entscheidung. Dann braucht es einen neuen
 Testlauf oder die Änderung wird zurückgenommen.
+
+## Wächter
+
+Ein Programm kann nicht selbst melden, dass es nicht läuft. Deshalb ruft jeder
+Lauf am Ende eine Adresse bei einem Dienst außerhalb des Laptops auf. Bleibt
+das 3 Stunden aus, schickt der Dienst einen Push (WEG-ZUM-ECHTEN-GELD.md,
+Abschnitt 6).
+
+Einrichten, einmalig durch A:
+
+1. Konto bei [healthchecks.io](https://healthchecks.io) anlegen und einen
+   Check erstellen: „Simple“, Period 1 Stunde, Grace Time 2 Stunden.
+2. Dort unter „Integrations“ einen Push-Kanal fürs Handy verbinden.
+3. Die Ping-Adresse als `FINANCE_AI_HEARTBEAT_URL` in `.env` eintragen. Wer sie
+   kennt, kann selbst Lebenszeichen senden und so einen Ausfall verdecken.
+   Deshalb wie ein Passwort behandeln.
+4. Probe senden:
+
+   ```
+   python -m finance_ai.betrieb waechter-pruefen
+   ```
+
+   Ab dann wartet der Dienst auf das nächste Lebenszeichen. Läuft noch kein
+   Testlauf, den Check dort pausieren.
+
+Gut zu wissen:
+
+- Das Lebenszeichen heißt nur, dass der Lauf bis zum Ende kam. Scheitern Scan
+  oder Kurse, kommt es trotzdem, der Fehler steht im Protokoll. Einen Push bei
+  mehreren Fehlern in Folge gibt es noch nicht.
+- Der Dienst kann nicht unterscheiden, ob der Laptop aus ist oder das Programm
+  hängt. Ist der Laptop länger als 3 Stunden aus, kommt also auch ein Push.
+- Es werden keine Daten über den Lauf gesendet, nur der Aufruf selbst.
+- Kommt das Lebenszeichen nicht an, schreibt der Lauf das in seine Ausgabe.
+  Am Ergebnis des Laufs ändert es nichts.
+- Nach dem Ende des Testlaufs zuerst die Aufgabe in der Windows-Aufgabenplanung
+  abschalten, dann den Check beim Dienst pausieren. Andersherum hebt der
+  nächste Lauf die Pause wieder auf, und später kommt ein Fehlalarm.
 
 ## Kontrolle
 
