@@ -109,7 +109,9 @@ Gut zu wissen:
 - Es werden keine Daten über den Lauf gesendet, nur der Aufruf selbst.
 - Kommt das Lebenszeichen nicht an, schreibt der Lauf das in seine Ausgabe.
   Am Ergebnis des Laufs ändert es nichts.
-- Nach dem Ende des Testlaufs den Check beim Dienst pausieren.
+- Nach dem Ende des Testlaufs zuerst die Aufgabe in der Windows-Aufgabenplanung
+  abschalten, dann den Check beim Dienst pausieren. Andersherum hebt der
+  nächste Lauf die Pause wieder auf, und später kommt ein Fehlalarm.
 
 ## Kontrolle
 

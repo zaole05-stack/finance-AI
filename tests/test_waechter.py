@@ -79,6 +79,8 @@ def test_setting_is_read_without_surrounding_spaces(monkeypatch):
     f"https://hc-ping.com/{SECRET}/1",  # Exit-Code 1 heißt Fehler
     f"https://[hc-ping.com/{SECRET}",
     f"https://hc-ping.com/{SECRET} x",
+    "https://hc-ping.com/<kennung>",  # Platzhalter aus .env.example
+    f"https://hc-ping.com:abc/{SECRET}",
 ])
 def test_unusable_address_is_refused_without_repeating_it(monkeypatch, value):
     monkeypatch.setenv("FINANCE_AI_HEARTBEAT_URL", value)

@@ -41,8 +41,10 @@ def heartbeat_url() -> str | None:
     try:
         parts = urlsplit(value)
         last = parts.path.rstrip("/").rpartition("/")[2]
+        parts.port  # wirft ValueError, wenn der Port keine Zahl ist
+        # Spitze Klammern: der Platzhalter aus .env.example wurde nicht ersetzt.
         usable = parts.scheme == "https" and bool(parts.hostname) and not any(
-            c.isspace() for c in value
+            c.isspace() or c in "<>" for c in value
         )
     except ValueError:
         usable, last = False, ""
