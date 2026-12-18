@@ -26,7 +26,7 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
    Meldung kommen in diese Tabelle (Beschluss 14). Fehlen der Tabelle Werktage,
    die die Einstufung braucht, wartet der Scan, bis sie mit `historie-laden`
    oder `historie-nachladen` geladen sind;
-3. Stundenkurse für offene Signale, Bestände und den ETF;
+3. Stundenkurse für offene Signale, Bestände, frisch Verkauftes und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
 5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
@@ -94,6 +94,8 @@ QuarterDownload = Callable[[set[str]], dict[str, Path]]
 
 DEFAULT_DB = Path("data") / "finance_ai.sqlite"
 DEFAULT_RAW_DIR = Path("data") / "raw"
+# So viele Tage zurück lädt jeder Lauf Kurse.
+PRICE_DAYS = 7
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,10 +125,14 @@ def scan_start(conn: sqlite3.Connection, run: TestRun) -> datetime:
 
 
 def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set[str]:
-    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF.
+    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, frische Orders, ETF.
 
-    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Dann zählen
-    nur noch Bestände und ETF.
+    Nach einem Verkauf ist der Bestand weg, aber der Balken, zu dem die Order
+    ausgeführt wird, kommt erst danach. Deshalb zählen auch Ticker aus Orders
+    der letzten `PRICE_DAYS` Tage.
+
+    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Offene
+    Signale zählen dann nicht.
     """
     tickers = {run.settings.benchmark_ticker}
     for spec in run.portfolios:
@@ -136,7 +142,9 @@ def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set
                 conn, portfolio, at, experts=spec.experts, since=run.started_at
             )
             tickers |= {s.ticker for s in pending}
-        tickers |= set(holdings_from_orders(storage.list_orders(conn, portfolio)))
+        orders = storage.list_orders(conn, portfolio)
+        tickers |= set(holdings_from_orders(orders))
+        tickers |= {o.ticker for o in orders if o.created_at >= at - timedelta(days=PRICE_DAYS)}
     return tickers
 
 
@@ -178,7 +186,7 @@ def run_once(
     missing: list[str] = []
     orders = 0
     try:
-        missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now)
+        missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now, PRICE_DAYS)
     except Exception as error:  # noqa: BLE001
         errors.append(f"Kurse: {error}. Keine Entscheidung in diesem Lauf.")
     else:
