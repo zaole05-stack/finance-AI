@@ -17,8 +17,15 @@ gespeicherte Balken stehen aber noch in alter. `download` erkennt das an den
 überlappenden Balken: Weichen die ältesten davon alle um denselben Faktor ab,
 werden alle älteren gespeicherten Balken mit ihm umgerechnet und der Faktor in
 `price_adjustments` vermerkt. `split_factor_since` gibt ihn an `Account`
-weiter, der damit die Stückzahl alter Orders umrechnet. Ohne Überlappung (der
-Ticker war über eine Woche nicht verfolgt) bleibt ein Split unerkannt.
+weiter, der damit die Stückzahl alter Orders umrechnet.
+
+Ist eine große Anpassung zu sehen, aber kein einheitlicher Faktor (etwa Split
+und Dividende auf einmal), speichert `download` nichts und wirft
+`UnclearAdjustmentError`. Sonst stünden alte und neue Größe nebeneinander, und
+ab dem nächsten Abruf fiele das nicht mehr auf. Der Ticker bekommt bis zur
+Klärung keine neuen Kurse. Damit die Überlappung auch nach längerer Pause
+reicht, beginnt jeder Abruf spätestens eine Woche vor dem letzten gespeicherten
+Balken.
 
 Yahoo liefert Stundenkurse nur für die letzten 730 Tage. Die Daten sind
 inoffiziell und nur für private Nutzung gedacht.
@@ -47,6 +54,20 @@ ADJUSTMENT_TOLERANCE = Decimal("0.001")
 MIN_ADJUSTED_BARS = 3
 # Die jüngsten Balken der Überlappung dürfen ohne Muster abweichen.
 RECENT_REVISED_BARS = 2
+# Ab dieser Abweichung sperrt eine Anpassung ohne klaren Faktor den Ticker.
+# Darunter liegen kleine Korrekturen und übliche Dividenden, darüber Splits.
+UNCLEAR_THRESHOLD = Decimal("0.03")
+# So weit reicht ein Abruf vor den letzten gespeicherten Balken zurück.
+OVERLAP = timedelta(days=7)
+# Älter liefert Yahoo keine Stundenkurse (730 Tage, ein Tag Reserve).
+MAX_AGE = timedelta(days=729)
+
+
+class UnclearAdjustmentError(NoPriceError):
+    """Die Kursreihe wurde angepasst, der Faktor ist aber nicht eindeutig.
+
+    Ein `NoPriceError`, damit ein gesperrter Ticker die anderen nicht aufhält.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,10 +129,18 @@ class CachedPriceSource:
         self._conn = conn
         self._fetcher = fetcher
         self._clock = clock
+        # Ticker, deren letzter Abruf wegen unklarer Anpassung nicht gespeichert
+        # wurde, mit der Meldung dazu.
+        self.unclear: dict[str, str] = {}
 
     def download(self, ticker: str, start: datetime, end: datetime) -> int:
-        """Lädt Balken und speichert die abgeschlossenen. Gibt deren Anzahl zurück."""
+        """Lädt Balken und speichert die abgeschlossenen. Gibt deren Anzahl zurück.
+
+        Wirft `UnclearAdjustmentError` und speichert nichts, wenn die Reihe
+        angepasst wurde und der Faktor nicht eindeutig ist (Modultext).
+        """
         now = self._clock()
+        start = self._start_with_overlap(ticker, start, now)
         bars = [bar for bar in self._fetcher(ticker, start, end) if bar.end <= now]
         if not bars:
             raise NoPriceError(
@@ -123,22 +152,44 @@ class CachedPriceSource:
             # gleichzeitig laden, beide die alten Balken und rechneten sie zweimal um.
             if not self._conn.in_transaction:
                 self._conn.execute("BEGIN IMMEDIATE")
-            self._apply_adjustment(bars, min(now, end))
-            self._conn.executemany(
-                """
-                INSERT INTO price_bars VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (ticker, bar_start) DO UPDATE SET
-                    bar_end = excluded.bar_end, open = excluded.open, close = excluded.close
-                """,
-                [
-                    (b.ticker, to_db_time(b.start), to_db_time(b.end), str(b.open), str(b.close))
-                    for b in bars
-                ],
+            clear = self._apply_adjustment(bars, min(now, end))
+            if clear:
+                self._conn.executemany(
+                    """
+                    INSERT INTO price_bars VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (ticker, bar_start) DO UPDATE SET
+                        bar_end = excluded.bar_end, open = excluded.open, close = excluded.close
+                    """,
+                    [
+                        (b.ticker, to_db_time(b.start), to_db_time(b.end), str(b.open), str(b.close))
+                        for b in bars
+                    ],
+                )
+        # Erst hier werfen: Im Block nähme die Ausnahme auch zurück, was der
+        # Aufrufer in derselben Transaktion schon geschrieben hat.
+        if not clear:
+            message = (
+                f"{_key(ticker)}: Kursreihe angepasst, Faktor nicht eindeutig. "
+                "Neue Kurse nicht gespeichert, bitte prüfen"
             )
+            self.unclear[_key(ticker)] = message
+            raise UnclearAdjustmentError(message)
+        self.unclear.pop(_key(ticker), None)
         return len(bars)
 
-    def _apply_adjustment(self, bars: list[Bar], seen_at: datetime) -> None:
+    def _start_with_overlap(self, ticker: str, start: datetime, now: datetime) -> datetime:
+        """Beginn des Abrufs, vorgezogen bis eine Woche vor den letzten gespeicherten Balken."""
+        last = self._conn.execute(
+            "SELECT MAX(bar_start) FROM price_bars WHERE ticker = ?", (_key(ticker),)
+        ).fetchone()[0]
+        if last is None:
+            return start
+        return min(start, max(from_db_time(last) - OVERLAP, now - MAX_AGE))
+
+    def _apply_adjustment(self, bars: list[Bar], seen_at: datetime) -> bool:
         """Rechnet ältere Balken um, wenn die neuen eine Anpassung zeigen (Modultext).
+
+        `False` heißt: große Anpassung ohne eindeutigen Faktor, nichts speichern.
 
         `seen_at` ist das Ende des Abrufs: Ab dann rechnet ein Lauf mit den neuen
         Kursen. Stand ein Balken schon vorher in neuer Größe da, gilt sein Beginn.
@@ -165,12 +216,14 @@ class CachedPriceSource:
         # korrigiert. Sonst bliebe ein Split für immer unerkannt, denn ab dem
         # nächsten Abruf stimmt die Überlappung wieder.
         settled = overlap[changed : max(changed, len(overlap) - RECENT_REVISED_BARS)]
-        if changed < MIN_ADJUSTED_BARS or any(abs(r - 1) > ADJUSTMENT_TOLERANCE for _, r in settled):
-            return
+        rest_unchanged = all(abs(r - 1) <= ADJUSTMENT_TOLERANCE for _, r in settled)
+        if changed == 0 or (changed < MIN_ADJUSTED_BARS and changed < len(overlap) and rest_unchanged):
+            return True  # nichts angepasst oder nur einzelne Balken korrigiert
         ratios = [r for _, r in overlap[:changed]]
         factor = median(ratios)
-        if any(abs(r / factor - 1) > ADJUSTMENT_TOLERANCE for r in ratios):
-            return
+        uniform = all(abs(r / factor - 1) <= ADJUSTMENT_TOLERANCE for r in ratios)
+        if changed < MIN_ADJUSTED_BARS or not rest_unchanged or not uniform:
+            return all(abs(r - 1) <= UNCLEAR_THRESHOLD for r in ratios)
         factor = _snap(factor)
         if changed < len(overlap):
             boundary = overlap[changed][0]
@@ -193,6 +246,7 @@ class CachedPriceSource:
             "INSERT INTO price_adjustments VALUES (?, ?, ?)",
             (ticker, to_db_time(effective), str(factor)),
         )
+        return True
 
     def adjustments(self, ticker: str) -> list[tuple[datetime, Decimal]]:
         """Erkannte Anpassungen: (ab wann die Kurse in neuer Größe galten, Faktor)."""

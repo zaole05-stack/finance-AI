@@ -13,6 +13,7 @@ from finance_ai.paper_trading.market_data import (
     HOUR,
     Bar,
     CachedPriceSource,
+    UnclearAdjustmentError,
     bars_from_frame,
     fetch_yahoo_hourly,
 )
@@ -334,3 +335,91 @@ def test_adjustment_is_decided_under_the_write_lock(tmp_path, monkeypatch):
     assert locked == [True]
     assert src.adjustments("ABC") == [(t(21, day=23), D("0.5"))]
     conn.close()
+
+
+# --- Anpassung erkennbar, aber Faktor nicht eindeutig (Review zu PR 40) ---
+
+
+def unclear_source():
+    """Gespeichert: 20. und 23. in alter Größe. Yahoo liefert Split 2:1 und eine
+    Dividende (Stichtag 23., 16:30) auf einmal, also zwei verschiedene Faktoren."""
+    old = hourly("ABC", 20, ["90"] * 2) + hourly("ABC", 23, ["100"] * 5)
+    src = split_source(old, t(20, day=23))
+    new = hourly("ABC", 23, ["49", "49", "50", "50", "50"]) + hourly("ABC", 24, ["50"] * 2)
+    src._fetcher = fake_fetcher(new)
+    src._clock = lambda: t(20, day=24)
+    return src
+
+
+def all_bars(src):
+    return src._conn.execute("SELECT * FROM price_bars ORDER BY ticker, bar_start").fetchall()
+
+
+def test_unclear_factor_stores_nothing_and_is_an_error():
+    src = unclear_source()
+    before = all_bars(src)
+    with pytest.raises(UnclearAdjustmentError, match="ABC.*nicht eindeutig"):
+        src.download("ABC", t(0, day=23), t(20, day=24))
+    assert all_bars(src) == before
+    assert src.adjustments("ABC") == []
+    assert list(src.unclear) == ["ABC"]
+
+
+def test_unclear_factor_does_not_roll_back_the_callers_transaction():
+    src = unclear_source()
+    src._conn.execute("INSERT INTO price_adjustments VALUES ('XYZ', '2026-11-01', '2')")
+    with pytest.raises(UnclearAdjustmentError):
+        src.download("ABC", t(0, day=23), t(20, day=24))
+    assert len(src.adjustments("XYZ")) == 1
+
+
+def test_unclear_factor_stays_an_error_after_the_window_has_moved_on():
+    # Ohne längeres Fenster gäbe es nach einer Woche keine Überlappung mehr, und
+    # die neuen Kurse kämen doch neben die alten.
+    src = unclear_source()
+    everything = src._fetcher("ABC", None, None) + [
+        Bar("ABC", datetime(2026, 12, 4, 14, 30, tzinfo=UTC),
+            datetime(2026, 12, 4, 15, 30, tzinfo=UTC), D("50"), D("50"))
+    ]
+    src._fetcher = lambda ticker, start, end: [b for b in everything if start <= b.start < end]
+    now = datetime(2026, 12, 4, 20, tzinfo=UTC)
+    src._clock = lambda: now
+    before = all_bars(src)
+    with pytest.raises(UnclearAdjustmentError):
+        src.download("ABC", now - timedelta(days=7), now)
+    assert all_bars(src) == before
+
+
+def test_split_is_found_although_the_ticker_was_not_tracked_for_weeks():
+    src = split_source(hourly("ABC", 2, ["100"] * 4), t(20, day=2))
+    everything = hourly("ABC", 2, ["50"] * 4) + hourly("ABC", 24, ["51"] * 2)
+    src._fetcher = lambda ticker, start, end: [b for b in everything if start <= b.start < end]
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=17), t(20, day=24))
+    assert src.adjustments("ABC") == [(t(20, day=24), D("0.5"))]
+
+
+def test_split_with_too_few_stored_bars_is_unclear():
+    src = split_source(hourly("ABC", 23, ["100"] * 2), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 2) + hourly("ABC", 24, ["50"] * 2))
+    src._clock = lambda: t(20, day=24)
+    with pytest.raises(UnclearAdjustmentError):
+        src.download("ABC", t(0, day=23), t(20, day=24))
+
+
+def test_small_uneven_corrections_are_stored():
+    # Kleine Korrekturen und Dividenden dürfen einen Ticker nicht sperren.
+    src = split_source(hourly("ABC", 23, ["100"] * 5), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["99", "99.5", "99.7", "99.8", "100"]))
+    src._clock = lambda: t(21, day=23)
+    assert src.download("ABC", t(0, day=23), t(21, day=23)) == 5
+    assert src.unclear == {}
+
+
+def test_unclear_mark_is_cleared_by_the_next_good_download():
+    src = unclear_source()
+    with pytest.raises(UnclearAdjustmentError):
+        src.download("ABC", t(0, day=23), t(20, day=24))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 5))
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    assert src.unclear == {}
