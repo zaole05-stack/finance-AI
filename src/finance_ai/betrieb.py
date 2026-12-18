@@ -34,6 +34,10 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 
 Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würden
 Signale wegen eines Netzfehlers dauerhaft mit „kein aktueller Kurs“ abgelehnt.
+
+Nach `testlauf-beenden` entfallen Scan und Entscheidung. Backup und Kurse für
+Bestände und ETF bleiben, bis die Aufgabe abgeschaltet ist: Die Auswertung
+führt die letzten Orders erst mit dem nächsten Kursbalken aus.
 """
 
 from __future__ import annotations
@@ -54,6 +58,7 @@ from typing import TYPE_CHECKING
 from finance_ai import waechter
 from finance_ai.core import insider_history, storage
 from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
+from finance_ai.core.backup import backup as write_backup
 from finance_ai.core.bugfixes import BugFix, list_bugfixes, save_bugfix
 from finance_ai.core.insider_history import (
     NEW_YORK,
@@ -118,14 +123,19 @@ def scan_start(conn: sqlite3.Connection, run: TestRun) -> datetime:
 
 
 def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set[str]:
-    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF."""
+    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF.
+
+    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Dann zählen
+    nur noch Bestände und ETF.
+    """
     tickers = {run.settings.benchmark_ticker}
     for spec in run.portfolios:
         portfolio = run.portfolio(spec)
-        pending = storage.pending_signals(
-            conn, portfolio, at, experts=spec.experts, since=run.started_at
-        )
-        tickers |= {s.ticker for s in pending}
+        if not run.is_ended:
+            pending = storage.pending_signals(
+                conn, portfolio, at, experts=spec.experts, since=run.started_at
+            )
+            tickers |= {s.ticker for s in pending}
         tickers |= set(holdings_from_orders(storage.list_orders(conn, portfolio)))
     return tickers
 
@@ -143,6 +153,9 @@ def run_once(
 
     Fehler einzelner Schritte stehen im Protokoll. Netz und SEC werfen sehr
     verschiedene Ausnahmen, deshalb fängt jeder Schritt `Exception`.
+
+    Für einen beendeten Testlauf entfallen Scan und Entscheidung. Das ist kein
+    Fehler: `scan_until` bleibt leer, der Lauf gilt als gelungen.
     """
     now = clock()
     errors: list[str] = []
@@ -155,11 +168,12 @@ def run_once(
         errors.append(f"Backup: {error}")
 
     since, until, new = scan_start(conn, run), None, 0
-    try:
-        new = storage.save_new_signals(conn, scan(since, now))
-        until = now
-    except Exception as error:  # noqa: BLE001
-        errors.append(f"Scan: {error}")
+    if not run.is_ended:
+        try:
+            new = storage.save_new_signals(conn, scan(since, now))
+            until = now
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"Scan: {error}")
 
     missing: list[str] = []
     orders = 0
@@ -168,11 +182,12 @@ def run_once(
     except Exception as error:  # noqa: BLE001
         errors.append(f"Kurse: {error}. Keine Entscheidung in diesem Lauf.")
     else:
-        try:
-            decisions = run_test_run(conn, run, now, prices, market_cap)
-            orders = sum(len(d.orders) for d in decisions)
-        except Exception as error:  # noqa: BLE001
-            errors.append(f"Entscheidung: {error}")
+        if not run.is_ended:
+            try:
+                decisions = run_test_run(conn, run, now, prices, market_cap)
+                orders = sum(len(d.orders) for d in decisions)
+            except Exception as error:  # noqa: BLE001
+                errors.append(f"Entscheidung: {error}")
 
     result = OperationRun(
         test_run=run.id,
@@ -524,11 +539,16 @@ def _require_run(conn: sqlite3.Connection, run_id: str) -> TestRun:
 def _create(conn: sqlite3.Connection, args, now: datetime) -> int:
     from finance_ai.experts.insider import EXPERT
 
+    if get_test_run(conn, args.id) is not None:
+        raise SystemExit(f"Testlauf {args.id!r} gibt es schon. Eine andere --id wählen.")
     rules = code_rules()
-    run = create_test_run(
-        conn, args.id, args.name, args.owner, now, load_settings(conn),
-        default_portfolios([EXPERT]), code_rules=rules,
-    )
+    try:
+        run = create_test_run(
+            conn, args.id, args.name, args.owner, now, load_settings(conn),
+            default_portfolios([EXPERT]), code_rules=rules,
+        )
+    except ValueError as error:
+        raise SystemExit(f"Nicht angelegt: {error}") from error
     print(f"Testlauf {run.id} angelegt, Start {run.started_at:%Y-%m-%d %H:%M} UTC.")
     print(f"Portfolios: {', '.join(run.portfolio(s) for s in run.portfolios)}")
     print(f"Regeln im Code: {fingerprint(rules)[:12]}. Einstellungen sind eingefroren.")
@@ -610,11 +630,16 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
         CachedPriceSource(conn),
         yahoo_market_cap, backup_dir,
     )
-    print(_line(result))
+    print(_line(result, run))
     _heartbeat()
-    later = next_year_gaps(conn, run, result.started_at)
-    if later:
-        print(later)
+    if run.is_ended:
+        print(f"Testlauf {run.id} ist seit {run.ended_at:%Y-%m-%d %H:%M} UTC beendet: nur noch "
+              "Backup und Kurse. Die Aufgabe in der Windows-Aufgabenplanung abschalten, "
+              "sobald die Auswertung steht.")
+    else:
+        later = next_year_gaps(conn, run, result.started_at)
+        if later:
+            print(later)
     return 0 if result.ok else 1
 
 
@@ -659,7 +684,7 @@ def _bugfix(conn: sqlite3.Connection, args, now: datetime) -> int:
     return 0
 
 
-def _end(conn: sqlite3.Connection, args, now: datetime) -> int:
+def _end(conn: sqlite3.Connection, args, now: datetime, backup_dir: Path) -> int:
     run = _require_run(conn, args.testlauf)
     if not args.bestaetigen:
         raise SystemExit(
@@ -670,6 +695,12 @@ def _end(conn: sqlite3.Connection, args, now: datetime) -> int:
     except sqlite3.IntegrityError as error:
         raise SystemExit(f"Nicht beendet: {error}") from error
     print(f"Testlauf {run.id} beendet, Ende {now:%Y-%m-%d %H:%M} UTC.")
+    # Der Endstand soll auch dann in der Kopie stehen, wenn danach kein Lauf mehr kommt.
+    try:
+        print(f"Backup des Endstands: {write_backup(conn, backup_dir, 'ende', now)}")
+    except (OSError, sqlite3.Error, BackupError) as error:
+        print(f"Backup des Endstands fehlgeschlagen: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -805,8 +836,13 @@ def _ready(conn: sqlite3.Connection, args, db: Path, backup_dir: Path, now: date
     return 0
 
 
-def _line(r: OperationRun) -> str:
-    scan = "Scan fehlgeschlagen" if r.scan_until is None else f"{r.new_signals} neue Signale"
+def _line(r: OperationRun, run: TestRun) -> str:
+    if r.scan_until is not None:
+        scan = f"{r.new_signals} neue Signale"
+    elif run.ended_at is not None and r.started_at >= run.ended_at:
+        scan = "kein Scan (Testlauf beendet)"
+    else:
+        scan = "Scan fehlgeschlagen"
     parts = [f"{r.started_at:%Y-%m-%d %H:%M} UTC", scan, f"{r.orders} Orders"]
     if r.missing_prices:
         parts.append(f"ohne Kurs: {', '.join(r.missing_prices)}")
@@ -879,10 +915,10 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
         if args.command == "bugfix":
             return _bugfix(conn, args, clock())
         if args.command == "testlauf-beenden":
-            return _end(conn, args, clock())
-        _require_run(conn, args.testlauf)
+            return _end(conn, args, clock(), backup_dir)
+        run = _require_run(conn, args.testlauf)
         for entry in list_operation_runs(conn, args.testlauf, args.anzahl):
-            print(_line(entry))
+            print(_line(entry, run))
         for bug in list_bugfixes(conn, args.testlauf):
             print(
                 f"Bug-Fix {bug.fixed_at:%Y-%m-%d %H:%M} UTC · {bug.rule} · {bug.reason} "
