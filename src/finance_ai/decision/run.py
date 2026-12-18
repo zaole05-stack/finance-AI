@@ -12,6 +12,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from finance_ai.core import storage
 from finance_ai.core.models import MAIN_PORTFOLIO, ROUTINE, shadow_portfolio
@@ -20,6 +21,7 @@ from finance_ai.decision.agent import (
     Decision,
     DecisionRules,
     MarketCapLookup,
+    MarketCapUnavailable,
     decide,
     holdings_from_orders,
 )
@@ -94,6 +96,8 @@ def _decide_all(
     market_cap: MarketCapLookup | None,
     since: datetime | None,
 ) -> list[Decision]:
+    if market_cap is not None:
+        market_cap = _once_per_ticker(market_cap)
     decisions = []
     for portfolio, spec in portfolios:
         pending = storage.pending_signals(conn, portfolio, at, experts=spec.experts, since=since)
@@ -111,6 +115,24 @@ def _decide_all(
         storage.save_decision(conn, portfolio, at, decision.orders, decision.outcomes)
         decisions.append(decision)
     return decisions
+
+
+def _once_per_ticker(lookup: MarketCapLookup) -> MarketCapLookup:
+    """Ein Abruf je Ticker und Lauf. Alle Portfolios bekommen dieselbe Antwort, auch den Fehler."""
+    answers: dict[str, Decimal | None | MarketCapUnavailable] = {}
+
+    def cached(ticker: str) -> Decimal | None:
+        if ticker not in answers:
+            try:
+                answers[ticker] = lookup(ticker)
+            except MarketCapUnavailable as error:
+                answers[ticker] = error
+        answer = answers[ticker]
+        if isinstance(answer, MarketCapUnavailable):
+            raise answer
+        return answer
+
+    return cached
 
 
 def download_recent_prices(

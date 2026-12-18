@@ -30,8 +30,9 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
    „jetzt“ (Beschluss 6, Variante A);
 5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt.
 
-Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würden
-Signale wegen eines Netzfehlers dauerhaft mit „kein aktueller Kurs“ abgelehnt.
+Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würde
+mit veralteten Kursen gekauft. Fehlen nur für einzelne Ticker die Kurse,
+bleiben deren Signale offen, bis sie zu alt sind.
 """
 
 from __future__ import annotations
@@ -68,11 +69,12 @@ from finance_ai.core.testrun import (
     get_test_run,
     list_test_runs,
 )
-from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
+from finance_ai.decision.agent import NO_PRICE, MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
 from finance_ai.paper_trading.market_data import CachedPriceSource
+from finance_ai.paper_trading.prices import NoPriceError
 
 if TYPE_CHECKING:
     from finance_ai.data.sec_insider_history import QuarterLoad
@@ -162,12 +164,26 @@ def run_once(
     orders = 0
     try:
         missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now)
+        etf = run.settings.benchmark_ticker
+        if etf in missing:
+            # yfinance meldet Störungen oft als leere Antwort. Ohne diese Prüfung
+            # liefe die Entscheidung mit den Kursen der letzten gelungenen Stunde.
+            raise NoPriceError(f"auch für den Vergleichs-ETF {etf} keine Kurse")
     except Exception as error:  # noqa: BLE001
         errors.append(f"Kurse: {error}. Keine Entscheidung in diesem Lauf.")
     else:
         try:
             decisions = run_test_run(conn, run, now, prices, market_cap)
             orders = sum(len(d.orders) for d in decisions)
+            unavailable = sorted({
+                d.signals[sid].ticker
+                for d in decisions for sid, reason in d.deferred if reason != NO_PRICE
+            })
+            if unavailable:
+                errors.append(
+                    f"Börsenwert: Abruf gescheitert für {', '.join(unavailable)}. "
+                    "Die Signale bleiben offen."
+                )
         except Exception as error:  # noqa: BLE001
             errors.append(f"Entscheidung: {error}")
 
