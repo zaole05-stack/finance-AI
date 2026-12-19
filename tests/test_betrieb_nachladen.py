@@ -409,3 +409,15 @@ def test_cli_deleted_filing_does_not_hide_one_that_failed(cli, capsys):
 
     assert f"{LEE}: Zeitüberschreitung" in capsys.readouterr().out
     assert days_in(cli.path) == set()
+
+
+def test_cli_index_that_appears_later_replaces_the_holiday(cli):
+    """Der Feiertag steht mit null Meldungen da, sonst bliebe er trotz Index stehen."""
+    index = NOV_24["form.20261124.idx"]
+    cli(Edgar({"form.20261125.idx": index}), "--von", "2026-11-24", "--bis", "2026-11-25")
+    cli(Edgar({"form.20261124.idx": index}), *ONE_DAY)
+
+    conn = storage.connect(cli.path)
+    filings = dict(conn.execute("SELECT day, filings FROM insider_history_days"))
+    conn.close()
+    assert filings["2026-11-24"] == 5

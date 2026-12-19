@@ -258,3 +258,17 @@ def test_network_error_while_trying_again_does_not_count_as_deleted():
 
     assert result.failed == (f"{CBK}: Zeitüberschreitung",)
     assert not result.deleted(date(2026, 12, 31))
+
+
+def test_three_filings_missing_for_a_moment_are_all_tried_again():
+    """Genau so viele, wie noch als gelöscht gelten können."""
+    class Once(Edgar):
+        def get(self, url):
+            name = url.rsplit("/", 1)[-1]
+            first = name not in self.requested
+            text = super().get(url)
+            return None if first and name.startswith((ALDX, CBK, LEE)) else text
+
+    result = form4_backfill.load_day(storage.connect(), Once(NOV_24), DAY)
+
+    assert (result.new, result.failed, result.not_found) == (8, (), 0)
