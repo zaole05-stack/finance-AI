@@ -1,0 +1,270 @@
+# Entscheidungsvorlage bis zum Piloten
+
+Stand: 2026-12-16 · von A (@zaole05-stack) · an B (@Jumikage), C (@elouanhsg), D (@flooo13)
+
+**Pilot** heißt hier: der kurze Test auf dem Paper-Konto des Brokers aus
+[WEG-ZUM-ECHTEN-GELD.md](../WEG-ZUM-ECHTEN-GELD.md), Abschnitt 3. Dort gibt das
+System zum ersten Mal selbst Orders auf.
+
+## Warum diese Vorlage
+
+Seit dem 29.11. kommen alle Commits von A. Im Dezember gab es keinen Review und
+einen einzigen Kommentar in einem PR, ebenfalls von A. Am Code liegt es nicht, dass der Pilot
+noch nicht starten kann. Es fehlen Entscheidungen, und es fehlen Reviews: Regel 3
+verlangt eine zweite Person, und 11 PRs warten (Stand 18.12.).
+
+Alle offenen Fragen stehen hier an einer Stelle. Zu jeder gibt es einen Vorschlag
+und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
+
+## So antwortet ihr
+
+- Kommentar in den PR zu dieser Datei, je Punkt eine Zeile:
+  `E3: OK` oder `E3: dagegen, weil … Gegenvorschlag: …`.
+- **Schweigen zählt diesmal nicht als Zustimmung.** Bei Offen 11 ist die
+  Einwandfrist ohne Kommentar abgelaufen. Seitdem ist unklar, ob der Beschluss
+  gilt. Jeder Punkt braucht deshalb ein ausdrückliches OK der Personen in der
+  Spalte „Wer“.
+- Strittige Punkte klären wir in einem kurzen Gespräch. Vorschlag: Woche ab
+  dem 11.01.2027.
+- Was beschlossen ist, trägt A danach in [BEREICH-A.md](../BEREICH-A.md) und
+  [KONZEPT.md](../KONZEPT.md) ein (Regel 5).
+
+## Übersicht
+
+| Nr | Frage | Vorschlag A | Wer | Frist |
+|---|---|---|---|---|
+| **E1** | Papiertest über 6 Monate oder Backtest mit Test auf dem Paper-Konto? | Backtest und Paper-Konto, wie in WEG beschrieben | alle | 08.01. |
+| **E2** | Welcher Broker? | Trading 212, wenn drei Prüfungen bestehen, sonst Interactive Brokers | alle | 08.01. |
+| **E3** | Routine-Regel: nur Insider mit dreijähriger Historie oder nur Routinekäufer ausschließen? | wie in der Studie: nur Insider mit Historie, opportunistische behalten | B | 15.01. |
+| **E4** | Haltedauer | 30 Tage statt 91 | B, alle | 15.01. |
+| **E5** | Plätze und Startkapital im Backtest | 15 Plätze, 15.000 USD | B | 15.01. |
+| **E6** | Reihenfolge der Kandidaten | Vorrang der Führung (0,6) streichen, sonst bleibt alles | B | 15.01. |
+| **E7** | „Kein freier Platz“: endgültig oder 3 Tage offen? | 3 Tage offen, wie im Backtest | B | 15.01. |
+| **E8** | Quelle für den Börsenwert | SEC-Rechnung wie im Backtest, unbekannt heißt ablehnen | B | 15.01. |
+| **E9** | Fenster-Regel im Backtest-Urteil | `vor-etf` | B | 15.01. |
+| **E10** | Abrechnung wenig gehandelter Werte im Backtest | B macht einen Vorschlag mit Quelle | B | 15.01. |
+| **E11** | Vergleichs-ETF | IWM | alle | 15.01. |
+| **E12** | Reviews der offenen PRs | B prüft #44, #55, #58 und #45, bestätigt Entscheidung 6 aus #54 | B | 15.01. |
+| **E13** | Auswertung der Beobachtungs-Portfolios und Testläufe im Dashboard | bis nach dem Piloten verschieben | B | 15.01. |
+
+Die Punkte E3 bis E11 gehören zum Regelwerk. Es wird eingefroren, bevor der
+Backtest läuft, und gilt danach unverändert im Betrieb. Wer eine Regel erst
+festlegt, nachdem er Ergebnisse gesehen hat, misst den Zufall mit (WEG,
+Abschnitt 2).
+
+## Block 1: entscheidet über alles Weitere (Frist 08.01.2027)
+
+### E1 – Offen 11 bestätigen
+
+**Frage:** Gilt [WEG-ZUM-ECHTEN-GELD.md](../WEG-ZUM-ECHTEN-GELD.md)? Dann gibt
+es keinen Papiertest über 6 Monate. An seine Stelle treten der Backtest mit
+zurückgehaltenem Zeitraum (2011-07 bis 2022-12 prüfen, 2023–2026 genau einmal
+auswerten) und ein Test von mindestens 10 Handelstagen auf dem Paper-Konto.
+
+**Vorschlag:** bestätigen. Bei etwa 20 Trades in 6 Monaten ist ein Urteil kaum
+belastbar ([BEREICH-A.md](../BEREICH-A.md), Offen 1). Der Backtest umfasst mehr
+als zehn Jahre.
+
+**Folgen:**
+- Offen 3 (mehrere Testläufe) fällt weg.
+- Der stündliche Dauerbetrieb bleibt als technische Grundlage. Der Pilot fährt
+  denselben Lauf, nur mit dem Broker anstelle der Papier-Engine.
+- A passt KONZEPT.md und PLAN.md an.
+
+### E2 – Broker
+
+**Stand** (WEG, Abschnitt 7, geprüft am 28.11.): Alpaca fällt weg. Trading 212
+führt laut Vergleichsportalen die Steuer ab. Die offizielle Seite dazu war
+nicht lesbar. Bei drei Punkten ist unklar, ob es geht:
+1. Ist die API bei deutschen Konten freigeschaltet?
+2. Gibt es im echten Handel Limit-Orders?
+3. Sind unsere Signale handelbar?
+
+Interactive Brokers deckt breit ab. Dafür muss man sich einmal pro Woche mit
+zweitem Faktor anmelden und die Steuer selbst erklären.
+
+**Vorschlag:** A eröffnet bis zum 08.01. ein Demo-Konto bei Trading 212 und
+prüft dort die Punkte 1 und 3. Für Punkt 3 dienen die Signale von April bis
+September 2026 als Liste. Punkt 2 lässt sich im Demo-Konto nicht prüfen. Dafür
+fragt A beim Support schriftlich nach. Scheitert ein Punkt, wird es Interactive Brokers. Die Wahl
+betrifft echtes Geld, deshalb entscheiden alle.
+
+## Block 2: Regelwerk vor dem Einfrieren (Frist 15.01.2027)
+
+### E3 – Routine-Regel und Insider ohne Historie
+
+**Gemessen** ([Nachlauf](2026-12-11-nachlauf-signalmenge.md), April bis
+September 2026): Von 1.369 Signalen im Segment sind
+
+| Einstufung | Signale |
+|---|---|
+| Routine | 59 |
+| opportunistisch | 123 (knapp 5 pro Woche) |
+| nicht einstufbar | 1.187 (87 %) |
+
+Nicht einstufbar heißt: Der Insider hat keine dreijährige Historie.
+
+**Studie:** Cohen, Malloy & Pomorski (2012) stufen nur Insider mit
+dreijähriger Historie ein. Opportunistische Käufe bringen im Folgemonat
+90 Basispunkte mehr als Insider-Trades insgesamt (t = 4,64), Routinekäufe 14
+(t = 0,81). Über Insider ohne Historie sagt die Studie nichts
+([Datencheck-Befunde, Abschnitt 3](2026-11-28-datencheck-befunde.md)).
+
+**Wege:**
+- **a) wie in der Studie:** nur Insider mit Historie, davon nur die
+  opportunistischen. Bleiben knapp 5 Signale pro Woche.
+- **b) nur Routinekäufer ausschließen:** Das nimmt 4 % weg. Das
+  Haupt-Portfolio kauft dann fast alles, auch die 87 %, für die es keinen
+  Beleg gibt.
+
+**Vorschlag: a.** Nur für diese Auswahl gibt es einen Studienbeleg. Mit
+Weg b würde der Backtest überwiegend eine Strategie prüfen, die keine Studie
+stützt. Der Preis von a: Der Backtest hat weniger Trades, und die Messung wird
+ungenauer.
+
+### E4 – Haltedauer
+
+**Stand:** Der Code hält 91 Tage. Keine geprüfte Studie belegt das. Cohen et al.
+messen einen Monat. Der Renditezeitraum bei Lakonishok & Lee (2001) ist nicht
+gegen den Volltext geprüft (BEREICH-A.md, Offen 1).
+
+**Vorschlag:** 30 Tage, wie in der Studie. Wer 91 Tage behalten will, bringt
+bis zur Frist eine Quelle dafür.
+
+### E5 – Plätze und Startkapital
+
+**Rechnung:** Mit Weg a aus E3 bleiben knapp 5 Signale pro Woche. Mit E8
+fällt etwa ein Fünftel weg, es bleiben knapp 4. Bei 30 Tagen Haltedauer
+(rund 4,3 Wochen) wären im Mittel etwa 16 Positionen gleichzeitig offen.
+
+Beide Richtungen kosten etwas:
+- **Zu viele Plätze:** Leere Plätze bleiben Bargeld. Bargeld verdient nichts
+  und zählt im Vergleich mit dem ETF gegen das Portfolio.
+- **Zu wenige Plätze:** Signale werden abgelehnt, und die Reihenfolge (E6)
+  entscheidet, welche gekauft werden.
+
+**Vorschlag:** 15 Plätze, knapp unter dem Mittel. Startkapital 15.000 USD im
+Backtest: Dann kostet die feste Gebühr von 1 USD je Order 0,1 % bei 1.000 USD
+pro Position, wie in Offen 2 gefordert. Die Höhe der echten Einzahlung ist
+davon getrennt (Block 4).
+
+**Gilt nur mit E3 = a.** Mit Weg b sind es rund 50 Signale pro Woche. Dann sind
+die Plätze immer voll, und E6 sowie der gestaffelte Einstieg aus der
+[Lückenanalyse](https://github.com/zaole05-stack/finance-AI/pull/45)
+(Befund 2) werden wichtig.
+
+### E6 – Reihenfolge der Kandidaten
+
+**Stand:** `decide()` sortiert nach `confidence`, dann nach der Zahl der
+Signale je Aktie, dann nach dem frühesten Signal. Die Führung bekommt 0,6
+statt 0,5 und damit Vorrang. Diesen Vorrang deckt keine Studie (Beschluss 11).
+
+**Vorschlag:** Vorrang der Führung streichen, die übrige Reihenfolge behalten.
+Mit E5 entscheidet sie nur, wenn mehr Signale kommen als im Mittel.
+
+### E7 – „Kein freier Platz“
+
+**Stand** (Lückenanalyse, Befund 7a): Im Betrieb ist jede Ablehnung endgültig.
+Der Backtest legt dagegen jeden Tag alle Signale der letzten 3 Tage neu vor.
+Damit messen beide nicht dieselbe Auswahl.
+
+**Vorschlag:** Der Betrieb lässt „kein freier Platz“ offen, bis das Signal
+älter als 3 Tage ist. Der Backtest ist die Messung, also muss der Betrieb ihm
+folgen. Den Code ändert A in `core/` und `decision/`.
+
+### E8 – Börsenwert
+
+**Stand** (Lückenanalyse, Befund 7): Im Betrieb kommt der Börsenwert von Yahoo,
+im Backtest aus der Aktienzahl der SEC. Bei 21 % der Signale (536 von 2.580)
+kann der Backtest ihn nicht berechnen.
+
+**Vorschlag:** Beide nutzen die Rechnung des Backtests. Ist der Börsenwert
+unbekannt, wird das Signal in beiden abgelehnt. Das kostet etwa ein Fünftel
+der Signale, wenn der Anteil bei den opportunistischen Signalen ähnlich ist.
+Das ist nicht gemessen. Dafür messen Backtest und Betrieb dieselbe Strategie.
+
+### E9 – Fenster-Regel
+
+**Stand** ([Backtest-Plan](2026-11-26-insider-backtest.md)): „Bestanden“
+verlangt im Mittel mindestens 5 Prozentpunkte Vorsprung je 6-Monats-Fenster,
+und das in mindestens 60 % der Fenster. Der zweite Teil ist doppeldeutig.
+Gemeint sein können 60 % der Fenster vor dem ETF (`vor-etf`) oder 60 % mit
+mindestens 5 Prozentpunkten (`5pp`).
+
+**Vorschlag:** `vor-etf`. Die Höhe des Vorsprungs prüft schon der Mittelwert.
+Der Anteil der Fenster soll prüfen, ob der Vorsprung regelmäßig auftritt.
+`5pp` würde die Höhe ein zweites Mal verlangen.
+
+**Wichtig:** Die Regel muss vor dem Lauf feststehen. Beide Lesarten zu
+rechnen und dann eine zu wählen, wäre Data Snooping.
+
+### E10 – Wenig gehandelte Werte
+
+**Frage** (WEG, „Noch offen“): Wie rechnet der Backtest Käufe in kleinen,
+wenig gehandelten Werten ab? Im echten Handel kann eine Order dort weit vom
+letzten Kurs ausgeführt werden.
+
+**Vorschlag:** B schlägt bis zur Frist eine Regel mit Quelle vor, etwa eine
+Untergrenze für das Handelsvolumen oder einen Aufschlag auf die Slippage. Die
+Regel gilt dann in Backtest und Betrieb gleich.
+
+### E11 – Vergleichs-ETF
+
+**Vorschlag:** IWM (iShares Russell 2000). Er ist im Code voreingestellt
+(`core/settings.py`), und die Messungen der Lückenanalyse nutzen ihn bereits.
+
+## Block 3: Reviews und Zuständigkeiten (Frist 15.01.2027)
+
+### E12 – Reviews
+
+Stand 18.12.: 11 PRs sind offen, alle von A. #49, #51, #53 und #54 sind
+gemergt. Vorschlag für B, in dieser Reihenfolge:
+
+1. Entscheidung 6 aus #54 nachträglich bestätigen: Bei Lücken in der Historie
+   wartet der Scan. Damit ist auch Offen 10 entschieden („wer stuft ein“): der
+   Lauf, nicht der Experte.
+2. #55 und #58: Der Scan füllt die Lücke vor dem Feed aus den Tagesindizes und
+   meldet gescheiterte Abrufe. Beide ändern `experts/insider.py` und
+   `data/sec_edgar.py`, die laut CODEOWNERS B gehören.
+3. #44: Kursspeicher, `daily_prices.py` gehört A und B gemeinsam.
+4. #45: Lückenanalyse.
+
+Die übrigen PRs (#39, #40, #43, #47, #48, #57) kann jede zweite Person prüfen.
+#43 steckt ganz in #47. Damit beim Mergen möglichst wenig nachzuarbeiten ist:
+#39, #44, #40, #43, #47, #55, #58, #57, #48. #57 und #48 berühren dieselben
+Stellen in `betrieb.py` wie die PRs davor, A passt sie dann an.
+
+### E13 – Auswertung und Dashboard
+
+Offen 7 (Testläufe im Dashboard) und Offen 10 (Beobachtungs-Portfolios in der
+Auswertung) dienen dem Papiertest über 6 Monate. Gilt E1, prüft der Pilot nur
+die Technik.
+
+**Vorschlag:** beide bis nach dem Piloten verschieben.
+
+## Block 4: nicht vor dem Piloten
+
+Diese Punkte bleiben offen, blockieren den Piloten aber nicht:
+
+- Vor dem ersten echten Euro: Höhe der Einzahlung, Obergrenze pro Position,
+  Notgroschen, Verlustgrenze relativ zum ETF (KONZEPT, „Offen“).
+- LLM-Budget (C): Der Pilot handelt nur Insider-Signale.
+- Devisen-Experte (D): läuft getrennt vom Aktien-Testlauf.
+- Day Trading: Das Urteil der Latenz-Messung (Stufe 0) kommt etwa Anfang
+  Januar. Die nächste Studiensuche für Stufe N ist im März 2027.
+
+## Zeitplan, wenn die Fristen halten
+
+Das ist eine Schätzung von A, keine Zusage. Jede Woche Verzug bei den
+Entscheidungen verschiebt alles um eine Woche.
+
+| Bis | Was | Wer |
+|---|---|---|
+| 08.01.2027 | E1 und E2 entschieden, Demo-Konto bei Trading 212 geprüft | alle, A |
+| 15.01.2027 | Regelwerk (E3 bis E11) entschieden und eingefroren | B, alle |
+| Anfang Februar | Backtest: Prüfabschnitt, danach einmal der zurückgehaltene Zeitraum | B |
+| Anfang Februar | Anbindung an den Broker, parallel: Orders, Abgleich der Bestände, Abschalten bei −25 %, Notfall-Verkauf, tägliche Mail | A |
+| frühestens Anfang bis Mitte März | Pilot: mindestens 10 Handelstage, je 5 Käufe und Verkäufe | A |
+
+Der Pilot startet nur, wenn der Backtest „bestanden“ ergibt. Bei „knapp“ oder
+„durchgefallen“ wird weiterentwickelt, nicht investiert (WEG, Abschnitt 2).
