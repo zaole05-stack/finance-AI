@@ -188,3 +188,36 @@ def test_evaluate_reports_per_portfolio_against_etf():
 )
 def test_verdict_rules(ret, bench, finished, expected):
     assert verdict(ret, bench, finished) is expected
+
+
+def test_held_positions_take_up_slots():
+    buy = Order(MAIN_PORTFOLIO, "DDD", Side.BUY, D("1"), T0 - DAY, ("alt",), "Kauf")
+    d = decide(MAIN_PORTFOLIO, [sig("AAA", conf=0.6), sig("BBB")], holdings_from_orders([buy]), T0, PRICES, RULES)
+    # Zwei Plätze, einer ist belegt.
+    assert [o.ticker for o in d.orders] == ["AAA"]
+    assert ("insider:BBB:0", None, "kein freier Platz (Rang 2)") in d.outcomes
+
+
+@pytest.mark.parametrize("price", ["3000", "4900"])
+def test_one_share_within_the_budget_is_bought(price):
+    # Budget je Position: 10000 / 2 * 0.98 = 4900
+    d = decide(MAIN_PORTFOLIO, [sig("EEE")], {}, T0, prices(EEE=price), RULES)
+    assert [o.quantity for o in d.orders] == [D("1")]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"start_cash": D("0")},
+        {"max_positions": 0},
+        {"holding_period": timedelta(0)},
+        {"max_signal_age": timedelta(0)},
+    ],
+)
+def test_rules_reject_values_without_meaning(bad):
+    with pytest.raises(ValueError):
+        DecisionRules(**bad)
+
+
+def test_rules_accept_a_single_position():
+    assert DecisionRules(max_positions=1).max_positions == 1

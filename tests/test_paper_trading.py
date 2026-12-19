@@ -243,3 +243,21 @@ def test_simulate_until_leaves_orders_pending_and_ignores_later_prices():
     assert accounts.delayed.rejections == []
     # Ohne Stichtag wird wie bisher alles ausgeführt.
     assert simulate(orders, PRICES, D("1000"), NO_SLIP)[MAIN_PORTFOLIO].pending_delayed == ()
+
+
+def test_proportional_fee_is_charged_on_the_sale():
+    costs = CostModel(fee_fixed=D("10"), fee_rate=D("0.1"), slippage_rate=D("0"), tax_rate=D("0"))
+    account = Account("a", D("1000"), costs)
+    account.buy("ABCD", D("90"), D("10"), at("11-23", 15))  # 900 + 10 + 90 Gebühr
+    assert account.cash == D("0")
+    fill = account.sell("ABCD", D("90"), D("20"), at("11-24", 15))
+    assert fill.fee == D("190")  # 10 + 10 % von 1800
+    assert account.cash == D("1610")
+
+
+def test_benchmark_invests_everything_that_the_fees_leave():
+    costs = CostModel(fee_fixed=D("10"), fee_rate=D("0.1"), slippage_rate=D("0"), tax_rate=D("0"))
+    source = StaticPriceSource({"IWM": [(at("11-23", 15), D("10"))]})
+    account = buy_and_hold("IWM", at("11-23", 14), source, D("1000"), costs)
+    assert account.position("IWM").quantity == D("90")  # 900 + 10 + 10 % von 900
+    assert account.cash == D("0")
