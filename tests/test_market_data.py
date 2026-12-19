@@ -503,3 +503,17 @@ def test_yahoo_switching_between_old_and_new_prices_after_a_split_keeps_working(
         expected = D(before) / 100
         assert src.split_factor_since("XYZ", first) == expected
         assert src.first_at_or_after("XYZ", first) == (first, D(before))
+
+
+def test_dividend_factor_is_not_rounded_away():
+    """0.995 liegt nah an 1. Gerundet bliebe die Dividende in den alten Kursen unberücksichtigt."""
+    src = split_source(hourly("ABC", 23, ["200"] * 4), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["199"] * 4) + hourly("ABC", 24, ["199"] * 4))
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    assert [f for _, f in src.adjustments("ABC")] == [D("0.995")]
+
+
+def test_bar_that_ends_right_now_is_stored():
+    src = split_source(hourly("ABC", 24, ["10", "11"]), t(16, 30))
+    assert src.last_at_or_before("ABC", t(16, 30)) == (t(16, 30), D("11"))
