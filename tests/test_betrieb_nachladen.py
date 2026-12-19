@@ -379,12 +379,16 @@ def test_cli_day_is_complete_when_the_sec_has_deleted_a_filing(cli, capsys):
     assert days_in(cli.path) == {date(2026, 11, 24)}
 
 
-@pytest.mark.parametrize("now, complete", [(datetime(2026, 11, 30, 12, tzinfo=UTC), False), (NOW, True)])
-def test_cli_waits_seven_days_before_a_missing_filing_counts_as_deleted(cli, now, complete):
+@pytest.mark.parametrize("now, complete", [
+    (datetime(2026, 12, 1, 3, tzinfo=UTC), False),  # in New York noch der 30.11.
+    (NOW, True),
+])
+def test_cli_waits_seven_days_before_a_missing_filing_counts_as_deleted(cli, capsys, now, complete):
     code = cli(Edgar(NOV_24, {CBK: None}), *ONE_DAY, clock=lambda: now)
 
     assert code == (0 if complete else 1)
     assert bool(days_in(cli.path)) is complete
+    assert ("ab 2026-12-01" in capsys.readouterr().out) is not complete
 
 
 @pytest.mark.parametrize("missing, complete", [(3, True), (4, False)])

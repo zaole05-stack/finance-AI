@@ -199,9 +199,11 @@ def mark_day_loaded(
 ) -> None:
     """Merkt einen Tag aus dem Tagesindex als vollständig geladen. Der erste Eintrag bleibt.
 
-    Nur für Tage, deren Meldungen alle gelesen wurden, oder für Werktage ohne
-    Index vor einem Tag mit Index (Feiertag, `filings = 0`). Hat ein solcher
-    Tag später doch einen Index, ersetzt der Eintrag mit Meldungen den leeren.
+    Nur für Tage, deren Meldungen alle gelesen wurden (außer wenigen, die die SEC
+    gelöscht hat, siehe `data/form4_backfill.py`; `filings` zählt sie mit), oder
+    für Werktage ohne Index vor einem Tag mit Index (Feiertag, `filings = 0`).
+    Hat ein solcher Tag später doch einen Index, ersetzt der Eintrag mit
+    Meldungen den leeren.
     """
     with conn:
         conn.execute(

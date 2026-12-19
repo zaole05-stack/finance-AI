@@ -497,7 +497,9 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
     print(f"{len(loaded)} Tage, {sum(entry.filings for entry in loaded)} Meldungen, "
           f"{sum(entry.new for entry in loaded)} neue Trades.")
     for entry in incomplete:
-        print(f"Unvollständig: {entry.day} (wiederholen mit {repeat(entry)})")
+        start = entry.deleted_from()
+        hint = f"; ab {start} gelten die fehlenden als gelöscht" if start else ""
+        print(f"Unvollständig: {entry.day} (wiederholen mit {repeat(entry)}{hint})")
     # Tage ohne Index am Ende des Zeitraums: Ob Feiertag oder noch nicht
     # veröffentlicht, lässt sich erst sagen, wenn ein späterer Tag einen Index hat.
     waiting = []
