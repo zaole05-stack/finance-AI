@@ -277,6 +277,44 @@ def test_partial_sell_after_split_sells_same_share():
     assert account.fills[1].quantity == D("8")
 
 
+def split_between_23_and_24():
+    """Split 2:1 in der Nacht zum 24., erkannt am 24. um 20:00. Kurs 100, danach 50."""
+    src = split_source(hourly("ABC", 23, ["100"] * 4), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["50"] * 4))
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    return src
+
+
+def abc(side, quantity, at):
+    return Order(MAIN_PORTFOLIO, "ABC", side, D(quantity), at, ("s1",), "Test")
+
+
+def test_second_partial_sell_after_split_sells_the_rest():
+    orders = [
+        abc(Side.BUY, "10", t(14, 30, day=23)),
+        abc(Side.SELL, "4", t(14, 30, day=24)),
+        abc(Side.SELL, "3", t(15, 30, day=24)),
+        abc(Side.SELL, "3", t(16, 30, day=24)),
+    ]
+    account = simulate(orders, split_between_23_and_24(), D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert [f.quantity for f in account.fills] == [D("20"), D("8"), D("6"), D("6")]
+    assert account.positions == []
+    assert account.cash == D("2000")
+
+
+def test_new_position_after_split_does_not_count_the_old_one():
+    orders = [
+        abc(Side.BUY, "10", t(14, 30, day=23)),
+        abc(Side.SELL, "10", t(15, 30, day=23)),
+        abc(Side.BUY, "10", t(16, 30, day=23)),
+        abc(Side.SELL, "5", t(14, 30, day=24)),
+    ]
+    account = simulate(orders, split_between_23_and_24(), D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert account.fills[-1].quantity == D("10")
+    assert account.position("ABC").quantity == D("10")
+
+
 def test_buy_from_the_run_that_saw_the_split_is_not_converted():
     # Der Lauf um 20:00 lädt erst die Kurse (Split erkannt) und entscheidet dann
     # mit dem neuen Kurs 50. Seine Order rechnet schon in neuen Stück.
