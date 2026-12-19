@@ -1,5 +1,6 @@
 """Tests: Befehl `startklar` (betrieb.py). Kein Netz."""
 
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -210,3 +211,16 @@ def test_ended_test_is_not_checked(setup, capsys):
 
     assert startklar(setup) == 0
     assert "insider-91d" not in capsys.readouterr().out
+
+
+def test_copy_from_a_newer_program_version_is_not_usable(setup, capsys):
+    (copy,) = setup.backups.iterdir()
+    raw = sqlite3.connect(copy)
+    raw.execute("PRAGMA user_version = 9999")
+    raw.commit()
+    raw.close()
+
+    code = startklar(setup)
+
+    assert code == 1
+    assert line(capsys.readouterr().out, "Backup zurückspielen").startswith("FEHLT")
