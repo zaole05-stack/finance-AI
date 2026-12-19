@@ -189,6 +189,7 @@ def run_once(
             except Exception as error:  # noqa: BLE001
                 errors.append(f"Entscheidung: {error}")
 
+    errors += [f"Kurse: {message}." for _, message in sorted(prices.unclear.items())]
     result = OperationRun(
         test_run=run.id,
         started_at=now,

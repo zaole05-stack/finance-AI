@@ -75,6 +75,12 @@ eines Netzfehlers dauerhaft abgelehnt. Weichen die Regeln im Code vom Stand
 beim Anlegen ab, verweigert die Entscheidung. Dann braucht es einen neuen
 Testlauf oder die Änderung wird zurückgenommen.
 
+Steht im Protokoll „Kursreihe angepasst, Faktor nicht eindeutig“, hat Yahoo die
+Kurse eines Tickers stark geändert, aber nicht mit einem einheitlichen Faktor,
+etwa bei Split und Dividende in derselben Woche. Der Ticker bekommt dann keine
+neuen Kurse, bis A das geklärt hat. Die anderen Ticker laufen weiter. Die
+Meldung kommt in jedem Lauf wieder, solange der Ticker gebraucht wird.
+
 ## Wächter
 
 Ein Programm kann nicht selbst melden, dass es nicht läuft. Deshalb ruft jeder

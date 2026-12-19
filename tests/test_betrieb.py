@@ -115,6 +115,28 @@ def test_failed_price_download_skips_the_decision(db):
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
 
 
+def test_unclear_price_adjustment_is_an_error_but_other_tickers_go_on(db):
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+
+    def split_and_dividend(ticker, start, end):
+        bars = fetcher(ticker, start, end)
+        if ticker != "AAA":
+            return bars
+        half = len(bars) // 2
+        return [
+            Bar(b.ticker, b.start, b.end, D(p), D(p))
+            for b, p in zip(bars, ["4"] * half + ["5"] * (len(bars) - half), strict=True)
+        ]
+
+    result = once(conn, run, backups, lambda s, n: [sig("BBB", n=1)], at=T0 + HOUR,
+                  fetch=split_and_dividend)
+
+    assert "AAA" in result.error and "nicht eindeutig" in result.error
+    assert "AAA" in result.missing_prices
+    assert "BBB" in {o.ticker for o in storage.list_orders(conn)}
+
+
 def test_changed_code_rules_are_an_error_in_the_log(db, monkeypatch):
     conn, run, backups = db
     monkeypatch.setattr(insider, "DEFAULT_MIN_VALUE", D("1"))

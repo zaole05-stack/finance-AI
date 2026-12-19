@@ -55,6 +55,11 @@ Unternehmen und Nischenwerten.
   einmal mit simulierter Freigabe-Verzögerung (1 Stunde). Daran zeigt sich, ob
   Phase 1 mit manueller Freigabe überhaupt funktionieren kann.
 - **Vergleichsmaßstab:** ein Small-Cap-ETF.
+- **Gesamtrendite:** Dividenden zählen mit, als wären sie wieder angelegt. Das
+  gilt für Aktien und ETF gleich, sonst wäre der Vergleich schief. Die Kurse
+  sind dafür um Splits und Dividenden bereinigt. Quellensteuer auf Dividenden
+  wird nicht abgezogen. Anpassungen bis 0,1 % rechnet die Kursreihe nicht auf
+  ältere Kurse um.
 
 ### Regeln
 
