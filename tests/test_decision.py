@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
@@ -188,3 +189,29 @@ def test_evaluate_reports_per_portfolio_against_etf():
 )
 def test_verdict_rules(ret, bench, finished, expected):
     assert verdict(ret, bench, finished) is expected
+
+
+def test_orders_are_compared_and_saved_under_the_write_lock(tmp_path, monkeypatch):
+    """Ohne Sperre könnte ein zweiter Lauf zwischen Vergleich und Speichern Orders anlegen."""
+    db = tmp_path / "lauf.sqlite"
+    conn = storage.connect(db)
+    storage.save_signal(conn, sig("AAA"))
+    locked = []
+    original = storage.save_decision
+
+    def probe(*args, **kwargs):
+        other = sqlite3.connect(db, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            locked.append(False)
+            other.rollback()
+        except sqlite3.OperationalError:
+            locked.append(True)
+        finally:
+            other.close()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "save_decision", probe)
+    run_decisions(conn, T0, PRICES, ["insider"], RULES)
+    conn.close()
+    assert locked and all(locked)
