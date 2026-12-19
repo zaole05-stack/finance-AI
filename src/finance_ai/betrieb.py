@@ -66,7 +66,7 @@ from finance_ai.core.insider_history import (
     missing_quarters,
     quarters_between,
 )
-from finance_ai.core.models import Signal
+from finance_ai.core.models import Order, Signal
 from finance_ai.core.settings import load_settings
 from finance_ai.core.testrun import (
     TestRun,
@@ -80,6 +80,7 @@ from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
+from finance_ai.paper_trading.engine import DEFAULT_APPROVAL_DELAY
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
 if TYPE_CHECKING:
@@ -128,8 +129,8 @@ def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set
     """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, frische Orders, ETF.
 
     Nach einem Verkauf ist der Bestand weg, aber der Balken, zu dem die Order
-    ausgeführt wird, kommt erst danach. Deshalb zählen auch Ticker aus Orders
-    der letzten `PRICE_DAYS` Tage.
+    ausgeführt wird, kommt erst danach. Deshalb zählen auch Ticker aus Orders,
+    die noch kein gespeicherter Balken in beiden Depots ausführt.
 
     Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Offene
     Signale zählen dann nicht.
@@ -144,8 +145,17 @@ def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set
             tickers |= {s.ticker for s in pending}
         orders = storage.list_orders(conn, portfolio)
         tickers |= set(holdings_from_orders(orders))
-        tickers |= {o.ticker for o in orders if o.created_at >= at - timedelta(days=PRICE_DAYS)}
+        tickers |= {o.ticker for o in orders if not _has_bar_to_execute(conn, o)}
     return tickers
+
+
+def _has_bar_to_execute(conn: sqlite3.Connection, order: Order) -> bool:
+    """Ob ein Kurs da ist, der die Order auch im verzögerten Depot ausführt."""
+    earliest = storage.to_db_time(order.created_at + DEFAULT_APPROVAL_DELAY)
+    return conn.execute(
+        "SELECT 1 FROM price_bars WHERE ticker = ? AND bar_start >= ? LIMIT 1",
+        (order.ticker.strip().upper(), earliest),
+    ).fetchone() is not None
 
 
 def run_once(

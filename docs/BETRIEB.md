@@ -65,7 +65,8 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
    Insider-Historie, wartet der Scan, und das Protokoll nennt die Tage und den
    Befehl zum Nachladen. Im Dezember sagt der Lauf, was vor dem 01.01. noch
    nachzuladen ist.
-3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände und den ETF.
+3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände, den ETF und
+   Orders, die noch auf ihren Ausführungskurs warten.
 4. Entscheidung mit den eingefrorenen Regeln, zum Zeitpunkt „jetzt“.
 5. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
 6. Ein Lebenszeichen an den Wächter, falls eingerichtet.

@@ -106,6 +106,19 @@ def test_sold_ticker_still_gets_the_price_that_executes_the_sale(db, ended):
     assert executed >= sale.created_at
 
 
+def test_sold_ticker_is_tracked_until_a_price_executes_the_sale(db):
+    """Auch nach einer Pause von mehr als einer Woche. Danach braucht es keine Kurse mehr."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    once(conn, run, backups, lambda s, n: [], at=sold_at)
+    later = sold_at + timedelta(days=10)
+
+    assert "AAA" in betrieb.tracked_tickers(conn, run, later)
+    once(conn, run, backups, lambda s, n: [], at=later)
+    assert "AAA" not in betrieb.tracked_tickers(conn, run, later + HOUR)
+
+
 def test_failed_scan_is_logged_and_retried_from_the_same_point(db):
     conn, run, backups = db
     seen = []
