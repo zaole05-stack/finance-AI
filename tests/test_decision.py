@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
@@ -221,3 +222,17 @@ def test_rules_reject_values_without_meaning(bad):
 
 def test_rules_accept_a_single_position():
     assert DecisionRules(max_positions=1).max_positions == 1
+
+
+def test_a_single_remaining_share_is_still_held():
+    buy = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("5"), T0 - 2 * DAY, ("s",), "Kauf")
+    sell = Order(MAIN_PORTFOLIO, "AAA", Side.SELL, D("4"), T0 - DAY, ("s",), "Verkauf")
+    assert holdings_from_orders([buy, sell])["AAA"].quantity == D("1")
+
+
+def test_signal_created_at_the_time_of_the_run_counts_a_later_one_does_not():
+    now = replace(sig("AAA"), created_at=T0)
+    later = replace(sig("BBB"), created_at=T0 + timedelta(seconds=1))
+    d = decide(MAIN_PORTFOLIO, [now, later], {}, T0, PRICES, RULES)
+    assert [o.ticker for o in d.orders] == ["AAA"]
+    assert "insider:BBB:0" not in {sid for sid, _, _ in d.outcomes}
