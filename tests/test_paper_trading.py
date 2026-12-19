@@ -261,3 +261,9 @@ def test_benchmark_invests_everything_that_the_fees_leave():
     account = buy_and_hold("IWM", at("11-23", 14), source, D("1000"), costs)
     assert account.position("IWM").quantity == D("90")  # 900 + 10 + 10 % von 900
     assert account.cash == D("0")
+
+
+@pytest.mark.parametrize("cash", ["0", "-1"])
+def test_account_needs_start_cash(cash):
+    with pytest.raises(ValueError, match="Startkapital"):
+        Account("a", D(cash), COSTS)
