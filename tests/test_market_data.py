@@ -517,3 +517,14 @@ def test_dividend_factor_is_not_rounded_away():
 def test_bar_that_ends_right_now_is_stored():
     src = split_source(hourly("ABC", 24, ["10", "11"]), t(16, 30))
     assert src.last_at_or_before("ABC", t(16, 30)) == (t(16, 30), D("11"))
+
+
+@pytest.mark.parametrize(("close", "next_open"), [("11", "10"), ("10", "11")])
+def test_latest_price_wins_not_the_highest(close, next_open):
+    bars = [
+        Bar("ABC", t(14, 30), t(15, 30), D("10"), D(close)),
+        Bar("ABC", t(15, 30), t(16, 30), D(next_open), D("12")),
+    ]
+    src = split_source(bars, t(17))
+    assert src.last_at_or_before("ABC", t(15, 45)) == (t(15, 30), D(next_open))
+    assert src.last_at_or_before("ABC", t(15, 15)) == (t(14, 30), D("10"))
