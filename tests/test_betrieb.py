@@ -119,6 +119,18 @@ def test_sold_ticker_is_tracked_until_a_price_executes_the_sale(db):
     assert "AAA" not in betrieb.tracked_tickers(conn, run, later + HOUR)
 
 
+def test_sold_ticker_stays_tracked_for_a_week_after_its_price_came(db):
+    """Yahoo rechnet ältere Balken nach einem Split oft erst später um. Das muss ein Lauf sehen."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    once(conn, run, backups, lambda s, n: [], at=sold_at)
+    once(conn, run, backups, lambda s, n: [], at=sold_at + 5 * HOUR)
+
+    assert "AAA" in betrieb.tracked_tickers(conn, run, sold_at + 6 * HOUR)
+    assert "AAA" not in betrieb.tracked_tickers(conn, run, sold_at + timedelta(days=8))
+
+
 def test_failed_scan_is_logged_and_retried_from_the_same_point(db):
     conn, run, backups = db
     seen = []

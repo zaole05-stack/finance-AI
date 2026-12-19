@@ -130,7 +130,9 @@ def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set
 
     Nach einem Verkauf ist der Bestand weg, aber der Balken, zu dem die Order
     ausgeführt wird, kommt erst danach. Deshalb zählen auch Ticker aus Orders,
-    die noch kein gespeicherter Balken in beiden Depots ausführt.
+    die noch kein gespeicherter Balken in beiden Depots ausführt. Orders der
+    letzten `PRICE_DAYS` Tage zählen immer: Yahoo rechnet ältere Balken nach
+    einem Split manchmal erst später um, und nur ein neuer Abruf zeigt das.
 
     Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Offene
     Signale zählen dann nicht.
@@ -145,7 +147,11 @@ def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set
             tickers |= {s.ticker for s in pending}
         orders = storage.list_orders(conn, portfolio)
         tickers |= set(holdings_from_orders(orders))
-        tickers |= {o.ticker for o in orders if not _has_bar_to_execute(conn, o)}
+        recent = at - timedelta(days=PRICE_DAYS)
+        tickers |= {
+            o.ticker for o in orders
+            if o.created_at >= recent or not _has_bar_to_execute(conn, o)
+        }
     return tickers
 
 
