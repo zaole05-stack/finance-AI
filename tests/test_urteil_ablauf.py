@@ -97,3 +97,40 @@ def test_coverage_uses_the_limits_of_the_rules_inclusively():
     signals = [bsignal(cap=r.rules.max_market_cap, confidence=r.rules.min_confidence)]
 
     assert runs.coverage(signals, r)["Zielsegment"]["messbar"] == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "quarters"),
+    [
+        # Erster und letzter Tag eines Quartals gehören dazu, das Nachbarquartal nicht.
+        (date(2012, 1, 1), date(2012, 3, 31), {"2012q1"}),
+        (date(2012, 3, 31), date(2012, 4, 1), {"2012q1", "2012q2"}),
+        (date(2012, 4, 1), date(2012, 6, 30), {"2012q2"}),
+        (date(2011, 12, 31), date(2012, 10, 1), {"2011q4", "2012q1", "2012q2", "2012q3", "2012q4"}),
+    ],
+)
+def test_backtest_loads_exactly_the_quarters_it_touches(start, end, quarters):
+    assert runs._quarters(replace(regelwerk(), start=start, end=end)) == quarters
+
+
+def test_rules_without_size_limit_have_their_own_fingerprint():
+    r = regelwerk()
+    free = replace(r, rules=replace(r.rules, max_market_cap=None))
+
+    assert free.canonical()["Börsenwert_Grenze"] is None
+    assert r.canonical()["Börsenwert_Grenze"] == str(r.rules.max_market_cap)
+    assert runs.fingerprint(free) != runs.fingerprint(r)
+
+
+def test_window_level_with_the_etf_is_not_ahead():
+    assert m.summarize([D("0"), D("0.01")]).share_ahead == 0.5
+
+
+def test_windows_start_monthly_and_end_within_their_section():
+    starts = m.window_starts(VERDICT)
+
+    assert starts[0] == m.VERDICT_START
+    assert all(b == m.add_months(a, 1) for a, b in zip(starts, starts[1:], strict=False))
+    # Das Ende zählt nicht mehr mit, der Tag nach `bt.END` wäre also noch erlaubt.
+    assert m.add_months(starts[-1], m.WINDOW_MONTHS) <= bt.END + timedelta(days=1)
+    assert len(starts) >= 177
