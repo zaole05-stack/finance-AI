@@ -423,3 +423,28 @@ def test_unclear_mark_is_cleared_by_the_next_good_download():
     src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 5))
     src.download("ABC", t(0, day=23), t(20, day=24))
     assert src.unclear == {}
+
+
+def test_yahoo_switching_between_old_and_new_prices_after_a_split_keeps_working():
+    """Liefert Yahoo nach dem Split noch einmal alte Kurse, gelten beide Umrechnungen ab demselben Balken."""
+    first = datetime(2026, 11, 2, 14, 30, tzinfo=UTC)
+    hour = timedelta(hours=1)
+    starts = [first + i * hour for i in range(12)]
+    split = starts[6]
+    state = {"now": split, "before": D(100)}
+
+    def fetch(ticker, start, end):
+        return [
+            Bar(ticker, s, s + hour, price, price)
+            for s in starts
+            if start <= s < end
+            for price in [state["before"] if s < split else D(50)]
+        ]
+
+    src = CachedPriceSource(storage.connect(":memory:"), fetch, clock=lambda: state["now"])
+    for hours, before in ((0, 100), (2, 50), (3, 100), (4, 50), (5, 100), (6, 50)):
+        state.update(now=split + hours * hour, before=D(before))
+        src.download("XYZ", first, state["now"])
+        expected = D(before) / 100
+        assert src.split_factor_since("XYZ", first) == expected
+        assert src.first_at_or_after("XYZ", first) == (first, D(before))

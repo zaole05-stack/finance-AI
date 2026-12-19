@@ -242,8 +242,16 @@ class CachedPriceSource:
                 for start, o, c in older
             ],
         )
+        # Liefert Yahoo nach einem Split noch einmal alte Kurse, gelten Hin- und
+        # Rückrechnung ab demselben Balken. Dann zählt ihr Produkt.
+        known = self._conn.execute(
+            "SELECT factor FROM price_adjustments WHERE ticker = ? AND effective_from = ?",
+            (ticker, to_db_time(effective)),
+        ).fetchone()
+        if known is not None:
+            factor *= Decimal(known[0])
         self._conn.execute(
-            "INSERT INTO price_adjustments VALUES (?, ?, ?)",
+            "INSERT OR REPLACE INTO price_adjustments VALUES (?, ?, ?)",
             (ticker, to_db_time(effective), str(factor)),
         )
         return True
