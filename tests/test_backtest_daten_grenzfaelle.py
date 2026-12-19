@@ -5,9 +5,12 @@ from decimal import Decimal as D
 
 import pytest
 
+from finance_ai.data import sec_company as sc
 from finance_ai.data import sec_insider_datasets as ds
 from finance_ai.evaluation import backtest as bt
+from finance_ai.paper_trading import daily_prices as dp
 from test_backtest import DAY, HOLD, FakePrices, classify, company, filing, shares
+from test_daily_prices import frame
 
 ROW = {
     "TRANS_SHARES": "100", "TRANS_PRICEPERSHARE": "10.5", "TRANS_DATE": "31-JUL-2026",
@@ -46,3 +49,44 @@ def test_row_without_usable_number_is_no_transaction(field, value):
 
 def test_row_without_date_is_no_transaction():
     assert ds._transaction({**ROW, "TRANS_DATE": ""}) is None
+
+
+# --- Firmendaten und Kursprüfung ------------------------------------------------
+
+
+def test_share_count_is_valid_for_exactly_400_days():
+    end = date(2014, 12, 31)
+    info = company(shares=[shares(date(2015, 2, 1), end, 5)])
+
+    assert info.shares_at(end + timedelta(days=400)) == 5
+    assert info.shares_at(end + timedelta(days=401)) is None
+
+
+def test_event_on_the_purchase_day_was_already_known():
+    info = company(events=[sc.Event(DAY, sc.BANKRUPTCY_FORM)])
+
+    assert info.vanish_reason(DAY) is sc.VanishReason.UNKNOWN
+    assert info.missing_price_case(DAY, DAY + HOLD) is sc.MissingPrice.NO_EVENT
+
+
+def test_reported_share_count_of_zero_is_ignored():
+    entries = [{"filed": "2015-02-01", "end": "2014-12-31", "val": v} for v in (0, -1, 7)]
+    tag = {"EntityCommonStockSharesOutstanding": {"units": {"shares": entries}}}
+
+    assert [s.shares for s in sc._shares({"facts": {"dei": tag}})] == [7]
+
+
+def test_day_with_a_price_of_zero_is_skipped():
+    rows = [("2020-08-27", 0.0, 125.0, 122.5, 0.0), ("2020-08-28", 126.0, 124.8, 122.3, 0.0)]
+
+    assert [b.day for b in dp.bars_from_frame(frame(rows))] == [date(2020, 8, 28)]
+
+
+def test_price_tolerance_includes_exactly_25_percent(tmp_path):
+    bars = dp.bars_from_frame(frame([("2020-08-28", 125.0, 125.0, 125.0, 0.0)]))
+    with dp.DailyPriceStore(tmp_path / "p.sqlite", fetcher=lambda ticker: bars) as store:
+        def status(reported):
+            return dp.check_price(store, "ABC", None, date(2020, 8, 28), D(reported)).status
+
+        assert status("100") is dp.PriceStatus.OK  # 25 über 100
+        assert status("99.99") is dp.PriceStatus.MISMATCH
