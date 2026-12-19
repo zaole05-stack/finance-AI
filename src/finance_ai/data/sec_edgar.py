@@ -134,7 +134,10 @@ def _is_missing(url: str, error: urllib.error.HTTPError) -> bool:
         return True
     if error.code != 403 or "/daily-index/" not in url:
         return False
-    return b"<Code>AccessDenied</Code>" in error.read(2000)
+    try:
+        return b"<Code>AccessDenied</Code>" in error.read(2000)
+    except (OSError, http.client.HTTPException):
+        return False  # Antwort nicht lesbar: im Zweifel ein Fehler, kein fehlender Index
 
 
 @dataclass(frozen=True, slots=True)

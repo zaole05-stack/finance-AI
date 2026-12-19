@@ -519,6 +519,23 @@ def test_client_reports_a_lasting_break_off_as_network_error():
     assert len(calls) == 4
 
 
+def test_403_whose_body_breaks_off_stays_an_error():
+    """Ohne lesbaren Text ist nicht klar, ob der Index fehlt. Dann gilt er nicht als fehlend."""
+    from http.client import IncompleteRead
+    from urllib.error import HTTPError
+
+    for broken in (IncompleteRead(b"<Co"), TimeoutError()):
+        error = http_error(403)
+
+        def read(*_args, broken=broken):
+            raise broken
+
+        error.read = read
+        client, _ = flaky_client([error])
+        with pytest.raises(HTTPError):
+            client.get("https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261126.idx")
+
+
 def test_client_gives_up_after_retries():
     client, calls = flaky_client([ConnectionResetError()] * 4)
     with pytest.raises(ConnectionResetError):
