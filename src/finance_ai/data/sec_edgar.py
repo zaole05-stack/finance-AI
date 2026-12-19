@@ -71,7 +71,9 @@ class EdgarClient:
         self._last_request = 0.0
 
     def get(self, url: str) -> str | None:
-        """Text der Seite, oder None bei 404 (z. B. kein Index an Feiertagen).
+        """Text der Seite, oder None, wenn es sie nicht gibt (z. B. kein Index an Feiertagen).
+
+        Das ist ein 404, beim Tagesindex aber ein 403 (`_is_missing`).
 
         Abgebrochene Verbindungen sowie HTTP 429 und 5xx werden mit wachsender
         Wartezeit wiederholt. Bleibt der Fehler, wird er weitergereicht.
@@ -87,7 +89,7 @@ class EdgarClient:
             try:
                 return once(url)
             except urllib.error.HTTPError as error:
-                if error.code == 404:
+                if _is_missing(url, error):
                     return None
                 if (error.code != 429 and error.code < 500) or attempt == self._retries:
                     raise
@@ -112,6 +114,21 @@ class EdgarClient:
                 return response.read()
         finally:
             self._last_request = time.monotonic()
+
+
+def _is_missing(url: str, error: urllib.error.HTTPError) -> bool:
+    """Ob die SEC sagt, dass es die Seite nicht gibt.
+
+    Auf einen Tagesindex, den es nicht gibt (Wochenende, Feiertag, noch nicht
+    veröffentlicht), antwortet sie mit 403 und „AccessDenied“ (geprüft am
+    19.12.2026). Jeder andere 403 bleibt ein Fehler, etwa die Sperre wegen zu
+    vieler Abrufe: Dann kann es den Index geben.
+    """
+    if error.code == 404:
+        return True
+    if error.code != 403 or "/daily-index/" not in url:
+        return False
+    return b"<Code>AccessDenied</Code>" in error.read(2000)
 
 
 @dataclass(frozen=True, slots=True)
