@@ -195,8 +195,25 @@ def test_split_only_before_the_first_unchanged_bar():
     src.download("ABC", t(0, day=23), t(21, day=23))
 
     assert src.first_at_or_after("ABC", t(0, day=20))[1] == D("45")
-    # Ab dem ersten Balken in neuer Größe (17:30) sah der Agent neue Kurse.
-    assert src.adjustments("ABC") == [(t(17, 30, day=23), D("0.5"))]
+    # Ab dem Ende des ersten Balkens in neuer Größe (18:30) sah der Agent neue Kurse.
+    assert src.adjustments("ABC") == [(t(18, 30, day=23), D("0.5"))]
+
+
+def test_order_before_the_first_new_size_bar_closed_is_converted():
+    """Um 17:45 läuft der erste Balken in neuer Größe noch. Der Lauf kennt nur den alten Kurs."""
+    old = hourly("ABC", 23, ["100", "100", "100"])
+    src = split_source(old, t(17, 45, day=23))
+    buy = Order(MAIN_PORTFOLIO, "ABC", Side.BUY, D("10"), t(17, 45, day=23), ("s1",), "Kauf zu 100")
+    src._fetcher = fake_fetcher(old + hourly("ABC", 23, ["50", "50"], first_hour=17))
+    src._clock = lambda: t(20, day=23)
+    src.download("ABC", t(0, day=23), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 5))  # erst jetzt rechnet Yahoo um
+    src._clock = lambda: t(21, day=23)
+    src.download("ABC", t(0, day=23), t(21, day=23))
+
+    account = simulate([buy], src, D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert account.fills[0].quantity == D("20")
+    assert account.cash == D("1000")
 
 
 def test_reverse_split_factor_is_snapped_to_simple_ratio():
@@ -300,7 +317,7 @@ def test_split_detected_despite_revised_latest_bar():
     src._fetcher = fake_fetcher(hourly("ABC", 23, ["50", "50", "50", "50", "48"]))
     src._clock = lambda: t(21, day=23)
     src.download("ABC", t(0, day=23), t(21, day=23))
-    assert src.adjustments("ABC") == [(t(17, 30, day=23), D("0.5"))]
+    assert src.adjustments("ABC") == [(t(18, 30, day=23), D("0.5"))]
 
 
 def test_adjustment_is_decided_under_the_write_lock(tmp_path, monkeypatch):

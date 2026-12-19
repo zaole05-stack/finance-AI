@@ -192,7 +192,8 @@ class CachedPriceSource:
         `False` heißt: große Anpassung ohne eindeutigen Faktor, nichts speichern.
 
         `seen_at` ist das Ende des Abrufs: Ab dann rechnet ein Lauf mit den neuen
-        Kursen. Stand ein Balken schon vorher in neuer Größe da, gilt sein Beginn.
+        Kursen. Stand ein Balken schon vorher in neuer Größe da, gilt sein Ende:
+        Vorher wird er nicht gespeichert, ein Lauf rechnet also noch mit den alten.
         """
         bars = sorted(bars, key=lambda b: b.start)
         ticker = bars[0].ticker
@@ -204,7 +205,7 @@ class CachedPriceSource:
             ).fetchall()
         )
         overlap = [
-            (bar.start, bar.close / Decimal(stored[key]))
+            (bar, bar.close / Decimal(stored[key]))
             for bar in bars
             if (key := to_db_time(bar.start)) in stored
         ]
@@ -226,8 +227,9 @@ class CachedPriceSource:
             return all(abs(r - 1) <= UNCLEAR_THRESHOLD for r in ratios)
         factor = _snap(factor)
         if changed < len(overlap):
-            boundary = overlap[changed][0]
-            effective = min(boundary, seen_at)
+            first_new = overlap[changed][0]
+            boundary = first_new.start
+            effective = min(first_new.end, seen_at)
         else:
             boundary = bars[-1].start + HOUR
             effective = seen_at
