@@ -424,6 +424,9 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
 
     Es gibt keinen Feiertagskalender. Ein Werktag ohne Tagesindex zwischen
     geladenen Tagen wird genannt, aber nicht als Fehler gewertet.
+
+    Hat die SEC eine Meldung gelöscht (`DayLoad.deleted`), gilt der Tag trotzdem
+    als geladen. Sonst bliebe die Lücke offen, bis der Quartalsdatensatz erscheint.
     """
     from finance_ai.config import sec_user_agent
     from finance_ai.data import form4_backfill, sec_edgar
@@ -461,11 +464,12 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
                 f"Fortsetzen mit --von {day}.{before}"
             ) from error
         days.append(result)
+        deleted = result.deleted(today)
         if result.published:
             for holiday in no_index:
                 insider_history.mark_day_loaded(conn, holiday, filings=0, trades=0, at=now)
             no_index.clear()
-        if result.published and result.filings and not result.failed:
+        if result.published and result.filings and (deleted or not result.failed):
             insider_history.mark_day_loaded(
                 conn, day, filings=result.filings, trades=result.new, at=now
             )
@@ -475,13 +479,14 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
             incomplete.append(result)
         elif result.published:
             skipped = f", {result.skipped} ausgelassen" if result.skipped else ""
-            failed = f", {len(result.failed)} nicht geladen" if result.failed else ""
+            why = "bei der SEC gelöscht" if deleted else "nicht geladen"
+            failed = f", {len(result.failed)} {why}" if result.failed else ""
             print(f"{day}: {result.filings} Meldungen, {result.new} neue Trades{skipped}{failed}",
                   flush=True)
             # Gleich nennen: Ein späterer Abbruch überspringt den Schlussbericht.
             for reason in result.failed:
                 print(f"  {reason}", flush=True)
-            if result.failed:
+            if result.failed and not deleted:
                 incomplete.append(result)
         elif day.weekday() < 5:
             print(f"{day}: kein Tagesindex", flush=True)

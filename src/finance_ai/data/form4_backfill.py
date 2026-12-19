@@ -21,6 +21,10 @@ Eigenheiten:
 - Eine Meldung, die sich nicht abrufen oder nicht lesen lässt, wird genannt
   und übersprungen. Scheitern mehrere Abrufe in Folge am Netz, bricht der Tag
   ab, statt jede weitere Meldung einzeln mit Wiederholungen zu versuchen.
+- Die SEC löscht vereinzelt eine Meldung, der Tagesindex nennt sie weiter (am
+  19.10.2026: 0001999371-26-023092). Wiederholen hilft dort nie. Was nach
+  `DELETED_AFTER` noch fehlt, gilt als gelöscht (`DayLoad.deleted`), höchstens
+  `MAX_DELETED` je Tag: Mehr sprechen für eine Störung.
 - Jede Meldung ist ein Abruf. Im Quartalsdatensatz 2025q4 hatte ein Werktag
   zwischen 185 und 1590 Form-4-Meldungen (Median 555), am Wochenende keine.
   Ein veröffentlichter Index ganz ohne Form 4 ist deshalb verdächtig; das
@@ -36,7 +40,7 @@ from __future__ import annotations
 import http.client
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from finance_ai.core.insider_history import save_trades
 from finance_ai.data.form4_history import filing_trades
@@ -51,6 +55,10 @@ from finance_ai.data.sec_edgar import (
 MAX_FAILURES_IN_A_ROW = 5
 # Sekunden zwischen zwei Abrufen: höchstens 2 je Sekunde, wie `latency owners`.
 REQUEST_INTERVAL = 0.5
+# Ab diesem Alter des Tages gilt eine Meldung, die die SEC nicht hat, als gelöscht.
+DELETED_AFTER = timedelta(days=7)
+# Fehlen an einem Tag mehr Meldungen, gilt keine als gelöscht.
+MAX_DELETED = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +69,15 @@ class DayLoad:
     new: int = 0  # neu gespeicherte Trades
     skipped: int = 0  # Trades oder Personen, die die Historie auslässt
     failed: tuple[str, ...] = ()  # „Meldungsnummer: Grund“
+    not_found: int = 0  # davon bei der SEC nicht gefunden
+
+    def deleted(self, today: date) -> bool:
+        """Fehlen nur Meldungen, die die SEC gelöscht hat? Dann ist der Tag fertig."""
+        return (
+            0 < self.not_found <= MAX_DELETED
+            and self.not_found == len(self.failed)
+            and today - self.day >= DELETED_AFTER
+        )
 
 
 def load_day(
@@ -74,7 +91,7 @@ def load_day(
     if index is None:
         return DayLoad(day, published=False)
     refs = parse_form4_index(index)
-    new = skipped = in_a_row = 0
+    new = skipped = in_a_row = not_found = 0
     failed: list[str] = []
     for ref in refs:
         try:
@@ -90,6 +107,7 @@ def load_day(
             continue
         in_a_row = 0
         if text is None:
+            not_found += 1
             failed.append(f"{ref.accession}: bei der SEC nicht gefunden")
             continue
         try:
@@ -100,4 +118,4 @@ def load_day(
         if result.trades:
             new += save_trades(conn, result.trades)
         skipped += result.skipped
-    return DayLoad(day, True, len(refs), new, skipped, tuple(failed))
+    return DayLoad(day, True, len(refs), new, skipped, tuple(failed), not_found)
