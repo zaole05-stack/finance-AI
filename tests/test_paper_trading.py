@@ -267,3 +267,11 @@ def test_benchmark_invests_everything_that_the_fees_leave():
 def test_account_needs_start_cash(cash):
     with pytest.raises(ValueError, match="Startkapital"):
         Account("a", D(cash), COSTS)
+
+
+def test_gain_below_one_dollar_is_taxed_too():
+    costs = CostModel(fee_fixed=D("0"), slippage_rate=D("0"), tax_rate=D("0.25"))
+    account = Account("a", D("100"), costs)
+    account.buy("ABCD", D("1"), D("10"), at("11-23", 15))
+    assert account.sell("ABCD", D("1"), D("10.80"), at("11-24", 15)).tax == D("0.2")
+    assert account.loss_carryforward == D("0")
