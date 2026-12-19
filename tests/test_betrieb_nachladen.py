@@ -1,7 +1,7 @@
 """Tests: Befehl `historie-nachladen` (betrieb.py). Kein Netz."""
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from test_decision import RULES
@@ -10,8 +10,6 @@ from test_insider import ALDX, CBK, DGICA, LEE, NO_TICKER
 
 from finance_ai import betrieb
 from finance_ai.core import storage
-from datetime import date
-
 from finance_ai.core.insider_history import loaded_days, mark_quarter_loaded
 from finance_ai.core.settings import Settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, end_test_run
@@ -361,3 +359,17 @@ def test_cli_records_the_days_before_it_stops(cli):
             "--von", "2026-11-24", "--bis", "2026-11-25")
 
     assert days_in(cli.path) == {date(2026, 11, 24)}
+
+
+@pytest.mark.parametrize(
+    ("day", "quarter"),
+    [
+        (date(2027, 1, 1), "2026q4"),
+        (date(2027, 3, 31), "2026q4"),
+        (date(2027, 4, 1), "2027q1"),
+        (date(2027, 9, 30), "2027q2"),
+        (date(2027, 12, 31), "2027q3"),
+    ],
+)
+def test_history_is_loaded_up_to_the_last_finished_quarter(day, quarter):
+    assert betrieb._previous_quarter(day) == quarter
