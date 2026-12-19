@@ -22,6 +22,7 @@ Er zeigt eine Meldung Minuten nach der Annahme. Zwei Eigenheiten des Feeds:
 
 from __future__ import annotations
 
+import http.client
 import logging
 import re
 import time
@@ -75,7 +76,7 @@ class EdgarClient:
 
         Das ist ein 404, beim Tagesindex aber ein 403 (`_is_missing`).
 
-        Abgebrochene Verbindungen sowie HTTP 429 und 5xx werden mit wachsender
+        Abgebrochene Verbindungen und Antworten sowie HTTP 429 und 5xx werden mit wachsender
         Wartezeit wiederholt. Bleibt der Fehler, wird er weitergereicht.
         """
         return self._retry(self._get_once, url)
@@ -96,6 +97,11 @@ class EdgarClient:
             except OSError:  # Verbindungsabbruch, Zeitüberschreitung
                 if attempt == self._retries:
                     raise
+            except http.client.HTTPException as error:
+                # Eine mitten abgebrochene Antwort (IncompleteRead) ist kein OSError.
+                # Aufrufer behandeln sie wie jeden anderen Netzfehler.
+                if attempt == self._retries:
+                    raise ConnectionError(f"{type(error).__name__}: {error}") from error
             time.sleep(self._backoff * 2**attempt)
         raise AssertionError("unerreichbar")
 

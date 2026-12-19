@@ -500,6 +500,25 @@ def test_client_retries_transient_errors():
     assert len(calls) == 4
 
 
+def test_client_retries_an_answer_that_breaks_off():
+    """IncompleteRead ist kein OSError. Live gesehen am 19.12.2026 beim Nachladen."""
+    from http.client import IncompleteRead
+
+    client, calls = flaky_client([IncompleteRead(b"<SEC"), IncompleteRead(b"<SEC")])
+    assert client.get("u") == "ok"
+    assert len(calls) == 3
+
+
+def test_client_reports_a_lasting_break_off_as_network_error():
+    """Als OSError, sonst bräche eine einzelne Meldung den ganzen Scan ab."""
+    from http.client import IncompleteRead
+
+    client, calls = flaky_client([IncompleteRead(b"<SEC")] * 4)
+    with pytest.raises(OSError, match="IncompleteRead"):
+        client.get("u")
+    assert len(calls) == 4
+
+
 def test_client_gives_up_after_retries():
     client, calls = flaky_client([ConnectionResetError()] * 4)
     with pytest.raises(ConnectionResetError):
