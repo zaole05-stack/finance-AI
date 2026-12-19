@@ -528,3 +528,22 @@ def test_latest_price_wins_not_the_highest(close, next_open):
     src = split_source(bars, t(17))
     assert src.last_at_or_before("ABC", t(15, 45)) == (t(15, 30), D(next_open))
     assert src.last_at_or_before("ABC", t(15, 15)) == (t(14, 30), D("10"))
+
+
+def test_reverse_split_halves_the_shares_and_keeps_the_value():
+    """Zusammenlegung 1:2 in der Nacht zum 24.: halb so viele Stück, doppelter Kurs."""
+    src = split_source(hourly("ABC", 23, ["100"] * 4), t(20, day=23))
+    src._fetcher = fake_fetcher(hourly("ABC", 23, ["200"] * 4) + hourly("ABC", 24, ["200"] * 4))
+    src._clock = lambda: t(20, day=24)
+    src.download("ABC", t(0, day=23), t(20, day=24))
+    orders = [abc(Side.BUY, "10", t(14, 30, day=23)), abc(Side.SELL, "4", t(14, 30, day=24))]
+    account = simulate(orders, src, D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert [f.quantity for f in account.fills] == [D("5"), D("2")]
+    assert account.cash == D("1400")  # 2000 - 1000 + 400
+
+
+def test_sell_without_a_position_is_rejected():
+    order = abc(Side.SELL, "4", t(14, 30, day=24))
+    account = simulate([order], split_between_23_and_24(), D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert [r.order_id for r in account.rejections] == [order.id]
+    assert account.fills == [] and account.cash == D("2000")
