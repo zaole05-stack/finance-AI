@@ -85,6 +85,11 @@ class IncompleteScan(Exception):
 # einer Sperre der SEC scheitern alle, und die Zeile soll lesbar bleiben.
 NAMED_FAILURES = 5
 
+# So weit vor den letzten Scan liest jeder Scan den Feed noch einmal. Die SEC
+# zeigt eine Meldung erst nach ihrem Zeitstempel: Am 18.12.2026 fehlte eine von
+# 21:32:56 Uhr New York in einem späteren Abruf. Ohne Überlappung ginge sie verloren.
+FEED_OVERLAP = timedelta(minutes=30)
+
 
 class _WatchedDownloads:
     """Reicht Abrufe von Meldungen an den Client weiter und merkt sich die gescheiterten.
@@ -336,7 +341,8 @@ def edgar_scan(
     """Atom-Feed für die letzten Stunden, Tagesindizes für alles, was davor fehlt.
 
     Der Feed zeigt höchstens 3.000 Einträge, an vollen Tagen weniger als einen
-    Tag. Zeigt er keinen Eintrag vor `since`, fehlen Meldungen: Dann kommen die
+    Tag. Gelesen wird er ab `FEED_OVERLAP` vor `since`, weil die SEC Meldungen
+    verspätet zeigt. Zeigt er nichts Älteres, fehlen Meldungen: Dann kommen die
     Tagesindizes der Tage von `since` bis zum ältesten Eintrag des Feeds dazu.
     Die Tage sind Tage in New York, so heißen die Indizes. Doppelte Signale
     sind unschädlich.
@@ -379,7 +385,7 @@ def edgar_scan(
         def check(refs) -> list[Signal]:
             return scan_filings(downloads, refs, classify=classify, on_filing=on_filing)
 
-        feed = sec_edgar.read_form4_feed(client, since)
+        feed = sec_edgar.read_form4_feed(client, since - FEED_OVERLAP)
         signals: list[Signal] = []
         open_gap, done = None, None
         if not feed.reached:

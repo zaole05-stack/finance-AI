@@ -457,3 +457,28 @@ def test_log_line_still_calls_a_scan_without_signals_failed(db):
 
     assert "Scan fehlgeschlagen" in betrieb._line(once(conn, run, backups, broken))
 
+
+
+def test_filing_that_shows_up_in_the_feed_behind_its_timestamp_is_found():
+    """Die SEC zeigt eine Meldung erst nach ihrem Zeitstempel im Feed, gesehen am 18.12.2026.
+
+    Der letzte Scan um 08:00 Uhr konnte die Meldung von 07:59 Uhr noch nicht sehen.
+    """
+    late = (ALDX, "0001341235", "Issuer", "2026-11-24T07:59:00-05:00")
+    before = ("0001368469-26-000010", "0001341235", "Issuer", "2026-11-24T07:00:00-05:00")
+    client = FeedClient(constructed_feed(late, before))
+
+    signals = betrieb.edgar_scan(client)(START, T0)
+
+    assert [s.ticker for s in signals] == ["ALDX"]
+
+
+def test_feed_that_ends_inside_the_overlap_is_a_gap():
+    """Vor dem ältesten Eintrag kann eine Meldung fehlen, die der letzte Scan noch nicht sah."""
+    client = GapClient([constructed_feed(entry(DBD, "2026-11-24T07:50:00"))],
+                       {"form.20261124.idx": TUESDAY})
+
+    signals = betrieb.edgar_scan(client)(START, new_york("2026-11-25T09:00:00"))
+
+    assert client.index_requests == ["form.20261124.idx"]
+    assert ALDX_SIGNAL in ids(signals)
