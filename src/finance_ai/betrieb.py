@@ -360,7 +360,8 @@ def edgar_scan(
     Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
     5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
     übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
-    Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. Der
+    Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. In der
+    Überlappung kann er auch eine nennen, die der letzte Scan schon gelesen hat. Der
     Zeitraum rückt trotzdem vor. Ihn festzuhalten hieße, in jedem Lauf alles
     seit dem letzten vollständigen Scan neu zu laden, und jeder neue
     Abruffehler dabei hielte ihn weiter fest.
