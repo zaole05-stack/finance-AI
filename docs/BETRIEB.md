@@ -157,6 +157,10 @@ Windows-Aufgabenplanung muss A selbst abschalten.
 
 - Feiertage kennt die Prüfung der Insider-Historie nicht. Ein Werktag ohne
   Tagesindex zählt erst als geladen, wenn ein späterer Tag veröffentlicht ist.
+- Löscht die SEC eine Meldung, die im Tagesindex steht, lässt sie sich nicht
+  nachladen. `historie-nachladen` nennt sie und wertet den Tag trotzdem als
+  geladen, wenn er mindestens sieben Tage zurückliegt und höchstens drei
+  Meldungen fehlen. Ihre Trades fehlen dann in der Einstufung.
 - Die Auswertung rechnet noch alle Portfolios eines Testlaufs gleich. Dass das
   Kontroll-Portfolio nicht fürs Urteil zählt, steht in `run_portfolios`, wird
   aber noch nicht gelesen (B).
