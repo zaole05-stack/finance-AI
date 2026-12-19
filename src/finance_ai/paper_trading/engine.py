@@ -80,9 +80,10 @@ def simulate(
             # Verzögerte Orders können sich gegenseitig überholen, deshalb
             # nach Ausführungszeit sortieren, nicht nach Erzeugungszeit. Bei
             # gleicher Zeit Verkäufe zuerst: Ihr Erlös bezahlt die Käufe.
+            # Sonst bleibt die Reihenfolge der Entscheidung (Käufe nach Rang).
             schedule = sorted(
                 portfolio_orders,
-                key=lambda o: (o.created_at + shift, o.created_at, o.side is Side.BUY, o.id),
+                key=lambda o: (o.created_at + shift, o.created_at, o.side is Side.BUY),
             )
             waiting = []
             for order in schedule:
