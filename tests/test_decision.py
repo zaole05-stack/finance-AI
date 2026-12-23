@@ -103,6 +103,18 @@ def test_holding_period_sells_and_frees_slot():
     assert ("insider:BBB:0", None, "schon im Depot") in d.outcomes
 
 
+def test_sale_and_new_purchase_of_one_run_start_a_new_holding():
+    """Beide Orders haben dieselbe Zeit. Die zufällige ID darf nicht über die Reihenfolge entscheiden."""
+    later = T0 + RULES.holding_period
+    buy = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("5"), T0, ("s1",), "x")
+    sell = Order(MAIN_PORTFOLIO, "AAA", Side.SELL, D("5"), later, ("s1",), "x", id="z")
+    again = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("7"), later, ("s2",), "x", id="a")
+
+    held = holdings_from_orders([buy, sell, again])["AAA"]
+
+    assert (held.quantity, held.opened_at, held.signal_ids) == (D("7"), later, ("s2",))
+
+
 def test_holdings_from_orders():
     orders = [
         Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("10"), T0, ("a",), "x"),

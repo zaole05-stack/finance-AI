@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
@@ -243,6 +244,32 @@ def test_simulate_until_leaves_orders_pending_and_ignores_later_prices():
     assert accounts.delayed.rejections == []
     # Ohne Stichtag wird wie bisher alles ausgeführt.
     assert simulate(orders, PRICES, D("1000"), NO_SLIP)[MAIN_PORTFOLIO].pending_delayed == ()
+
+
+@pytest.mark.parametrize("ids", [("a", "z"), ("z", "a")])
+def test_purchases_of_one_run_keep_the_rank_of_the_decision(ids):
+    """Reicht das Geld nicht für beide, bekommt es der besser gereihte Kauf, nicht die kleinere ID."""
+    first = replace(order(Side.BUY, "60", at("01-05", 15)), id=ids[0])
+    second = replace(order(Side.BUY, "60", at("01-05", 15), ticker="IWM"), id=ids[1])
+    cash = max(PRICES.first_at_or_after(t, at("01-05", 15))[1] for t in (first.ticker, "IWM")) * 70
+
+    accounts = simulate([first, second], PRICES, cash, COSTS)[MAIN_PORTFOLIO]
+
+    assert [p.ticker for p in accounts.immediate.positions] == [first.ticker]
+    assert [r.order_id for r in accounts.immediate.rejections] == [second.id]
+
+
+def test_sale_frees_the_cash_for_a_purchase_of_the_same_run():
+    """Beide Orders haben dieselbe Zeit. Die zufällige ID darf nicht über die Reihenfolge entscheiden."""
+    first = order(Side.BUY, "190", at("01-05", 15))
+    sell = replace(order(Side.SELL, "190", at("02-02", 15)), id="z")
+    buy = replace(order(Side.BUY, "90", at("02-02", 15), ticker="IWM"), id="a")
+
+    accounts = simulate([first, sell, buy], PRICES, D("10000"), COSTS)[MAIN_PORTFOLIO]
+
+    for account in (accounts.immediate, accounts.delayed):
+        assert account.rejections == []
+        assert [p.ticker for p in account.positions] == ["IWM"]
 
 
 def test_proportional_fee_is_charged_on_the_sale():

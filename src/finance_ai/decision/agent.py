@@ -88,9 +88,13 @@ class Decision:
 
 
 def holdings_from_orders(orders: Iterable[Order]) -> dict[str, Holding]:
-    """Aktueller Bestand laut bisherigen Orders (siehe Hinweis im Modultext)."""
+    """Aktueller Bestand laut bisherigen Orders (siehe Hinweis im Modultext).
+
+    Orders eines Laufs haben dieselbe Zeit. Verkäufe zählen dann zuerst, wie in
+    `decide`: Ein neuer Kauf derselben Aktie beginnt eine neue Haltedauer.
+    """
     holdings: dict[str, Holding] = {}
-    for order in sorted(orders, key=lambda o: (o.created_at, o.id)):
+    for order in sorted(orders, key=lambda o: (o.created_at, o.side is Side.BUY, o.id)):
         held = holdings.get(order.ticker)
         if order.side is Side.BUY:
             if held is None:
