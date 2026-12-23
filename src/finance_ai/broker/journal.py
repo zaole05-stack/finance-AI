@@ -10,9 +10,11 @@ stehen. Der nächste Lauf sendet dann nicht erneut, sondern fragt den Status
 über die ID ab. Das ist nötig, weil Trading 212 eine wiederholte Order ein
 zweites Mal ausführt.
 
-Kennt der Broker die ID nicht, gilt die Order als verloren (`lost`). Sie wird
-unter dieser ID nie nachgesendet. Soll trotzdem gehandelt werden, braucht es
-eine neue Order mit neuer ID.
+Kennt der Broker die ID nicht, gilt die Order als verloren (`lost`), aber erst
+nach `LOST_AFTER` ab dem Speichern: Ein Broker listet eine eben angenommene
+Order nicht immer sofort. Eine verlorene Order wird unter dieser ID nie
+nachgesendet. Soll trotzdem gehandelt werden, braucht es eine neue Order mit
+neuer ID.
 
 Die Client-Order-ID ist `Order.id`.
 
@@ -24,7 +26,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from finance_ai.broker.abschaltung import TradingHalted, shutdown_state
@@ -58,6 +60,10 @@ class JournalEntry:
 
 class OrderJournal:
     """Journal eines Broker-Kontos, z. B. `paper` oder `live`."""
+
+    # Karenzzeit, bevor eine unbekannte Order als verloren gilt. Der Wert ist
+    # vorläufig: Wie schnell Trading 212 eine neue Order listet, ist ungeprüft.
+    LOST_AFTER = timedelta(minutes=30)
 
     def __init__(self, conn: sqlite3.Connection, broker: Broker, account: str):
         if not account.strip():
@@ -144,6 +150,8 @@ class OrderJournal:
             if entry.status is not OrderStatus.PENDING:
                 # Der Broker hatte die Order schon bestätigt. Dass er sie nicht
                 # mehr kennt, klärt der Bestandsabgleich, nicht das Journal.
+                return None
+            if now - entry.created_at < self.LOST_AFTER:
                 return None
             result = BrokerOrder(
                 entry.client_order_id, entry.ticker, entry.side, entry.quantity,

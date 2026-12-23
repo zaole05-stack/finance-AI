@@ -159,6 +159,44 @@ def test_order_die_nie_ankam_gilt_als_verloren_und_wird_nicht_nachgesendet(journ
     assert broker.received == []
 
 
+def test_unbekannte_order_bleibt_in_der_karenzzeit_offen(journal, broker):
+    """Ein Broker listet eine eben angenommene Order manchmal noch nicht."""
+    order = make_order()
+    broker.drop_next()
+    journal.send(order, T0)
+
+    assert journal.sync(T0 + timedelta(minutes=1)) == []
+    assert journal.get(order.id).status is OrderStatus.PENDING
+
+    journal.sync(T0 + OrderJournal.LOST_AFTER)
+    assert journal.get(order.id).status is OrderStatus.LOST
+
+
+def test_spaet_gemeldete_order_wird_noch_erkannt(conn):
+    """Kennt der Broker die Order erst beim zweiten Abfragen, zählt ihre Ausführung."""
+
+    class Slow(FakeBroker):
+        hidden = True
+
+        def order_status(self, client_order_id):
+            if self.hidden:
+                self.hidden = False
+                return None
+            return super().order_status(client_order_id)
+
+    broker = Slow(cash=Decimal(1000), prices={"ABCD": Decimal(10)})
+    journal = OrderJournal(conn, broker, account="paper")
+    order = make_order()
+    broker.timeout_next()
+    journal.send(order, T0)
+
+    journal.sync(T0 + timedelta(minutes=1))
+    journal.sync(LATER)
+
+    assert journal.get(order.id).status is OrderStatus.FILLED
+    assert journal.expected_positions() == {"ABCD": Decimal(20)}
+
+
 def test_sync_holt_den_rest_einer_teilausfuehrung(journal, broker):
     order = make_order()
     broker.fill_next_partially(Decimal(5))
