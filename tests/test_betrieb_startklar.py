@@ -36,6 +36,7 @@ def complete_history(conn, today=date(2026, 12, 15)):
 def setup(tmp_path, monkeypatch):
     """Datenbank mit vollständiger Historie, Backup-Ordner mit einer guten Kopie."""
     monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.org")
+    monkeypatch.setenv("FINANCE_AI_HEARTBEAT_URL", "https://hc-ping.com/test")
     monkeypatch.delenv("FINANCE_AI_BACKUP_DIR", raising=False)
     db = tmp_path / "data" / "finance_ai.sqlite"
     db.parent.mkdir()

@@ -7,8 +7,10 @@
     python -m finance_ai.betrieb lauf --testlauf insider-91d
     python -m finance_ai.betrieb protokoll --testlauf insider-91d
     python -m finance_ai.betrieb bugfix --testlauf insider-91d --regel … --grund … --commit …
+    python -m finance_ai.betrieb kurse-faktor --ticker ABC --faktor 0.5
     python -m finance_ai.betrieb testlauf-beenden --testlauf insider-91d --bestaetigen
     python -m finance_ai.betrieb backup-pruefen
+    python -m finance_ai.betrieb waechter-pruefen
 
 `historie-laden` füllt vor dem Teststart die Insider-Historie für den
 Routine-Filter aus den Quartalsdatensätzen der SEC (Beschluss 14). Ohne Angabe
@@ -28,10 +30,15 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 3. Stundenkurse für offene Signale, Bestände und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
-5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt.
+5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
+6. ein Lebenszeichen an den Wächter, falls eingerichtet (`waechter.py`).
 
 Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würden
 Signale wegen eines Netzfehlers dauerhaft mit „kein aktueller Kurs“ abgelehnt.
+
+Nach `testlauf-beenden` entfallen Scan und Entscheidung. Backup und Kurse für
+Bestände und ETF bleiben, bis die Aufgabe abgeschaltet ist: Die Auswertung
+führt die letzten Orders erst mit dem nächsten Kursbalken aus.
 """
 
 from __future__ import annotations
@@ -46,11 +53,14 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from finance_ai import waechter
 from finance_ai.core import insider_history, storage
 from finance_ai.core.backup import BackupError, backup_if_due, latest_backup, restore
+from finance_ai.core.backup import backup as write_backup
 from finance_ai.core.bugfixes import BugFix, list_bugfixes, save_bugfix
 from finance_ai.core.insider_history import (
     NEW_YORK,
@@ -73,6 +83,7 @@ from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
 from finance_ai.paper_trading.market_data import CachedPriceSource
+from finance_ai.paper_trading.prices import NoPriceError
 
 if TYPE_CHECKING:
     from finance_ai.data.sec_insider_history import QuarterLoad
@@ -115,14 +126,19 @@ def scan_start(conn: sqlite3.Connection, run: TestRun) -> datetime:
 
 
 def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set[str]:
-    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF."""
+    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF.
+
+    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Dann zählen
+    nur noch Bestände und ETF.
+    """
     tickers = {run.settings.benchmark_ticker}
     for spec in run.portfolios:
         portfolio = run.portfolio(spec)
-        pending = storage.pending_signals(
-            conn, portfolio, at, experts=spec.experts, since=run.started_at
-        )
-        tickers |= {s.ticker for s in pending}
+        if not run.is_ended:
+            pending = storage.pending_signals(
+                conn, portfolio, at, experts=spec.experts, since=run.started_at
+            )
+            tickers |= {s.ticker for s in pending}
         tickers |= set(holdings_from_orders(storage.list_orders(conn, portfolio)))
     return tickers
 
@@ -140,6 +156,9 @@ def run_once(
 
     Fehler einzelner Schritte stehen im Protokoll. Netz und SEC werfen sehr
     verschiedene Ausnahmen, deshalb fängt jeder Schritt `Exception`.
+
+    Für einen beendeten Testlauf entfallen Scan und Entscheidung. Das ist kein
+    Fehler: `scan_until` bleibt leer, der Lauf gilt als gelungen.
     """
     now = clock()
     errors: list[str] = []
@@ -152,11 +171,12 @@ def run_once(
         errors.append(f"Backup: {error}")
 
     since, until, new = scan_start(conn, run), None, 0
-    try:
-        new = storage.save_new_signals(conn, scan(since, now))
-        until = now
-    except Exception as error:  # noqa: BLE001
-        errors.append(f"Scan: {error}")
+    if not run.is_ended:
+        try:
+            new = storage.save_new_signals(conn, scan(since, now))
+            until = now
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"Scan: {error}")
 
     # Entschieden wird zur Zeit nach dem Scan: über alles, was er gelesen hat,
     # und mit Orders, die nicht älter sind als das Lesen der Meldung. Mit der
@@ -170,12 +190,14 @@ def run_once(
     except Exception as error:  # noqa: BLE001
         errors.append(f"Kurse: {error}. Keine Entscheidung in diesem Lauf.")
     else:
-        try:
-            decisions = run_test_run(conn, run, at, prices, market_cap)
-            orders = sum(len(d.orders) for d in decisions)
-        except Exception as error:  # noqa: BLE001
-            errors.append(f"Entscheidung: {error}")
+        if not run.is_ended:
+            try:
+                decisions = run_test_run(conn, run, at, prices, market_cap)
+                orders = sum(len(d.orders) for d in decisions)
+            except Exception as error:  # noqa: BLE001
+                errors.append(f"Entscheidung: {error}")
 
+    errors += [f"Kurse: {message}." for _, message in sorted(prices.unclear.items())]
     result = OperationRun(
         test_run=run.id,
         started_at=now,
@@ -390,6 +412,30 @@ def _day(text: str) -> date:
         ) from None
 
 
+def _factor(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        value = None
+    if value is None or not value.is_finite() or value <= 0:
+        raise argparse.ArgumentTypeError(f"Faktor größer als 0 erwartet, nicht {text!r}")
+    return value
+
+
+def _set_price_factor(conn: sqlite3.Connection, args, now: datetime) -> int:
+    """Löst die Sperre nach unklarer Kursanpassung (BETRIEB.md)."""
+    prices = CachedPriceSource(conn, clock=lambda: now, adjust=True)
+    ticker = args.ticker.strip().upper()
+    try:
+        count = prices.set_factor(ticker, args.faktor)
+    except NoPriceError as e:
+        print(f"{e}.")
+        return 1
+    print(f"{ticker}: Faktor {args.faktor} ab {now:%Y-%m-%d %H:%M} UTC, "
+          f"{count} gespeicherte Balken umgerechnet.")
+    return 0
+
+
 def _after_last_quarter(conn: sqlite3.Connection) -> date | None:
     """Erster Tag nach dem jüngsten geladenen Quartal."""
     loaded = insider_history.loaded_quarters(conn)
@@ -411,6 +457,9 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
 
     Es gibt keinen Feiertagskalender. Ein Werktag ohne Tagesindex zwischen
     geladenen Tagen wird genannt, aber nicht als Fehler gewertet.
+
+    Hat die SEC eine Meldung gelöscht (`DayLoad.deleted`), gilt der Tag trotzdem
+    als geladen. Sonst bliebe die Lücke offen, bis der Quartalsdatensatz erscheint.
     """
     from finance_ai.config import sec_user_agent
     from finance_ai.data import form4_backfill, sec_edgar
@@ -448,11 +497,12 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
                 f"Fortsetzen mit --von {day}.{before}"
             ) from error
         days.append(result)
+        deleted = result.deleted(today)
         if result.published:
             for holiday in no_index:
                 insider_history.mark_day_loaded(conn, holiday, filings=0, trades=0, at=now)
             no_index.clear()
-        if result.published and result.filings and not result.failed:
+        if result.published and result.filings and (deleted or not result.failed):
             insider_history.mark_day_loaded(
                 conn, day, filings=result.filings, trades=result.new, at=now
             )
@@ -462,13 +512,14 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
             incomplete.append(result)
         elif result.published:
             skipped = f", {result.skipped} ausgelassen" if result.skipped else ""
-            failed = f", {len(result.failed)} nicht geladen" if result.failed else ""
+            why = "bei der SEC gelöscht" if deleted else "nicht geladen"
+            failed = f", {len(result.failed)} {why}" if result.failed else ""
             print(f"{day}: {result.filings} Meldungen, {result.new} neue Trades{skipped}{failed}",
                   flush=True)
             # Gleich nennen: Ein späterer Abbruch überspringt den Schlussbericht.
             for reason in result.failed:
                 print(f"  {reason}", flush=True)
-            if result.failed:
+            if result.failed and not deleted:
                 incomplete.append(result)
         elif day.weekday() < 5:
             print(f"{day}: kein Tagesindex", flush=True)
@@ -479,7 +530,9 @@ def _backfill_history(conn: sqlite3.Connection, args, now: datetime) -> int:
     print(f"{len(loaded)} Tage, {sum(entry.filings for entry in loaded)} Meldungen, "
           f"{sum(entry.new for entry in loaded)} neue Trades.")
     for entry in incomplete:
-        print(f"Unvollständig: {entry.day} (wiederholen mit {repeat(entry)})")
+        start = entry.deleted_from()
+        hint = f"; ab {start} gelten die fehlenden als gelöscht" if start else ""
+        print(f"Unvollständig: {entry.day} (wiederholen mit {repeat(entry)}{hint})")
     # Tage ohne Index am Ende des Zeitraums: Ob Feiertag oder noch nicht
     # veröffentlicht, lässt sich erst sagen, wenn ein späterer Tag einen Index hat.
     waiting = []
@@ -526,11 +579,16 @@ def _require_run(conn: sqlite3.Connection, run_id: str) -> TestRun:
 def _create(conn: sqlite3.Connection, args, now: datetime) -> int:
     from finance_ai.experts.insider import EXPERT
 
+    if get_test_run(conn, args.id) is not None:
+        raise SystemExit(f"Testlauf {args.id!r} gibt es schon. Eine andere --id wählen.")
     rules = code_rules()
-    run = create_test_run(
-        conn, args.id, args.name, args.owner, now, load_settings(conn),
-        default_portfolios([EXPERT]), code_rules=rules,
-    )
+    try:
+        run = create_test_run(
+            conn, args.id, args.name, args.owner, now, load_settings(conn),
+            default_portfolios([EXPERT]), code_rules=rules,
+        )
+    except ValueError as error:
+        raise SystemExit(f"Nicht angelegt: {error}") from error
     print(f"Testlauf {run.id} angelegt, Start {run.started_at:%Y-%m-%d %H:%M} UTC.")
     print(f"Portfolios: {', '.join(run.portfolio(s) for s in run.portfolios)}")
     print(f"Regeln im Code: {fingerprint(rules)[:12]}. Einstellungen sind eingefroren.")
@@ -609,14 +667,51 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
         history_checked(conn, run, edgar_scan(
             EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
         )),
-        CachedPriceSource(conn),
+        CachedPriceSource(conn, adjust=True),
         yahoo_market_cap, backup_dir,
     )
-    print(_line(result))
-    later = next_year_gaps(conn, run, result.started_at)
-    if later:
-        print(later)
+    print(_line(result, run))
+    _heartbeat()
+    if run.is_ended:
+        print(f"Testlauf {run.id} ist seit {run.ended_at:%Y-%m-%d %H:%M} UTC beendet: nur noch "
+              "Backup und Kurse. Die Aufgabe in der Windows-Aufgabenplanung abschalten, "
+              "sobald die Auswertung steht.")
+    else:
+        later = next_year_gaps(conn, run, result.started_at)
+        if later:
+            print(later)
     return 0 if result.ok else 1
+
+
+def _heartbeat() -> None:
+    """Meldet dem Wächter, dass der Lauf durch ist. Ein Fehler dabei ändert am Lauf nichts."""
+    from finance_ai.config import MissingSetting, heartbeat_url
+
+    try:
+        url = heartbeat_url()
+        if url:
+            waechter.send_heartbeat(url)
+    except MissingSetting as error:
+        print(f"Wächter: {error}")
+    except waechter.HeartbeatError as error:
+        print(f"Wächter: Lebenszeichen nicht angekommen ({error}).")
+
+
+def _check_heartbeat() -> int:
+    """Sendet ein Lebenszeichen zur Probe. Anders als im Lauf ist ein Fehler hier einer."""
+    from finance_ai.config import MissingSetting, heartbeat_url
+
+    try:
+        url = heartbeat_url()
+        if url is None:
+            print("FINANCE_AI_HEARTBEAT_URL ist nicht gesetzt (docs/BETRIEB.md, „Wächter“).")
+            return 1
+        waechter.send_heartbeat(url)
+    except (MissingSetting, waechter.HeartbeatError) as error:
+        print(f"FEHLER Wächter: {error}")
+        return 1
+    print("Lebenszeichen angekommen. Ab jetzt erwartet der Wächter das nächste.")
+    return 0
 
 
 def _bugfix(conn: sqlite3.Connection, args, now: datetime) -> int:
@@ -629,7 +724,7 @@ def _bugfix(conn: sqlite3.Connection, args, now: datetime) -> int:
     return 0
 
 
-def _end(conn: sqlite3.Connection, args, now: datetime) -> int:
+def _end(conn: sqlite3.Connection, args, now: datetime, backup_dir: Path) -> int:
     run = _require_run(conn, args.testlauf)
     if not args.bestaetigen:
         raise SystemExit(
@@ -640,6 +735,12 @@ def _end(conn: sqlite3.Connection, args, now: datetime) -> int:
     except sqlite3.IntegrityError as error:
         raise SystemExit(f"Nicht beendet: {error}") from error
     print(f"Testlauf {run.id} beendet, Ende {now:%Y-%m-%d %H:%M} UTC.")
+    # Der Endstand soll auch dann in der Kopie stehen, wenn danach kein Lauf mehr kommt.
+    try:
+        print(f"Backup des Endstands: {write_backup(conn, backup_dir, 'ende', now)}")
+    except (OSError, sqlite3.Error, BackupError) as error:
+        print(f"Backup des Endstands fehlgeschlagen: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -689,7 +790,7 @@ def readiness(
     FEHLT verhindert einen verlässlichen Testlauf. WARNUNG ist heute noch kein
     Fehler, wird aber einer, wenn niemand handelt.
     """
-    from finance_ai.config import MissingSetting, sec_user_agent
+    from finance_ai.config import MissingSetting, heartbeat_url, sec_user_agent
     from finance_ai.decision.regelwerk import changed_rules, code_rules
 
     checks: list[Check] = []
@@ -698,6 +799,15 @@ def readiness(
         checks.append(Check("OK", "SEC_USER_AGENT", "gesetzt"))
     except MissingSetting as error:
         checks.append(Check("FEHLT", "SEC_USER_AGENT", str(error)))
+
+    try:
+        if heartbeat_url():
+            checks.append(Check("OK", "Wächter", "Adresse gesetzt, Probe mit `waechter-pruefen`"))
+        else:
+            checks.append(Check("WARNUNG", "Wächter", "FINANCE_AI_HEARTBEAT_URL ist nicht gesetzt. "
+                                "Steht der Lauf still, meldet das niemand."))
+    except MissingSetting as error:
+        checks.append(Check("FEHLT", "Wächter", str(error)))
 
     if any("onedrive" in part.lower() for part in db.resolve().parts):
         checks.append(Check("FEHLT", "Datenbank", f"{db} liegt in OneDrive: Sperrfehler und "
@@ -766,8 +876,13 @@ def _ready(conn: sqlite3.Connection, args, db: Path, backup_dir: Path, now: date
     return 0
 
 
-def _line(r: OperationRun) -> str:
-    scan = "Scan fehlgeschlagen" if r.scan_until is None else f"{r.new_signals} neue Signale"
+def _line(r: OperationRun, run: TestRun) -> str:
+    if r.scan_until is not None:
+        scan = f"{r.new_signals} neue Signale"
+    elif run.ended_at is not None and r.started_at >= run.ended_at:
+        scan = "kein Scan (Testlauf beendet)"
+    else:
+        scan = "Scan fehlgeschlagen"
     parts = [f"{r.started_at:%Y-%m-%d %H:%M} UTC", scan, f"{r.orders} Orders"]
     if r.missing_prices:
         parts.append(f"ohne Kurs: {', '.join(r.missing_prices)}")
@@ -801,6 +916,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     end.add_argument("--testlauf", required=True)
     end.add_argument("--bestaetigen", action="store_true")
     sub.add_parser("backup-pruefen", help="Jüngste Kopie probeweise zurückspielen")
+    sub.add_parser("waechter-pruefen", help="Lebenszeichen an den Wächter zur Probe senden")
     sub.add_parser("startklar", help="Vor dem Start prüfen: Backup, Historie, Regeln")
     history = sub.add_parser("historie-laden", help="Insider-Historie für den Routine-Filter laden")
     history.add_argument("--von", help="erstes Quartal, z. B. 2023q1 (sonst: drei Vorjahre)")
@@ -813,6 +929,12 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     backfill.add_argument("--von", type=_day,
                           help="erster Tag, JJJJ-MM-TT (sonst: nach dem jüngsten geladenen Quartal)")
     backfill.add_argument("--bis", type=_day, help="letzter Tag (sonst: gestern in New York)")
+    factor = sub.add_parser(
+        "kurse-faktor", help="Gesperrten Ticker nach unklarer Kursanpassung freigeben"
+    )
+    factor.add_argument("--ticker", required=True)
+    factor.add_argument("--faktor", required=True, type=_factor,
+                        help="neuer Kurs durch alten, bei einem Split 2:1 also 0.5")
     args = parser.parse_args(argv)
 
     import finance_ai.config  # noqa: F401  lädt die .env, auch FINANCE_AI_BACKUP_DIR
@@ -821,6 +943,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     if args.command == "backup-pruefen":
         # Ohne die laufende Datenbank: Die kann im Ernstfall gerade fehlen.
         return _check_backup(backup_dir)
+    if args.command == "waechter-pruefen":
+        return _check_heartbeat()
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
     try:
@@ -834,13 +958,15 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
             return _create(conn, args, clock())
         if args.command == "lauf":
             return _run(conn, args, backup_dir)
+        if args.command == "kurse-faktor":
+            return _set_price_factor(conn, args, clock())
         if args.command == "bugfix":
             return _bugfix(conn, args, clock())
         if args.command == "testlauf-beenden":
-            return _end(conn, args, clock())
-        _require_run(conn, args.testlauf)
+            return _end(conn, args, clock(), backup_dir)
+        run = _require_run(conn, args.testlauf)
         for entry in list_operation_runs(conn, args.testlauf, args.anzahl):
-            print(_line(entry))
+            print(_line(entry, run))
         for bug in list_bugfixes(conn, args.testlauf):
             print(
                 f"Bug-Fix {bug.fixed_at:%Y-%m-%d %H:%M} UTC · {bug.rule} · {bug.reason} "

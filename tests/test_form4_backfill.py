@@ -204,3 +204,71 @@ def test_quarterly_dataset_adds_nothing_to_a_filing_already_backfilled(tmp_path)
     assert len(dbd) == 1
     # Was zuerst kam, bleibt: die Annahmezeit aus der Meldung, nicht 17:30 Uhr.
     assert dbd[0].filed_at == datetime(2026, 7, 31, 16, 21, 2, tzinfo=timezone(timedelta(hours=-4)))
+
+
+class SometimesMissing(Edgar):
+    """EDGAR, bei dem einzelne Abrufe von CBK 404 geben oder scheitern."""
+
+    def __init__(self, answers):
+        super().__init__(NOV_24)
+        self.answers = answers  # je Abruf von CBK: (Pfadteil, Antwort)
+        self.cbk_urls = []
+
+    def get(self, url):
+        if CBK not in url:
+            return super().get(url)
+        self.cbk_urls.append(url)
+        reply = self.answers(url, len(self.cbk_urls))
+        if isinstance(reply, Exception):
+            raise reply
+        return super().get(url) if reply else None
+
+
+def test_missing_filing_is_loaded_from_the_path_of_another_owner():
+    """Der Index nennt eine Meldung je Beteiligtem mit eigenem Pfad."""
+    conn = storage.connect()
+    client = SometimesMissing(lambda url, n: "/2087401/" in url)
+
+    result = form4_backfill.load_day(conn, client, DAY)
+
+    assert (result.new, result.failed, result.not_found) == (8, (), 0)
+
+
+def test_filing_missing_for_a_moment_is_loaded_at_the_end_of_the_day():
+    conn = storage.connect()
+
+    result = form4_backfill.load_day(conn, SometimesMissing(lambda url, n: n > 1), DAY)
+
+    assert (result.new, result.failed, result.not_found) == (8, (), 0)
+
+
+def test_filing_counts_as_missing_only_after_every_path_was_tried_again():
+    client = SometimesMissing(lambda url, n: False)
+
+    result = form4_backfill.load_day(storage.connect(), client, DAY)
+
+    assert result.not_found == len(result.failed) == 1
+    assert len(client.cbk_urls) == 3 and len(set(client.cbk_urls)) == 2
+
+
+def test_network_error_while_trying_again_does_not_count_as_deleted():
+    client = SometimesMissing(lambda url, n: OSError("Zeitüberschreitung") if n > 1 else False)
+
+    result = form4_backfill.load_day(storage.connect(), client, DAY)
+
+    assert result.failed == (f"{CBK}: Zeitüberschreitung",)
+    assert not result.deleted(date(2026, 12, 31))
+
+
+def test_three_filings_missing_for_a_moment_are_all_tried_again():
+    """Genau so viele, wie noch als gelöscht gelten können."""
+    class Once(Edgar):
+        def get(self, url):
+            name = url.rsplit("/", 1)[-1]
+            first = name not in self.requested
+            text = super().get(url)
+            return None if first and name.startswith((ALDX, CBK, LEE)) else text
+
+    result = form4_backfill.load_day(storage.connect(), Once(NOV_24), DAY)
+
+    assert (result.new, result.failed, result.not_found) == (8, (), 0)

@@ -1,5 +1,6 @@
 """Tests für den Einstiegsbefehl (betrieb.py). Kein Netz: Scan und Kurse sind ausgedacht."""
 
+import sqlite3
 from datetime import timedelta
 from decimal import Decimal as D
 
@@ -13,7 +14,12 @@ from datetime import date
 
 from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
 from finance_ai.core.settings import Settings, save_settings
-from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
+from finance_ai.core.testrun import (
+    create_test_run,
+    default_portfolios,
+    end_test_run,
+    get_test_run,
+)
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
@@ -42,7 +48,7 @@ def db(tmp_path):
 
 
 def once(conn, run, backups, scan, at=T0, fetch=fetcher):
-    prices = CachedPriceSource(conn, fetch, clock=lambda: at)
+    prices = CachedPriceSource(conn, fetch, clock=lambda: at, adjust=True)
     return betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at)
 
 
@@ -109,6 +115,51 @@ def test_failed_price_download_skips_the_decision(db):
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
 
 
+def test_unclear_price_adjustment_is_an_error_but_other_tickers_go_on(db):
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+
+    def split_and_dividend(ticker, start, end):
+        bars = fetcher(ticker, start, end)
+        if ticker != "AAA":
+            return bars
+        half = len(bars) // 2
+        return [
+            Bar(b.ticker, b.start, b.end, D(p), D(p))
+            for b, p in zip(bars, ["4"] * half + ["5"] * (len(bars) - half), strict=True)
+        ]
+
+    result = once(conn, run, backups, lambda s, n: [sig("BBB", n=1)], at=T0 + HOUR,
+                  fetch=split_and_dividend)
+
+    assert "AAA" in result.error and "nicht eindeutig" in result.error
+    assert "AAA" in result.missing_prices
+    assert "BBB" in {o.ticker for o in storage.list_orders(conn)}
+
+
+def test_cli_sets_price_factor_by_hand(tmp_path, capsys):
+    """So löst A eine Sperre nach unklarer Anpassung (BETRIEB.md)."""
+    db = tmp_path / "finance_ai.sqlite"
+    conn = storage.connect(db)
+    CachedPriceSource(conn, fetcher, clock=lambda: T0).download("AAA", START, T0)
+    conn.close()
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+
+    assert betrieb.main([*base, "kurse-faktor", "--ticker", "aaa", "--faktor", "0.5"],
+                        clock=lambda: T0) == 0
+    assert "AAA" in capsys.readouterr().out
+    conn = storage.connect(db)
+    prices = CachedPriceSource(conn)
+    assert prices.adjustments("AAA") == [(T0, D("0.5"))]
+    assert prices.first_at_or_after("AAA", START)[1] == D("5")
+    conn.close()
+
+    assert betrieb.main([*base, "kurse-faktor", "--ticker", "ZZZ", "--faktor", "0.5"]) == 1
+    assert "ZZZ" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        betrieb.main([*base, "kurse-faktor", "--ticker", "AAA", "--faktor", "null"])
+
+
 def test_changed_code_rules_are_an_error_in_the_log(db, monkeypatch):
     conn, run, backups = db
     monkeypatch.setattr(insider, "DEFAULT_MIN_VALUE", D("1"))
@@ -155,6 +206,107 @@ def test_cli_creates_run_with_current_settings_and_shows_log(tmp_path, capsys):
     assert betrieb.main([*base, "protokoll", "--testlauf", "t1"]) == 0
     with pytest.raises(SystemExit, match="gibt es nicht"):
         betrieb.main([*base, "lauf", "--testlauf", "fehlt"])
+
+
+def test_cli_names_an_id_that_is_already_taken(tmp_path):
+    db = tmp_path / "finance_ai.sqlite"
+    create = ["--db", str(db), "testlauf-anlegen", "--id", "t1", "--owner", "a"]
+    betrieb.main([*create, "--name", "Erster"], clock=lambda: START)
+
+    with pytest.raises(SystemExit, match="t1.*gibt es schon"):
+        betrieb.main([*create, "--name", "Zweiter"], clock=lambda: T0)
+
+    conn = storage.connect(db)
+    assert get_test_run(conn, "t1").name == "Erster"
+    conn.close()
+
+
+@pytest.mark.parametrize("id, name", [("T1", "Test"), ("t1 ", "Test"), ("t1", " ")])
+def test_cli_names_an_invalid_id_or_name(tmp_path, id, name):
+    create = ["--db", str(tmp_path / "finance_ai.sqlite"), "testlauf-anlegen",
+              "--id", id, "--name", name, "--owner", "a"]
+
+    with pytest.raises(SystemExit, match="Nicht angelegt: "):
+        betrieb.main(create, clock=lambda: START)
+
+
+def test_run_after_the_end_only_backs_up_and_loads_prices(db):
+    """Die Aufgabenplanung ruft `lauf` nach dem Ende weiter auf.
+
+    Gescannt und entschieden wird dann nicht mehr. Kurse braucht die Auswertung
+    weiter: Die letzten Orders werden erst mit dem nächsten Balken ausgeführt.
+    """
+    conn, run, backups = db
+    assert once(conn, run, backups, lambda s, n: [sig("AAA")]).orders >= 1
+    ended = end_test_run(conn, run.id, T0 + HOUR)
+    storage.save_new_signals(conn, [sig("CCC")])  # etwa vom Scan eines anderen Testlaufs
+    scans, fetched = [], []
+
+    def scan(since, now):
+        scans.append(since)
+        return [sig("BBB")]
+
+    def fetch(ticker, start, end):
+        fetched.append(ticker)
+        return fetcher(ticker, start, end)
+
+    result = once(conn, ended, backups, scan, at=T0 + 26 * HOUR, fetch=fetch)
+
+    assert result.ok and scans == []
+    assert (result.new_signals, result.orders, result.scan_until) == (0, 0, None)
+    assert result.backup is not None
+    assert set(fetched) == {"AAA", run.settings.benchmark_ticker}
+    assert betrieb.list_operation_runs(conn, run.id)[0] == result
+
+
+def test_cli_says_that_the_test_run_has_ended(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "finance_ai.sqlite"
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+    betrieb.main([*base, "testlauf-beenden", "--testlauf", "t1", "--bestaetigen"], clock=lambda: T0)
+    monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.com")
+    after = betrieb.OperationRun("t1", T0 + HOUR, T0 + HOUR, START, None, 0, 0, (), None, None)
+    monkeypatch.setattr(betrieb, "run_once", lambda *args, **kwargs: after)
+    capsys.readouterr()
+
+    assert betrieb.main([*base, "lauf", "--testlauf", "t1"]) == 0
+
+    out = capsys.readouterr().out
+    assert f"seit {T0:%Y-%m-%d %H:%M} UTC beendet" in out and "Aufgabenplanung" in out
+    assert "Scan fehlgeschlagen" not in out
+
+
+def test_cli_backs_up_the_final_state_when_the_test_run_ends(tmp_path):
+    """Wird die Aufgabe gleich nach dem Ende abgeschaltet, käme sonst kein Backup mehr."""
+    db = tmp_path / "finance_ai.sqlite"
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+
+    betrieb.main([*base, "testlauf-beenden", "--testlauf", "t1", "--bestaetigen"], clock=lambda: T0)
+
+    (copy,) = (tmp_path / "b").glob("*-ende.sqlite")
+    saved = sqlite3.connect(copy)
+    assert saved.execute("SELECT ended_at FROM test_runs WHERE id = 't1'").fetchone()[0] is not None
+    saved.close()
+
+
+def test_cli_reports_a_failed_final_backup_but_keeps_the_end(tmp_path, capsys):
+    db = tmp_path / "finance_ai.sqlite"
+    blocked = tmp_path / "b"
+    blocked.write_text("kein Ordner", encoding="utf-8")
+    base = ["--db", str(db), "--backup-dir", str(blocked)]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+
+    code = betrieb.main([*base, "testlauf-beenden", "--testlauf", "t1", "--bestaetigen"],
+                        clock=lambda: T0)
+
+    assert code == 1 and "Backup des Endstands fehlgeschlagen" in capsys.readouterr().err
+    conn = storage.connect(db)
+    assert get_test_run(conn, "t1").ended_at == T0
+    conn.close()
 
 
 def test_history_load_saves_published_quarters_and_names_the_others(tmp_path):
