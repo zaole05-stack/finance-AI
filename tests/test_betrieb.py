@@ -13,6 +13,7 @@ from finance_ai.core import storage
 from datetime import date
 
 from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
+from finance_ai.core.models import Side
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import (
     create_test_run,
@@ -20,6 +21,7 @@ from finance_ai.core.testrun import (
     end_test_run,
     get_test_run,
 )
+from finance_ai.decision import run as run_module
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
@@ -83,6 +85,32 @@ def test_second_run_continues_scan_and_creates_nothing_twice(db):
     assert seen == [START, T0]
     assert second.new_signals == 0 and second.orders == 0 and second.backup is None
     assert len(storage.list_orders(conn)) == orders == first.orders
+
+
+def test_two_runs_at_once_do_not_sell_twice(db, monkeypatch):
+    """Ein Lauf von Hand neben dem geplanten: Der zweite verkauft, während der erste noch rechnet."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    decide, others = run_module.decide, []
+
+    def slow(*args):
+        decision = decide(*args)
+        if not others:
+            others.append(None)  # nur einmal, der zweite Lauf ruft decide auch auf
+            other = storage.connect(path)
+            others.append(once(other, run, backups, lambda s, n: [], at=sold_at))
+            other.close()
+        return decision
+
+    monkeypatch.setattr(run_module, "decide", slow)
+    first = once(conn, run, backups, lambda s, n: [], at=sold_at)
+
+    assert others[1].ok and "anderer Lauf" in first.error
+    for spec in run.portfolios:
+        sides = [o.side for o in storage.list_orders(conn, run.portfolio(spec))]
+        assert sides.count(Side.SELL) == sides.count(Side.BUY)
 
 
 def test_failed_scan_is_logged_and_retried_from_the_same_point(db):
