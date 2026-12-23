@@ -11,6 +11,7 @@ from finance_ai.paper_trading.costs import CostModel
 from finance_ai.paper_trading.engine import simulate
 from finance_ai.paper_trading.market_data import (
     HOUR,
+    AdjustmentPendingError,
     Bar,
     CachedPriceSource,
     UnclearAdjustmentError,
@@ -164,7 +165,7 @@ def hourly(ticker, day, prices, first_hour=14):
 
 def split_source(old_bars, now):
     conn = storage.connect()
-    src = CachedPriceSource(conn, fake_fetcher(old_bars), clock=lambda: now)
+    src = CachedPriceSource(conn, fake_fetcher(old_bars), clock=lambda: now, adjust=True)
     src.download("ABC", t(0, day=1), now)
     return src
 
@@ -366,7 +367,7 @@ def test_adjustment_is_decided_under_the_write_lock(tmp_path, monkeypatch):
     db = tmp_path / "kurse.sqlite"
     conn = storage.connect(db)
     src = CachedPriceSource(conn, fake_fetcher(hourly("ABC", 23, ["100"] * 4)),
-                            clock=lambda: t(20, day=23))
+                            clock=lambda: t(20, day=23), adjust=True)
     src.download("ABC", t(0, day=23), t(20, day=23))
     src._fetcher = fake_fetcher(hourly("ABC", 23, ["50"] * 4))
     src._clock = lambda: t(21, day=23)
@@ -496,7 +497,8 @@ def test_yahoo_switching_between_old_and_new_prices_after_a_split_keeps_working(
             for price in [state["before"] if s < split else D(50)]
         ]
 
-    src = CachedPriceSource(storage.connect(":memory:"), fetch, clock=lambda: state["now"])
+    src = CachedPriceSource(storage.connect(":memory:"), fetch, clock=lambda: state["now"],
+                            adjust=True)
     for hours, before in ((0, 100), (2, 50), (3, 100), (4, 50), (5, 100), (6, 50)):
         state.update(now=split + hours * hour, before=D(before))
         src.download("XYZ", first, state["now"])
@@ -547,3 +549,90 @@ def test_sell_without_a_position_is_rejected():
     account = simulate([order], split_between_23_and_24(), D("2000"), COSTS0)[MAIN_PORTFOLIO].immediate
     assert [r.order_id for r in account.rejections] == [order.id]
     assert account.fills == [] and account.cash == D("2000")
+
+
+# --- Nur der Lauf übernimmt Anpassungen (Review zu PR 40, Befund 1) ---
+
+
+def test_download_without_adjust_right_stores_nothing_on_a_split():
+    """Das Dashboard lädt ohne Anpassungsrecht. Sieht es einen Split, speichert es nichts."""
+    src = split_source(hourly("ABC", 23, ["100"] * 4), t(20, day=23))
+    dashboard = CachedPriceSource(
+        src._conn, fake_fetcher(hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["50"] * 2)),
+        clock=lambda: t(20, 10, day=24),
+    )
+    before = all_bars(src)
+    with pytest.raises(AdjustmentPendingError, match="ABC.*nächste Lauf"):
+        dashboard.download("ABC", t(0, day=23), t(20, 10, day=24))
+    assert isinstance(AdjustmentPendingError("x"), NoPriceError)
+    assert all_bars(src) == before
+    assert src.adjustments("ABC") == []
+
+
+def test_dashboard_refresh_during_a_run_does_not_double_its_buy():
+    """Nachgestellt: Der Lauf beginnt um 20:00, das Dashboard lädt um 20:10 und
+    sieht den Split 2:1. Früher galt die Anpassung ab 20:10, der Lauf entschied
+    aber um 20:00 schon mit dem neuen Kurs, und seine Order wurde noch einmal
+    umgerechnet (40 statt 20 Stück)."""
+    src = split_source(hourly("ABC", 23, ["100"] * 4), t(20, day=23))
+    new = hourly("ABC", 23, ["50"] * 4) + hourly("ABC", 24, ["50"] * 2)
+    dashboard = CachedPriceSource(src._conn, fake_fetcher(new), clock=lambda: t(20, 10, day=24))
+    with pytest.raises(AdjustmentPendingError):
+        dashboard.download("ABC", t(0, day=23), t(20, 10, day=24))
+    run = CachedPriceSource(src._conn, fake_fetcher(new), clock=lambda: t(20, 15, day=24),
+                            adjust=True)
+    run.download("ABC", t(0, day=23), t(20, day=24))
+    price = run.last_at_or_before("ABC", t(20, day=24))[1]
+    buy = Order(MAIN_PORTFOLIO, "ABC", Side.BUY, D(1000) / price, t(20, day=24), ("s1",), "Kauf")
+    run._fetcher = fake_fetcher(hourly("ABC", 25, ["50"] * 2))
+    run._clock = lambda: t(20, day=25)
+    run.download("ABC", t(0, day=25), t(20, day=25))
+
+    account = simulate([buy], run, D("4000"), COSTS0)[MAIN_PORTFOLIO].immediate
+    assert account.fills[0].quantity == D("20")
+    assert account.cash == D("3000")
+
+
+# --- Gesperrten Ticker auflösen (Review zu PR 40, Befund 2) ---
+
+
+def test_locked_ticker_has_no_current_price_for_this_run():
+    """Nach unklarer Anpassung stehen nur alte Kurse in alter Größe da. Der Lauf
+    darf damit nicht kaufen, sondern meldet „kein aktueller Kurs“."""
+    src = unclear_source()
+    with pytest.raises(UnclearAdjustmentError):
+        src.download("ABC", t(0, day=23), t(20, day=24))
+    with pytest.raises(UnclearAdjustmentError, match="ABC"):
+        src.last_at_or_before("ABC", t(20, day=24))
+
+
+def test_manual_factor_unlocks_the_ticker():
+    """A setzt den Faktor von Hand. Danach passt die Überlappung, und der Ticker
+    bekommt wieder Kurse. Ältere Orders rechnen mit dem Faktor um."""
+    src = unclear_source()
+    with pytest.raises(UnclearAdjustmentError):
+        src.download("ABC", t(0, day=23), t(20, day=24))
+    src._clock = lambda: t(21, day=24)
+
+    assert src.set_factor("abc", D("0.5")) == 7
+    assert src.first_at_or_after("ABC", t(0, day=20)) == (t(14, 30, day=20), D("45"))
+    assert src.adjustments("ABC") == [(t(21, day=24), D("0.5"))]
+    assert src.unclear == {}
+
+    src._clock = lambda: t(22, day=24)
+    src.download("ABC", t(0, day=23), t(22, day=24))
+    assert src.last_at_or_before("ABC", t(22, day=24))[1] == D("50")
+    assert src.split_factor_since("ABC", t(14, 30, day=23)) == D("0.5")
+
+
+@pytest.mark.parametrize("factor", ["0", "-1"])
+def test_manual_factor_must_be_positive(factor):
+    src = unclear_source()
+    with pytest.raises(ValueError, match="größer als 0"):
+        src.set_factor("ABC", D(factor))
+
+
+def test_manual_factor_needs_stored_prices():
+    src = CachedPriceSource(storage.connect(), fake_fetcher([]), clock=lambda: t(20))
+    with pytest.raises(NoPriceError, match="XYZ"):
+        src.set_factor("XYZ", D("0.5"))

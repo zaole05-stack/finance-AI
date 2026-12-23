@@ -75,11 +75,26 @@ eines Netzfehlers dauerhaft abgelehnt. Weichen die Regeln im Code vom Stand
 beim Anlegen ab, verweigert die Entscheidung. Dann braucht es einen neuen
 Testlauf oder die Änderung wird zurückgenommen.
 
+Splits übernimmt nur der stündliche Lauf. „Kurse aktualisieren“ im Dashboard
+lädt einen Ticker mit frischem Split nicht, er fehlt dort bis zum nächsten
+Lauf. Sonst könnte ein Klick mitten in einem Lauf dessen Kauf verdoppeln.
+
 Steht im Protokoll „Kursreihe angepasst, Faktor nicht eindeutig“, hat Yahoo die
 Kurse eines Tickers stark geändert, aber nicht mit einem einheitlichen Faktor,
-etwa bei Split und Dividende in derselben Woche. Der Ticker bekommt dann keine
-neuen Kurse, bis A das geklärt hat. Die anderen Ticker laufen weiter. Die
-Meldung kommt in jedem Lauf wieder, solange der Ticker gebraucht wird.
+etwa weil die überlappenden Kurse verschieden stark abweichen. Der Ticker bekommt dann keine
+neuen Kurse, und der Agent kauft ihn nicht („kein aktueller Kurs“). Die anderen
+Ticker laufen weiter. Die Meldung kommt in jedem Lauf wieder, bis A den Faktor
+von Hand setzt:
+
+1. Verhältnis des Splits nachsehen, etwa in der Mitteilung der Firma. Der
+   Faktor ist neuer Kurs durch alten, bei einem Split 2:1 also 0.5, bei einer
+   Zusammenlegung 1:10 also 10.
+2. `python -m finance_ai.betrieb kurse-faktor --ticker ABC --faktor 0.5`
+   rechnet alle gespeicherten Kurse um und vermerkt den Faktor ab jetzt. Ältere
+   Orders rechnen mit ihm um.
+3. Im nächsten Lauf prüfen, dass die Meldung weg ist. Kommt sie wieder, passt
+   der Faktor nicht. Ein falscher Faktor steckt danach in allen älteren Orders
+   des Tickers, also vorher genau prüfen.
 
 ## Wächter
 
