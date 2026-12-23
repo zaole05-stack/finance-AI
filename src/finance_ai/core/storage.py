@@ -307,10 +307,43 @@ CREATE TABLE price_adjustments (
 );
 """
 
+# Order-Journal der Broker-Schicht (broker/journal.py). Die Absicht steht hier,
+# bevor die Order zum Broker geht. So schickt ein Wiederholungslauf nichts
+# doppelt. `client_order_id` ist die ID der Order und gilt über alle Konten.
+# `broker_shutdown`: Abschaltung je Konto (broker/abschaltung.py). Die Zeile
+# bleibt, bis der Kontoinhaber sie von Hand aufhebt.
+_BROKER_ORDERS_V11 = """
+CREATE TABLE broker_orders (
+    client_order_id TEXT PRIMARY KEY,
+    account         TEXT NOT NULL,
+    ticker          TEXT NOT NULL,
+    side            TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+    quantity        TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN (
+        'pending', 'lost', 'open', 'partially_filled', 'filled', 'rejected', 'cancelled'
+    )),
+    filled_quantity TEXT NOT NULL DEFAULT '0',
+    avg_price       TEXT,
+    reason          TEXT NOT NULL DEFAULT '',
+    broker_order_id TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX broker_orders_account ON broker_orders (account, created_at);
+
+CREATE TABLE broker_shutdown (
+    account       TEXT PRIMARY KEY,
+    triggered_at  TEXT NOT NULL,
+    account_value TEXT NOT NULL,
+    deposit       TEXT NOT NULL
+);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
     _OPERATION_RUNS_V6, _BUG_FIXES_V7, _INSIDER_HISTORY_QUARTERS_V8,
     _INSIDER_HISTORY_DAYS_V9, _PRICE_ADJUSTMENTS_V10,
+    _BROKER_ORDERS_V11,
 )
 
 
