@@ -7,6 +7,7 @@
     python -m finance_ai.betrieb lauf --testlauf insider-91d
     python -m finance_ai.betrieb protokoll --testlauf insider-91d
     python -m finance_ai.betrieb bugfix --testlauf insider-91d --regel … --grund … --commit …
+    python -m finance_ai.betrieb kurse-faktor --ticker ABC --faktor 0.5
     python -m finance_ai.betrieb testlauf-beenden --testlauf insider-91d --bestaetigen
     python -m finance_ai.betrieb backup-pruefen
     python -m finance_ai.betrieb waechter-pruefen
@@ -52,6 +53,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -81,6 +83,7 @@ from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
 from finance_ai.paper_trading.market_data import CachedPriceSource
+from finance_ai.paper_trading.prices import NoPriceError
 
 if TYPE_CHECKING:
     from finance_ai.data.sec_insider_history import QuarterLoad
@@ -189,6 +192,7 @@ def run_once(
             except Exception as error:  # noqa: BLE001
                 errors.append(f"Entscheidung: {error}")
 
+    errors += [f"Kurse: {message}." for _, message in sorted(prices.unclear.items())]
     result = OperationRun(
         test_run=run.id,
         started_at=now,
@@ -401,6 +405,30 @@ def _day(text: str) -> date:
         raise argparse.ArgumentTypeError(
             f"Tag im Format JJJJ-MM-TT erwartet, nicht {text!r}"
         ) from None
+
+
+def _factor(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        value = None
+    if value is None or not value.is_finite() or value <= 0:
+        raise argparse.ArgumentTypeError(f"Faktor größer als 0 erwartet, nicht {text!r}")
+    return value
+
+
+def _set_price_factor(conn: sqlite3.Connection, args, now: datetime) -> int:
+    """Löst die Sperre nach unklarer Kursanpassung (BETRIEB.md)."""
+    prices = CachedPriceSource(conn, clock=lambda: now, adjust=True)
+    ticker = args.ticker.strip().upper()
+    try:
+        count = prices.set_factor(ticker, args.faktor)
+    except NoPriceError as e:
+        print(f"{e}.")
+        return 1
+    print(f"{ticker}: Faktor {args.faktor} ab {now:%Y-%m-%d %H:%M} UTC, "
+          f"{count} gespeicherte Balken umgerechnet.")
+    return 0
 
 
 def _after_last_quarter(conn: sqlite3.Connection) -> date | None:
@@ -634,7 +662,7 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
         history_checked(conn, run, edgar_scan(
             EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
         )),
-        CachedPriceSource(conn),
+        CachedPriceSource(conn, adjust=True),
         yahoo_market_cap, backup_dir,
     )
     print(_line(result, run))
@@ -896,6 +924,12 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     backfill.add_argument("--von", type=_day,
                           help="erster Tag, JJJJ-MM-TT (sonst: nach dem jüngsten geladenen Quartal)")
     backfill.add_argument("--bis", type=_day, help="letzter Tag (sonst: gestern in New York)")
+    factor = sub.add_parser(
+        "kurse-faktor", help="Gesperrten Ticker nach unklarer Kursanpassung freigeben"
+    )
+    factor.add_argument("--ticker", required=True)
+    factor.add_argument("--faktor", required=True, type=_factor,
+                        help="neuer Kurs durch alten, bei einem Split 2:1 also 0.5")
     args = parser.parse_args(argv)
 
     import finance_ai.config  # noqa: F401  lädt die .env, auch FINANCE_AI_BACKUP_DIR
@@ -919,6 +953,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
             return _create(conn, args, clock())
         if args.command == "lauf":
             return _run(conn, args, backup_dir)
+        if args.command == "kurse-faktor":
+            return _set_price_factor(conn, args, clock())
         if args.command == "bugfix":
             return _bugfix(conn, args, clock())
         if args.command == "testlauf-beenden":
