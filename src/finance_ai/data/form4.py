@@ -22,6 +22,10 @@ class Owner:
     is_officer: bool
     is_ten_percent_owner: bool
     officer_title: str
+    # CIK der meldenden Person, wie in der Meldung (mit führenden Nullen). Leer, wenn die
+    # Quelle keine nennt. Nur sie erkennt eine Person sicher: Namen kommen in mehreren
+    # Schreibweisen vor, und verschiedene Personen können gleich heißen.
+    cik: str = ""
 
     @property
     def role(self) -> str:
@@ -94,6 +98,7 @@ def _owner(node: ET.Element) -> Owner:
         is_officer=_flag(node, rel + "isOfficer"),
         is_ten_percent_owner=_flag(node, rel + "isTenPercentOwner"),
         officer_title=_text(node, rel + "officerTitle"),
+        cik=_text(node, "reportingOwnerId/rptOwnerCik"),
     )
 
 

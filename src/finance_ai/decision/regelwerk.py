@@ -40,6 +40,11 @@ def code_rules() -> dict:
             "Quelle": "Cohen, Malloy & Pomorski 2012, Abschnitt II",
             "Einheit": "Insider und Emittent",
             "Stichtag": "01.01. des Signaljahrs, New York",
+            # Wer bei einer gemeinsamen Meldung eingestuft wird (experts/insider.py).
+            "Person": "erster Officer oder Director der Meldung",
+            "Ohne lesbare CIK von Person oder Emittent": "unclassified",
+            # Woraus die Tabelle `insider_trades` wächst (betrieb.py, data/form4_history.py).
+            "Historie": "Quartalsdatensätze der SEC, ergänzt um die Meldungen des laufenden Scans",
         },
     }
 

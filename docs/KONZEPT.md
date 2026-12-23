@@ -55,6 +55,16 @@ Unternehmen und Nischenwerten.
   einmal mit simulierter Freigabe-Verzögerung (1 Stunde). Daran zeigt sich, ob
   Phase 1 mit manueller Freigabe überhaupt funktionieren kann.
 - **Vergleichsmaßstab:** ein Small-Cap-ETF.
+- **Rendite:** Ziel ist die Gesamtrendite, also Dividenden so gezählt, als
+  wären sie wieder angelegt, für Aktien und ETF gleich. **Stand 23.12.2026
+  misst das System nur die Kursrendite.** Yahoo bereinigt Stundenkurse nicht um
+  Dividenden, nur um Splits. Geprüft an IWM mit der Ausschüttung vom 15.12.2026:
+  Stündlich sind bereinigte und unbereinigte Kurse gleich, täglich liegen sie
+  vor dem Stichtag 0,4 % auseinander. Damit fehlen vor allem die Ausschüttungen
+  des ETF, und die Strategie sieht im Vergleich besser aus, als sie ist. Offen
+  für B: Dividenden aus Yahoos `actions` in `evaluation/` einrechnen.
+  Quellensteuer auf Dividenden wird nicht abgezogen. Anpassungen bis 0,1 %
+  rechnet die Kursreihe nicht auf ältere Kurse um.
 
 ### Regeln
 
