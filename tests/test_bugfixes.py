@@ -176,3 +176,16 @@ def test_cli_checks_the_latest_copy_without_the_live_database(db, capsys):
     assert not missing.exists()
     new.write_bytes(b"kaputt" * 2000)
     assert cli(missing, "backup-pruefen") == 1
+
+
+def test_cli_reports_a_copy_this_program_cannot_open(db, capsys):
+    """Die Kopie ist heil, stammt aber von einer neueren Version des Programms."""
+    conn, path = db
+    copy = backup(conn, path.parent / "b", "taeglich", T0)
+    raw = sqlite3.connect(copy)
+    raw.execute("PRAGMA user_version = 9999")
+    raw.commit()
+    raw.close()
+    assert cli(path, "backup-pruefen") == 1
+    out = capsys.readouterr().out
+    assert f"FEHLER {copy.name}" in out and "lässt sich zurückspielen" not in out

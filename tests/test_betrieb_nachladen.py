@@ -1,7 +1,7 @@
 """Tests: Befehl `historie-nachladen` (betrieb.py). Kein Netz."""
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from test_decision import RULES
@@ -10,8 +10,6 @@ from test_insider import ALDX, CBK, DGICA, LEE, NO_TICKER
 
 from finance_ai import betrieb
 from finance_ai.core import storage
-from datetime import date
-
 from finance_ai.core.insider_history import loaded_days, mark_quarter_loaded
 from finance_ai.core.settings import Settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, end_test_run
@@ -361,3 +359,77 @@ def test_cli_records_the_days_before_it_stops(cli):
             "--von", "2026-11-24", "--bis", "2026-11-25")
 
     assert days_in(cli.path) == {date(2026, 11, 24)}
+
+
+@pytest.mark.parametrize(
+    ("day", "quarter"),
+    [
+        (date(2027, 1, 1), "2026q4"),
+        (date(2027, 3, 31), "2026q4"),
+        (date(2027, 4, 1), "2027q1"),
+        (date(2027, 9, 30), "2027q2"),
+        (date(2027, 12, 31), "2027q3"),
+    ],
+)
+def test_history_is_loaded_up_to_the_last_finished_quarter(day, quarter):
+    assert betrieb._previous_quarter(day) == quarter
+
+
+DEC_3 = datetime(2026, 12, 3, 12, tzinfo=UTC)
+ONE_DAY = ("--von", "2026-11-24", "--bis", "2026-11-24")
+
+
+def test_cli_day_is_complete_when_the_sec_has_deleted_a_filing(cli, capsys):
+    """Am 19.10.2026 stand 0001999371-26-023092 im Index, gab es aber nicht mehr.
+    Ohne diese Regel bliebe der Tag für immer offen, und ab Januar wartete der Scan."""
+    code = cli(Edgar(NOV_24, {CBK: None}), *ONE_DAY, clock=lambda: DEC_3)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "1 bei der SEC gelöscht" in out and CBK in out
+    assert "wiederholen" not in out
+    assert days_in(cli.path) == {date(2026, 11, 24)}
+
+
+@pytest.mark.parametrize("now, complete", [
+    (datetime(2026, 12, 1, 3, tzinfo=UTC), False),  # in New York noch der 30.11.
+    (NOW, True),
+])
+def test_cli_waits_seven_days_before_a_missing_filing_counts_as_deleted(cli, capsys, now, complete):
+    code = cli(Edgar(NOV_24, {CBK: None}), *ONE_DAY, clock=lambda: now)
+
+    assert code == (0 if complete else 1)
+    assert bool(days_in(cli.path)) is complete
+    assert ("ab 2026-12-01" in capsys.readouterr().out) is not complete
+
+
+@pytest.mark.parametrize("missing, complete", [(3, True), (4, False)])
+def test_cli_many_missing_filings_are_a_fault_and_not_deletions(cli, capsys, missing, complete):
+    gone = {a: None for a in (ALDX, CBK, LEE, NO_TICKER)[:missing]}
+
+    code = cli(Edgar(NOV_24, gone), *ONE_DAY, clock=lambda: DEC_3)
+
+    assert code == (0 if complete else 1)
+    assert bool(days_in(cli.path)) is complete
+    assert ("wiederholen" in capsys.readouterr().out) is not complete
+
+
+def test_cli_deleted_filing_does_not_hide_one_that_failed(cli, capsys):
+    client = Edgar(NOV_24, {CBK: None, LEE: OSError("Zeitüberschreitung")})
+
+    assert cli(client, *ONE_DAY, clock=lambda: DEC_3) == 1
+
+    assert f"{LEE}: Zeitüberschreitung" in capsys.readouterr().out
+    assert days_in(cli.path) == set()
+
+
+def test_cli_index_that_appears_later_replaces_the_holiday(cli):
+    """Der Feiertag steht mit null Meldungen da, sonst bliebe er trotz Index stehen."""
+    index = NOV_24["form.20261124.idx"]
+    cli(Edgar({"form.20261125.idx": index}), "--von", "2026-11-24", "--bis", "2026-11-25")
+    cli(Edgar({"form.20261124.idx": index}), *ONE_DAY)
+
+    conn = storage.connect(cli.path)
+    filings = dict(conn.execute("SELECT day, filings FROM insider_history_days"))
+    conn.close()
+    assert filings["2026-11-24"] == 5
