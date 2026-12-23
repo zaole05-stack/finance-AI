@@ -12,8 +12,8 @@ from finance_ai import betrieb
 from finance_ai.core import storage
 from datetime import date
 
-from finance_ai.core.models import Side
 from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
+from finance_ai.core.models import Side
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import (
     create_test_run,
@@ -21,6 +21,7 @@ from finance_ai.core.testrun import (
     end_test_run,
     get_test_run,
 )
+from finance_ai.decision import run as run_module
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
@@ -49,7 +50,7 @@ def db(tmp_path):
 
 
 def once(conn, run, backups, scan, at=T0, fetch=fetcher):
-    prices = CachedPriceSource(conn, fetch, clock=lambda: at)
+    prices = CachedPriceSource(conn, fetch, clock=lambda: at, adjust=True)
     return betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at)
 
 
@@ -131,6 +132,32 @@ def test_sold_ticker_stays_tracked_for_a_week_after_its_price_came(db):
     assert "AAA" not in betrieb.tracked_tickers(conn, run, sold_at + timedelta(days=8))
 
 
+def test_two_runs_at_once_do_not_sell_twice(db, monkeypatch):
+    """Ein Lauf von Hand neben dem geplanten: Der zweite verkauft, während der erste noch rechnet."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    decide, others = run_module.decide, []
+
+    def slow(*args):
+        decision = decide(*args)
+        if not others:
+            others.append(None)  # nur einmal, der zweite Lauf ruft decide auch auf
+            other = storage.connect(path)
+            others.append(once(other, run, backups, lambda s, n: [], at=sold_at))
+            other.close()
+        return decision
+
+    monkeypatch.setattr(run_module, "decide", slow)
+    first = once(conn, run, backups, lambda s, n: [], at=sold_at)
+
+    assert others[1].ok and "anderer Lauf" in first.error
+    for spec in run.portfolios:
+        sides = [o.side for o in storage.list_orders(conn, run.portfolio(spec))]
+        assert sides.count(Side.SELL) == sides.count(Side.BUY)
+
+
 def test_failed_scan_is_logged_and_retried_from_the_same_point(db):
     conn, run, backups = db
     seen = []
@@ -159,6 +186,51 @@ def test_failed_price_download_skips_the_decision(db):
     assert storage.list_orders(conn) == []
     # Das Signal bleibt offen und wird im nächsten Lauf entschieden.
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
+
+
+def test_unclear_price_adjustment_is_an_error_but_other_tickers_go_on(db):
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+
+    def split_and_dividend(ticker, start, end):
+        bars = fetcher(ticker, start, end)
+        if ticker != "AAA":
+            return bars
+        half = len(bars) // 2
+        return [
+            Bar(b.ticker, b.start, b.end, D(p), D(p))
+            for b, p in zip(bars, ["4"] * half + ["5"] * (len(bars) - half), strict=True)
+        ]
+
+    result = once(conn, run, backups, lambda s, n: [sig("BBB", n=1)], at=T0 + HOUR,
+                  fetch=split_and_dividend)
+
+    assert "AAA" in result.error and "nicht eindeutig" in result.error
+    assert "AAA" in result.missing_prices
+    assert "BBB" in {o.ticker for o in storage.list_orders(conn)}
+
+
+def test_cli_sets_price_factor_by_hand(tmp_path, capsys):
+    """So löst A eine Sperre nach unklarer Anpassung (BETRIEB.md)."""
+    db = tmp_path / "finance_ai.sqlite"
+    conn = storage.connect(db)
+    CachedPriceSource(conn, fetcher, clock=lambda: T0).download("AAA", START, T0)
+    conn.close()
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+
+    assert betrieb.main([*base, "kurse-faktor", "--ticker", "aaa", "--faktor", "0.5"],
+                        clock=lambda: T0) == 0
+    assert "AAA" in capsys.readouterr().out
+    conn = storage.connect(db)
+    prices = CachedPriceSource(conn)
+    assert prices.adjustments("AAA") == [(T0, D("0.5"))]
+    assert prices.first_at_or_after("AAA", START)[1] == D("5")
+    conn.close()
+
+    assert betrieb.main([*base, "kurse-faktor", "--ticker", "ZZZ", "--faktor", "0.5"]) == 1
+    assert "ZZZ" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        betrieb.main([*base, "kurse-faktor", "--ticker", "AAA", "--faktor", "null"])
 
 
 def test_changed_code_rules_are_an_error_in_the_log(db, monkeypatch):
