@@ -1,6 +1,12 @@
 """Broker-neutrale Schicht: Schnittstelle, Order-Journal, Abgleich, Abschaltung.
 
 Noch nicht in den stündlichen Lauf eingehängt. Es gibt nur den Schein-Broker.
+
+- `api`: Schnittstelle `Broker` und ihre Typen
+- `fake`: Schein-Broker für Tests
+- `journal`: jede Order höchstens einmal zum Broker
+- `abgleich`: Bestände beim Broker gegen die aus dem Journal
+- `abschaltung`: keine Käufe mehr ab −25 % zur Einzahlung
 """
 
 from finance_ai.broker.api import Broker, BrokerError, BrokerOrder, OrderStatus, OutcomeUnknown

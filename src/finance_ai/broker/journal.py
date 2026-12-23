@@ -15,6 +15,9 @@ unter dieser ID nie nachgesendet. Soll trotzdem gehandelt werden, braucht es
 eine neue Order mit neuer ID.
 
 Die Client-Order-ID ist `Order.id`.
+
+Ist das Konto abgeschaltet (broker/abschaltung.py), nimmt `send` keine neuen
+Käufe an. Verkäufe und das Klären schon gesendeter Orders bleiben möglich.
 """
 
 from __future__ import annotations
@@ -24,7 +27,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from finance_ai.broker.api import ZERO, Broker, BrokerError, BrokerOrder, OrderStatus, OutcomeUnknown
+from finance_ai.broker.abschaltung import TradingHalted, shutdown_state
+from finance_ai.broker.api import (
+    ZERO,
+    Broker,
+    BrokerError,
+    BrokerOrder,
+    OrderStatus,
+    OutcomeUnknown,
+)
 from finance_ai.core.models import Order, Side
 from finance_ai.core.storage import from_db_time, to_db_time
 
@@ -59,6 +70,7 @@ class OrderJournal:
         """Sendet die Order, falls sie noch nie gesendet wurde, und gibt ihren Stand zurück.
 
         Steht die Order schon im Journal, wird nur ihr Status abgefragt.
+        `TradingHalted` bei einem neuen Kauf, wenn das Konto abgeschaltet ist.
         Status `pending` im Ergebnis: Ausgang unbekannt, `sync` klärt ihn später.
         """
         known = self.get(order.id)
@@ -66,6 +78,9 @@ class OrderJournal:
             if (known.ticker, known.side, known.quantity) != (order.ticker, order.side, order.quantity):
                 raise ValueError(f"Unter der ID {order.id} steht eine andere Order im Journal")
             return self._refresh(known, now) or known
+
+        if order.side is Side.BUY and shutdown_state(self.conn, self.account) is not None:
+            raise TradingHalted(f"Konto {self.account} ist abgeschaltet, kein Kauf von {order.ticker}")
 
         time = to_db_time(now)
         with self.conn:
