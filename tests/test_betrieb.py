@@ -13,6 +13,7 @@ from finance_ai.core import storage
 from datetime import date
 
 from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
+from finance_ai.core.models import Side
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import (
     create_test_run,
@@ -20,6 +21,8 @@ from finance_ai.core.testrun import (
     end_test_run,
     get_test_run,
 )
+from finance_ai.decision import run as run_module
+from finance_ai.decision.agent import DecisionRules, MarketCapUnavailable
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
@@ -85,6 +88,77 @@ def test_second_run_continues_scan_and_creates_nothing_twice(db):
     assert len(storage.list_orders(conn)) == orders == first.orders
 
 
+@pytest.mark.parametrize("ended", [False, True])
+def test_sold_ticker_still_gets_the_price_that_executes_the_sale(db, ended):
+    """Nach dem Verkauf ist der Bestand weg, der Balken zur Ausführung kommt aber erst danach."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    sold = once(conn, run, backups, lambda s, n: [], at=sold_at)
+    if ended:
+        run = end_test_run(conn, run.id, sold_at + timedelta(minutes=1))
+
+    once(conn, run, backups, lambda s, n: [], at=sold_at + 2 * HOUR)
+
+    assert sold.orders >= 1
+    portfolio = run.portfolio(run.portfolios[0])
+    sale = storage.list_orders(conn, portfolio)[-1]
+    assert sale.side is Side.SELL
+    executed, _ = CachedPriceSource(conn, fetcher).first_at_or_after("AAA", sale.created_at)
+    assert executed >= sale.created_at
+
+
+def test_sold_ticker_is_tracked_until_a_price_executes_the_sale(db):
+    """Auch nach einer Pause von mehr als einer Woche. Danach braucht es keine Kurse mehr."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    once(conn, run, backups, lambda s, n: [], at=sold_at)
+    later = sold_at + timedelta(days=10)
+
+    assert "AAA" in betrieb.tracked_tickers(conn, run, later)
+    once(conn, run, backups, lambda s, n: [], at=later)
+    assert "AAA" not in betrieb.tracked_tickers(conn, run, later + HOUR)
+
+
+def test_sold_ticker_stays_tracked_for_a_week_after_its_price_came(db):
+    """Yahoo rechnet ältere Balken nach einem Split oft erst später um. Das muss ein Lauf sehen."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    once(conn, run, backups, lambda s, n: [], at=sold_at)
+    once(conn, run, backups, lambda s, n: [], at=sold_at + 5 * HOUR)
+
+    assert "AAA" in betrieb.tracked_tickers(conn, run, sold_at + 6 * HOUR)
+    assert "AAA" not in betrieb.tracked_tickers(conn, run, sold_at + timedelta(days=8))
+
+
+def test_two_runs_at_once_do_not_sell_twice(db, monkeypatch):
+    """Ein Lauf von Hand neben dem geplanten: Der zweite verkauft, während der erste noch rechnet."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    decide, others = run_module.decide, []
+
+    def slow(*args):
+        decision = decide(*args)
+        if not others:
+            others.append(None)  # nur einmal, der zweite Lauf ruft decide auch auf
+            other = storage.connect(path)
+            others.append(once(other, run, backups, lambda s, n: [], at=sold_at))
+            other.close()
+        return decision
+
+    monkeypatch.setattr(run_module, "decide", slow)
+    first = once(conn, run, backups, lambda s, n: [], at=sold_at)
+
+    assert others[1].ok and "anderer Lauf" in first.error
+    for spec in run.portfolios:
+        sides = [o.side for o in storage.list_orders(conn, run.portfolio(spec))]
+        assert sides.count(Side.SELL) == sides.count(Side.BUY)
+
+
 def test_failed_scan_is_logged_and_retried_from_the_same_point(db):
     conn, run, backups = db
     seen = []
@@ -112,6 +186,58 @@ def test_failed_price_download_skips_the_decision(db):
     assert "Keine Entscheidung" in result.error
     assert storage.list_orders(conn) == []
     # Das Signal bleibt offen und wird im nächsten Lauf entschieden.
+    assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
+
+
+def test_no_decision_when_even_the_benchmark_has_no_prices(db):
+    """yfinance meldet eine Störung oft als leere Antwort statt als Fehler."""
+    conn, run, backups = db
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=lambda t, s, e: [])
+
+    assert "Keine Entscheidung" in result.error
+    assert run.settings.benchmark_ticker in result.error
+    portfolio = run.portfolio(run.portfolios[0])
+    assert storage.list_decisions(conn, portfolio) == []
+    assert storage.pending_signals(conn, portfolio, T0)
+
+
+def test_signal_without_a_price_waits_for_the_next_run(db):
+    """Ein einzelner Ticker ohne Kurse ist keine Ablehnung und kein Fehler des Laufs."""
+    conn, run, backups = db
+    portfolio = run.portfolio(run.portfolios[0])
+
+    def without_aaa(ticker, start, end):
+        return [] if ticker == "AAA" else fetcher(ticker, start, end)
+
+    first = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=without_aaa)
+
+    assert first.ok and first.orders == 0 and first.missing_prices == ("AAA",)
+    assert [s.ticker for s in storage.pending_signals(conn, portfolio, T0)] == ["AAA"]
+
+    second = once(conn, run, backups, lambda s, n: [], at=T0 + HOUR)
+
+    assert second.ok and second.orders >= 1
+    assert storage.pending_signals(conn, portfolio, T0 + HOUR) == []
+
+
+def test_failed_market_cap_lookup_is_logged_and_the_signal_stays_open(db):
+    conn, _, backups = db
+    run = create_test_run(
+        conn, "mit-grenze", "Insider", "a", START, Settings(rules=DecisionRules(max_positions=2)),
+        default_portfolios([insider.EXPERT]), code_rules=code_rules(),
+    )
+
+    def down(ticker):
+        raise MarketCapUnavailable("ConnectionError")
+
+    prices = CachedPriceSource(conn, fetcher, clock=lambda: T0)
+    result = betrieb.run_once(
+        conn, run, lambda s, n: [sig("AAA")], prices, down, backups, clock=lambda: T0
+    )
+
+    assert result.error == "Börsenwert: Abruf gescheitert für AAA. Die Signale bleiben offen."
+    assert result.orders == 0
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
 
 

@@ -343,3 +343,9 @@ def test_a_holiday_that_later_has_an_index_is_replaced(conn):
 
     row = conn.execute("SELECT filings, trades FROM insider_history_days").fetchone()
     assert (row["filings"], row["trades"]) == (400, 700)
+
+
+def test_missing_days_reach_back_to_the_first_day_of_the_first_year(conn):
+    missing = missing_days(conn, 2027)
+
+    assert (missing[0], missing[-1]) == (date(2024, 1, 1), date(2026, 12, 31))
