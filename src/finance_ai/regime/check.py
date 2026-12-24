@@ -134,19 +134,24 @@ def list_snapshots(conn: sqlite3.Connection, limit: int = 30) -> list[RegimeSnap
 
 
 def briefing_zeile(s: RegimeSnapshot) -> str:
-    """Eine Zeile fürs Briefing: Einordnung, Gründe, Verstärker und Basisraten."""
+    """Eine Zeile fürs Briefing: Einordnung, Gründe, Verstärker und Basisraten.
+
+    Steht eine Vorrangklasse fest, obwohl Größen fehlen, nennt die Zeile sie am Ende.
+    """
+    fehlt = ", ".join(name for key, name in _GROESSEN.items() if s.werte.get(key) is None)
     kopf = f"Regime: {s.regime.value.capitalize()}"
     if s.gruende:
         kopf += f" ({'; '.join(s.gruende)})"
     elif s.regime is Regime.UNBEKANNT:
-        fehlt = [name for key, name in _GROESSEN.items() if s.werte.get(key) is None]
-        kopf += f" (fehlt: {', '.join(fehlt)})"
+        kopf += f" (fehlt: {fehlt})"
     saetze = [
         kopf,
         f"Verstärker: {s.verstaerker_aktiv} von {s.verstaerker_messbar} messbaren, "
         "Bankenkrise nicht in Echtzeit messbar",
         *(_basisrate(r) for r in s.basisraten),
     ]
+    if fehlt and s.regime is not Regime.UNBEKANNT:
+        saetze.append(f"Fehlend: {fehlt}")
     return ". ".join(saetze) + "."
 
 

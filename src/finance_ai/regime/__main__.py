@@ -100,6 +100,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if macro:
                     macro.close()
         print(briefing_zeile(snapshot))
+        if snapshot.basisraten:
+            # Abgeleitete Basisraten erscheinen nur mit Zitat (Plan, A.8).
+            zitate = dict.fromkeys(r.quelle for r in snapshot.basisraten)
+            print(f"Basisraten: {'; '.join(zitate)}")
         if snapshot.quellen:
             print(f"Quellen: {'; '.join(snapshot.quellen)}")
     finally:

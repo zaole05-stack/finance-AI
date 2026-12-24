@@ -88,6 +88,14 @@ def test_briefing_zeile_inflation_hat_renditen():
     ) in briefing_zeile(schnappschuss(Regime.INFLATION, ("Grund",)))
 
 
+def test_briefing_zeile_nennt_fehlende_groessen_bei_vorrangklasse():
+    s = schnappschuss(
+        Regime.STRAFFUNG, ("Kurve 20 Tage −0,12 pp < 0",),
+        kurve_20=D("-0.12"), sahm=None, kredit_63=None,
+    )
+    assert briefing_zeile(s) == briefing_zeile(snapshot_straffung) + " Fehlend: Sahm, Kreditsprung."
+
+
 @pytest.mark.parametrize("regime", list(Regime))
 def test_speichern_und_laden_gleich(regime):
     conn = storage.connect()
@@ -191,6 +199,7 @@ def test_cli_ohne_schluessel(tmp_path, ohne_netz, capsys):
     assert len([z for z in aus.splitlines() if "ohne FRED_API_KEY" in z]) == 1
     assert "Regime: Unbekannt" in aus
     assert ohne_netz == ["IWM", "^VIX"]
+    assert "Basisraten:" not in aus
     (s,) = gespeichert(tmp_path)
     assert s.at == AT and s.werte["vix"] == 1
     assert (tmp_path / "data" / "regime_prices.sqlite").exists()
@@ -206,6 +215,30 @@ def test_cli_mit_schluessel_laedt_makrodaten(tmp_path, ohne_netz, monkeypatch, c
     aus = capsys.readouterr().out
     assert "Quellen: FRED SAHMREALTIME bis 2026-11-01" in aus
     assert "testwert" not in aus
+    assert s.regime is Regime.REZESSIONSRISIKO
+    assert (
+        "Basisraten: baserates_bears_by_split.csv, True/NBER; "
+        "baserates_bears_by_split.csv, True/JSTcrisis"
+    ) in aus.splitlines()
+
+
+def test_cli_ohne_teilbalken(tmp_path, ohne_netz, monkeypatch, capsys):
+    """Ein um 11:00 ET geladener Balken des Tages zählt auch nach 16:00 nicht."""
+
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 18, 11, tzinfo=ET).astimezone(tz)
+
+    monkeypatch.setattr(daily_prices, "datetime", Uhr)
+    liste = [balken(date(2026, 12, 17)), balken(date(2026, 12, 18))]
+    monkeypatch.setattr(cli, "fetch_yahoo_daily", lambda _: liste)
+
+    assert cli.main(["check", "--at", "2026-12-18T17:00:00-05:00"]) == 0
+
+    aus = capsys.readouterr().out
+    assert "Yahoo ^VIX bis 2026-12-17" in aus
+    assert "2026-12-18" not in aus
 
 
 def test_cli_fred_fehler(tmp_path, ohne_netz, monkeypatch, capsys):
