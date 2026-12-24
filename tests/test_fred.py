@@ -29,9 +29,12 @@ def store(tmp_path):
         yield macro
 
 
-def test_unbekannte_serie_ohne_url():
+def test_unbekannte_serie_ohne_url(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fred, "urlopen", lambda *args, **kwargs: calls.append(args))
     with pytest.raises(ValueError):
         fetch_alfred("DGS10")
+    assert calls == []
 
 
 def test_shutdown_2013_cpi_erst_ab_31_oktober(store):
@@ -62,6 +65,29 @@ def test_revision_ohne_luecke_am_uebergabetag(store):
     assert (new.day, new.value) == (date(2011, 1, 1), Decimal("9.1"))
     # available_from bleibt der Tag der Erstveröffentlichung.
     assert new.available_from == datetime(2011, 2, 5, 0, tzinfo=ET)
+
+
+def test_sahm_behaelt_die_erste_vintage(tmp_path):
+    def fetcher(series):
+        if series != "SAHMREALTIME":
+            return fixture_fetcher(series)
+        rows = [("2019-09-06", "2020-01-09", "-0.13"), ("2020-01-10", "9999-12-31", "0.07")]
+        return json.dumps({"observations": [
+            {"date": "2011-01-01", "realtime_start": s, "realtime_end": e, "value": v}
+            for s, e, v in reversed(rows)]})
+
+    with MacroStore(tmp_path / "macro.sqlite", fetcher) as macro:
+        macro.ensure("SAHMREALTIME")
+        for at in (datetime(2011, 2, 5, tzinfo=ET), datetime(2026, 1, 1, tzinfo=ET)):
+            assert macro.last_known("SAHMREALTIME", at).value == Decimal("-0.13")
+
+
+@pytest.mark.parametrize("series", ["CPIAUCNS", "SAHMREALTIME"])
+def test_zeit_ohne_zeitzone_abgelehnt(store, series):
+    with pytest.raises(ValueError):
+        store.last_known(series, datetime(2013, 10, 31))
+    with pytest.raises(ValueError):
+        store.history(series, datetime(2013, 10, 31), 3)
 
 
 def test_luecke_okt_2025_kein_wert(store):
@@ -105,10 +131,11 @@ def test_unbrauchbare_antwort_behaelt_den_speicher(tmp_path, answer):
     answers = [fixture_fetcher("T10Y3M"), answer]
     with MacroStore(tmp_path / "macro.sqlite", lambda _: answers.pop(0)) as macro:
         assert macro.ensure("T10Y3M")
-        try:
-            macro.ensure("T10Y3M", refresh_after=timedelta(0))
-        except FredError:
-            pass
+        if answer.startswith("<"):
+            with pytest.raises(FredError):
+                macro.ensure("T10Y3M", refresh_after=timedelta(0))
+        else:
+            assert macro.ensure("T10Y3M", refresh_after=timedelta(0))
         assert macro.last_known("T10Y3M", datetime(2011, 8, 1, tzinfo=ET)).value == Decimal("3.11")
 
 
@@ -151,7 +178,15 @@ def test_fehler_ohne_schluessel(monkeypatch, error):
         fetch_alfred("CPIAUCNS")
     assert "geheim123" not in str(info.value) + repr(info.value)
     assert "CPIAUCNS" in str(info.value)
-    assert info.value.__suppress_context__
+    assert info.value.__context__ is None and info.value.__cause__ is None
+
+
+def test_antwort_ohne_utf8(monkeypatch):
+    monkeypatch.setenv("FRED_API_KEY", "geheim123")
+    monkeypatch.setattr(fred, "urlopen", lambda url, timeout: BytesIO(b"\xff\xfe"))
+    with pytest.raises(FredError) as info:
+        fetch_alfred("CPIAUCNS")
+    assert info.value.__context__ is None
 
 
 def test_ohne_schluessel(monkeypatch):

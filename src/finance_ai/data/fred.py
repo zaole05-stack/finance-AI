@@ -8,7 +8,8 @@ ein Datum, deshalb gilt alles erst ab dem Folgetag, 00:00 New York:
 - `DAILY_SERIES`: ab dem Tag nach der Beobachtung, mit dem heutigen Wert.
 - `SAHMREALTIME`: ihre ALFRED-Vintages beginnen erst 2019. Das Datum kommt
   deshalb von der Erstveröffentlichung von `UNRATE` für denselben Monat, der
-  Wert aus der letzten Vintage.
+  Wert aus der ersten Vintage, damit keine spätere Revision unter dem alten
+  Datum erscheint.
 
 Nur `MacroStore.ensure` greift aufs Netz zu. Die Adresse enthält den
 API-Schlüssel, deshalb wird sie nie geloggt und steht in keiner Meldung.
@@ -66,10 +67,13 @@ def fetch_alfred(series: str) -> str:
         with urlopen(f"{API_URL}?{urlencode(query)}", timeout=TIMEOUT_SECONDS) as response:
             return response.read().decode("utf-8")
     except HTTPError as error:
-        raise FredError(f"FRED {series}: HTTP {error.code}") from None
-    except (OSError, HTTPException) as error:
+        reason = f"HTTP {error.code}"
+    except (OSError, HTTPException, UnicodeDecodeError) as error:
         # Nur der Typ: Der Text der Ausnahme kann die Adresse enthalten.
-        raise FredError(f"FRED {series}: Abruf gescheitert ({type(error).__name__})") from None
+        reason = f"Abruf gescheitert ({type(error).__name__})"
+    # Erst nach dem except-Block: So hängt die Ausnahme mit der Adresse (und dem
+    # Schlüssel) auch nicht als `__context__` an der Meldung.
+    raise FredError(f"FRED {series}: {reason}")
 
 
 class MacroStore:
@@ -127,6 +131,8 @@ class MacroStore:
     def history(self, series: str, at: datetime, n: int) -> list[Observation]:
         """Die letzten `n` zu `at` bekannten Beobachtungen, ältere zuerst."""
         _check_series(series)
+        if at.utcoffset() is None:
+            raise ValueError("`at` braucht eine Zeitzone")
         moment = to_db_time(at)
         if series == "SAHMREALTIME":
             sql = """
@@ -174,11 +180,14 @@ def _parse(series: str, observations: list[dict]) -> list[tuple]:
         key=lambda o: (o["date"], o["realtime_start"]),
     )
     if series in DAILY_SERIES or series == "SAHMREALTIME":
-        # Eine Zeile je Tag, mit dem Wert der letzten Vintage. Ihre Realtime-Daten
-        # sagen nichts darüber, wann der Wert bekannt wurde.
-        latest = {o["date"]: str(Decimal(o["value"])) for o in valued}
+        # Eine Zeile je Tag. Die Realtime-Daten sagen hier nichts darüber, wann
+        # der Wert bekannt wurde. Tagesreihen kommen nur in der heutigen Fassung,
+        # bei SAHMREALTIME zählt die erste Vintage.
+        values: dict[str, str] = {}
+        for o in valued:
+            values.setdefault(o["date"], str(Decimal(o["value"])))
         rows = []
-        for day, value in latest.items():
+        for day, value in values.items():
             known = _known_from(day, 1)
             rows.append((series, day, value, known, known, None))
         return rows
