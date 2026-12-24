@@ -27,7 +27,7 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
    Meldung kommen in diese Tabelle (Beschluss 14). Fehlen der Tabelle Werktage,
    die die Einstufung braucht, wartet der Scan, bis sie mit `historie-laden`
    oder `historie-nachladen` geladen sind;
-3. Stundenkurse für offene Signale, Bestände und den ETF;
+3. Stundenkurse für offene Signale, Bestände, frisch Verkauftes und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
 5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
@@ -68,7 +68,7 @@ from finance_ai.core.insider_history import (
     missing_quarters,
     quarters_between,
 )
-from finance_ai.core.models import Signal
+from finance_ai.core.models import Order, Signal
 from finance_ai.core.settings import load_settings
 from finance_ai.core.testrun import (
     TestRun,
@@ -82,6 +82,7 @@ from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
+from finance_ai.paper_trading.engine import DEFAULT_APPROVAL_DELAY
 from finance_ai.paper_trading.market_data import CachedPriceSource
 from finance_ai.paper_trading.prices import NoPriceError
 
@@ -97,6 +98,8 @@ QuarterDownload = Callable[[set[str]], dict[str, Path]]
 
 DEFAULT_DB = Path("data") / "finance_ai.sqlite"
 DEFAULT_RAW_DIR = Path("data") / "raw"
+# So viele Tage zurück lädt jeder Lauf Kurse.
+PRICE_DAYS = 7
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,10 +129,16 @@ def scan_start(conn: sqlite3.Connection, run: TestRun) -> datetime:
 
 
 def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set[str]:
-    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF.
+    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, frische Orders, ETF.
 
-    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Dann zählen
-    nur noch Bestände und ETF.
+    Nach einem Verkauf ist der Bestand weg, aber der Balken, zu dem die Order
+    ausgeführt wird, kommt erst danach. Deshalb zählen auch Ticker aus Orders,
+    die noch kein gespeicherter Balken in beiden Depots ausführt. Orders der
+    letzten `PRICE_DAYS` Tage zählen immer: Yahoo rechnet ältere Balken nach
+    einem Split manchmal erst später um, und nur ein neuer Abruf zeigt das.
+
+    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Offene
+    Signale zählen dann nicht.
     """
     tickers = {run.settings.benchmark_ticker}
     for spec in run.portfolios:
@@ -139,8 +148,23 @@ def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set
                 conn, portfolio, at, experts=spec.experts, since=run.started_at
             )
             tickers |= {s.ticker for s in pending}
-        tickers |= set(holdings_from_orders(storage.list_orders(conn, portfolio)))
+        orders = storage.list_orders(conn, portfolio)
+        tickers |= set(holdings_from_orders(orders))
+        recent = at - timedelta(days=PRICE_DAYS)
+        tickers |= {
+            o.ticker for o in orders
+            if o.created_at >= recent or not _has_bar_to_execute(conn, o)
+        }
     return tickers
+
+
+def _has_bar_to_execute(conn: sqlite3.Connection, order: Order) -> bool:
+    """Ob ein Kurs da ist, der die Order auch im verzögerten Depot ausführt."""
+    earliest = storage.to_db_time(order.created_at + DEFAULT_APPROVAL_DELAY)
+    return conn.execute(
+        "SELECT 1 FROM price_bars WHERE ticker = ? AND bar_start >= ? LIMIT 1",
+        (order.ticker.strip().upper(), earliest),
+    ).fetchone() is not None
 
 
 def run_once(
@@ -181,7 +205,7 @@ def run_once(
     missing: list[str] = []
     orders = 0
     try:
-        missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now)
+        missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now, PRICE_DAYS)
     except Exception as error:  # noqa: BLE001
         errors.append(f"Kurse: {error}. Keine Entscheidung in diesem Lauf.")
     else:
