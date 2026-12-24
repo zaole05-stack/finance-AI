@@ -281,3 +281,8 @@ def test_run_with_market_cap_limit_needs_a_lookup(conn):
         run_test_run(conn, run, T0, PRICES)
     (main, *_) = run_test_run(conn, run, T0, PRICES, market_cap=lambda _: D("3000000000"))
     assert main.orders == []
+
+
+def test_run_decides_from_its_very_start(conn):
+    run = make_run(conn)
+    assert run_test_run(conn, run, run.started_at, PRICES)

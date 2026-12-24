@@ -1,3 +1,5 @@
+import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
@@ -270,6 +272,18 @@ def test_holding_period_sells_and_frees_slot():
     assert ("insider:BBB:0", None, "schon im Depot") in d.outcomes
 
 
+def test_sale_and_new_purchase_of_one_run_start_a_new_holding():
+    """Beide Orders haben dieselbe Zeit. Die zufällige ID darf nicht über die Reihenfolge entscheiden."""
+    later = T0 + RULES.holding_period
+    buy = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("5"), T0, ("s1",), "x")
+    sell = Order(MAIN_PORTFOLIO, "AAA", Side.SELL, D("5"), later, ("s1",), "x", id="z")
+    again = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("7"), later, ("s2",), "x", id="a")
+
+    held = holdings_from_orders([buy, sell, again])["AAA"]
+
+    assert (held.quantity, held.opened_at, held.signal_ids) == (D("7"), later, ("s2",))
+
+
 def test_holdings_from_orders():
     orders = [
         Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("10"), T0, ("a",), "x"),
@@ -356,3 +370,76 @@ def test_evaluate_reports_per_portfolio_against_etf():
 )
 def test_verdict_rules(ret, bench, finished, expected):
     assert verdict(ret, bench, finished) is expected
+
+
+def test_orders_are_compared_and_saved_under_the_write_lock(tmp_path, monkeypatch):
+    """Ohne Sperre könnte ein zweiter Lauf zwischen Vergleich und Speichern Orders anlegen."""
+    db = tmp_path / "lauf.sqlite"
+    conn = storage.connect(db)
+    storage.save_signal(conn, sig("AAA"))
+    locked = []
+    original = storage.save_decision
+
+    def probe(*args, **kwargs):
+        other = sqlite3.connect(db, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            locked.append(False)
+            other.rollback()
+        except sqlite3.OperationalError:
+            locked.append(True)
+        finally:
+            other.close()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "save_decision", probe)
+    run_decisions(conn, T0, PRICES, ["insider"], RULES)
+    conn.close()
+    assert locked and all(locked)
+
+
+def test_held_positions_take_up_slots():
+    buy = Order(MAIN_PORTFOLIO, "DDD", Side.BUY, D("1"), T0 - DAY, ("alt",), "Kauf")
+    d = decide(MAIN_PORTFOLIO, [sig("AAA", conf=0.6), sig("BBB")], holdings_from_orders([buy]), T0, PRICES, RULES)
+    # Zwei Plätze, einer ist belegt.
+    assert [o.ticker for o in d.orders] == ["AAA"]
+    assert ("insider:BBB:0", None, "kein freier Platz (Rang 2)") in d.outcomes
+
+
+@pytest.mark.parametrize("price", ["3000", "4900"])
+def test_one_share_within_the_budget_is_bought(price):
+    # Budget je Position: 10000 / 2 * 0.98 = 4900
+    d = decide(MAIN_PORTFOLIO, [sig("EEE")], {}, T0, prices(EEE=price), RULES)
+    assert [o.quantity for o in d.orders] == [D("1")]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"start_cash": D("0")},
+        {"max_positions": 0},
+        {"holding_period": timedelta(0)},
+        {"max_signal_age": timedelta(0)},
+    ],
+)
+def test_rules_reject_values_without_meaning(bad):
+    with pytest.raises(ValueError):
+        DecisionRules(**bad)
+
+
+def test_rules_accept_a_single_position():
+    assert DecisionRules(max_positions=1).max_positions == 1
+
+
+def test_a_single_remaining_share_is_still_held():
+    buy = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("5"), T0 - 2 * DAY, ("s",), "Kauf")
+    sell = Order(MAIN_PORTFOLIO, "AAA", Side.SELL, D("4"), T0 - DAY, ("s",), "Verkauf")
+    assert holdings_from_orders([buy, sell])["AAA"].quantity == D("1")
+
+
+def test_signal_created_at_the_time_of_the_run_counts_a_later_one_does_not():
+    now = replace(sig("AAA"), created_at=T0)
+    later = replace(sig("BBB"), created_at=T0 + timedelta(seconds=1))
+    d = decide(MAIN_PORTFOLIO, [now, later], {}, T0, PRICES, RULES)
+    assert [o.ticker for o in d.orders] == ["AAA"]
+    assert "insider:BBB:0" not in {sid for sid, _, _ in d.outcomes}
