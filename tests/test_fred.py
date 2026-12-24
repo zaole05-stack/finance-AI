@@ -200,3 +200,18 @@ def test_netz_cpi_september_2013():
     rows = json.loads(fetch_alfred("CPIAUCNS"))["observations"]
     starts = [r["realtime_start"] for r in rows if r["date"] == "2013-09-01"]
     assert min(starts) == "2013-10-30"
+
+
+def test_abgeschnittene_antwort_ist_ein_fehler(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+
+    def abgeschnitten(serie):
+        return json.dumps({"count": 100001, "limit": 100000, "observations": [
+            {"date": "2026-11-01", "realtime_start": "2026-11-05",
+             "realtime_end": "9999-12-31", "value": "1.0"}]})
+
+    with MacroStore(tmp_path / "macro.sqlite", abgeschnitten) as macro:
+        with pytest.raises(FredError, match="unvollständig") as fehler:
+            macro.ensure("T10Y3M")
+        assert macro.last_known("T10Y3M", datetime(2026, 12, 20, tzinfo=ET)) is None
+    assert "testwert" not in str(fehler.value)

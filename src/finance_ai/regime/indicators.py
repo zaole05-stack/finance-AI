@@ -86,7 +86,7 @@ def compute_regime(
 
     def makro(serie: str, n: int, max_alter: int) -> list[Observation]:
         """Die letzten `n` bekannten Werte; leer, wenn der jüngste veraltet ist."""
-        werte = macro.history(serie, at, n) if macro else []
+        werte = macro.history(serie, at, n) if macro is not None else []
         return werte if werte and frisch(werte[-1].day, max_alter) else []
 
     def quelle(anbieter: str, reihe: str, tag: date) -> None:

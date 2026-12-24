@@ -78,6 +78,11 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
 6. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
 7. Ein Lebenszeichen an den Wächter, falls eingerichtet.
 
+Zum Regime-Check: Fällt Yahoo oder FRED dabei aus, steht im Protokoll
+„FEHLER Regime: …“ und der Lauf endet mit Exit-Code 1, obwohl die Orders nicht
+betroffen sind: Die Entscheidung ist zu dem Zeitpunkt schon gefallen. Ohne
+`FRED_API_KEY` läuft der Check ohne Makrowerte, das ist kein Fehler.
+
 Scheitert der Kursabruf, wird nicht entschieden. Sonst würden Signale wegen
 eines Netzfehlers dauerhaft abgelehnt. Weichen die Regeln im Code vom Stand
 beim Anlegen ab, verweigert die Entscheidung. Dann braucht es einen neuen

@@ -39,6 +39,7 @@ DAILY_SERIES = frozenset({"T10Y3M", "BAA10Y"})
 API_URL = "https://api.stlouisfed.org/fred/series/observations"
 OPEN_END = "9999-12-31"  # realtime_end einer Vintage, die noch gilt
 TIMEOUT_SECONDS = 30
+API_LIMIT = 100_000  # Voreinstellung von FRED für `limit`
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,9 +159,16 @@ class MacroStore:
     def _load(self, series: str) -> None:
         text = self._fetcher(series)
         try:
-            rows = _parse(series, json.loads(text)["observations"])
+            antwort = json.loads(text)
+            rows = _parse(series, antwort["observations"])
+            # Mehr Treffer als `limit`: FRED liefert dann nur den ersten Teil.
+            anzahl = antwort.get("count", 0)
+            limit = antwort.get("limit", API_LIMIT)
+            abgeschnitten = anzahl > limit
         except (ValueError, KeyError, TypeError, ArithmeticError):
             raise FredError(f"FRED {series}: Antwort nicht lesbar") from None
+        if abgeschnitten:
+            raise FredError(f"FRED {series}: Antwort unvollständig ({anzahl} Werte, Limit {limit})")
         if not rows:
             return
         with self._conn:

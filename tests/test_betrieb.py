@@ -1,10 +1,15 @@
 """Tests für den Einstiegsbefehl (betrieb.py). Kein Netz: Scan und Kurse sind ausgedacht."""
 
+import ast
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
+from pathlib import Path
 
 import pytest
 from test_decision import RULES, T0, sig
@@ -606,6 +611,45 @@ def test_kein_regime_check_nach_dem_ende(db):
 
 def test_fingerabdruck_unveraendert():
     assert "regime" not in json.dumps(code_rules(), default=str).lower()
+
+
+def test_entscheidung_und_auswertung_importieren_regime_nicht():
+    paket = Path(betrieb.__file__).parent
+    treffer = []
+    for ordner in ("decision", "evaluation", "core"):
+        module = sorted((paket / ordner).rglob("*.py"))
+        assert module, ordner
+        for modul in module:
+            for knoten in ast.walk(ast.parse(modul.read_text(encoding="utf-8"))):
+                if isinstance(knoten, ast.Import):
+                    namen = [a.name for a in knoten.names]
+                elif isinstance(knoten, ast.ImportFrom):
+                    namen = [f"{knoten.module}.{a.name}" for a in knoten.names]
+                else:
+                    continue
+                treffer += [
+                    f"{modul.name}: {n}" for n in namen
+                    if f"{n}.".startswith(("finance_ai.regime.", "regime."))
+                ]
+    assert treffer == []
+
+
+def test_fingerabdruck_gleich_nach_import_von_regime():
+    """In einem frischen Prozess, denn hier ist `regime.check` längst importiert."""
+    code = (
+        "import sys\n"
+        "from finance_ai.decision.regelwerk import code_rules, fingerprint\n"
+        "assert not any(m.startswith('finance_ai.regime') for m in sys.modules)\n"
+        "vorher = fingerprint(code_rules())\n"
+        "import finance_ai.regime.check\n"
+        "assert fingerprint(code_rules()) == vorher\n"
+    )
+    quelle = str(Path(betrieb.__file__).parents[1])
+    lauf = subprocess.run(
+        [sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": quelle},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert lauf.returncode == 0, lauf.stderr
 
 
 def tagesbalken(ticker):

@@ -17,6 +17,15 @@ from types import MappingProxyType
 
 BASISRATEN_PFAD = Path(__file__).with_name("basisraten.csv")
 
+# Zitat zu den abgeleiteten Basisraten (Plan, A.8). Die Spalte `quelle` der CSV
+# nennt nur die Datei der Herleitung.
+ZITAT = (
+    "Robert J. Shiller (Yale), monatliche US-Börsendaten zu „Irrational Exuberance“; "
+    "Jordà, Schularick, Taylor (2017), „Macrofinancial History and the New Business "
+    "Cycle Facts“, NBER Macroeconomics Annual 31 (JST Macrohistory Database, "
+    "Bankenkrisen); NBER Business Cycle Dates (Rezessionen)"
+)
+
 # Regime-Wert -> Klassen. "unbekannt" bekommt keine.
 ZUORDNUNG: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {

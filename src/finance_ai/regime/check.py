@@ -26,7 +26,7 @@ from finance_ai.paper_trading.daily_prices import (
     fetch_yahoo_daily,
     yahoo_symbol,
 )
-from finance_ai.regime.basisraten import Basisrate, Messung, lade_basisraten
+from finance_ai.regime.basisraten import ZITAT, Basisrate, Messung, lade_basisraten
 from finance_ai.regime.indicators import (
     BarLookup,
     Regime,
@@ -102,13 +102,19 @@ def run_check(
 class AbrufError(RuntimeError):
     """Kurse oder Makroreihen ließen sich nicht laden. Der Snapshot ist gespeichert."""
 
+    def __init__(self, meldung: str, snapshot: RegimeSnapshot):
+        super().__init__(meldung)
+        self.snapshot = snapshot
+
 
 def check_im_lauf(
     data_dir: Path,
     fetch_preise: Callable[[str], list[DailyBar]] | None = None,
     fetch_makro: fred.Fetcher | None = None,
+    preise_neu_nach: timedelta = RUN_REFRESH,
+    makro_neu_nach: timedelta = RUN_REFRESH,
 ) -> Callable[[sqlite3.Connection, datetime], RegimeSnapshot]:
-    """Der Regime-Schritt für `betrieb.run_once`, mit Zwischenspeichern in `data_dir`.
+    """Der Regime-Schritt für `betrieb.run_once` und die CLI, Zwischenspeicher in `data_dir`.
 
     Erst der Aufruf öffnet die Speicher und lädt. Scheitert ein Abruf, wird mit
     dem Zwischenspeicher gerechnet und gespeichert, danach kommt `AbrufError`
@@ -122,7 +128,7 @@ def check_im_lauf(
         with DailyPriceStore(data_dir / PRICE_CACHE_NAME, fetch_preise or fetch_yahoo_daily) as preise:
             for ticker in (rules.benchmark, rules.vix):
                 try:
-                    preise.ensure(ticker, refresh_after=RUN_REFRESH)
+                    preise.ensure(ticker, refresh_after=preise_neu_nach)
                 except Exception as error:  # noqa: BLE001  yfinance wirft sehr verschiedene Ausnahmen
                     fehler.append(f"Kurse {ticker}: {error}")
             try:
@@ -133,12 +139,12 @@ def check_im_lauf(
                 with MacroStore(data_dir / MACRO_CACHE_NAME, fetch_makro or fred.fetch_alfred) as makro:
                     for series in MACRO_SERIES:
                         try:
-                            makro.ensure(series, refresh_after=RUN_REFRESH)
+                            makro.ensure(series, refresh_after=makro_neu_nach)
                         except Exception as error:  # noqa: BLE001
                             fehler.append(str(error))
                     snapshot = run_check(conn, at, bars_aus_cache(preise), makro)
         if fehler:
-            raise AbrufError("; ".join(fehler))
+            raise AbrufError("; ".join(fehler), snapshot)
         return snapshot
 
     return check
@@ -216,6 +222,11 @@ def briefing_zeile(s: RegimeSnapshot) -> str:
     if fehlt and s.regime is not Regime.UNBEKANNT:
         saetze.append(f"Fehlend: {fehlt}")
     return ". ".join(saetze) + "."
+
+
+def zitat_zeile() -> str:
+    """Gehört zu jeder Ausgabe mit Basisraten (Plan, A.8)."""
+    return f"Zitat: {ZITAT}"
 
 
 def _basisrate(r: Basisrate) -> str:

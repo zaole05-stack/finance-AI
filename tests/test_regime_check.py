@@ -281,3 +281,70 @@ def test_cli_ausgabe_auf_cp1252(ohne_netz, monkeypatch):
     assert cli.main(["check"]) == 0
     sys.stdout.flush()
     assert "Kurve −0,12" in puffer.getvalue().decode("utf-8")
+
+
+def test_cli_zitiert_die_datenquellen(tmp_path, ohne_netz, monkeypatch, capsys):
+    """A.8: abgeleitete Basisraten erscheinen nur mit Zitat, ein Dateiname reicht nicht."""
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+    assert cli.main(["check", "--at", "2026-12-20T12:00:00-05:00"]) == 0
+
+    zeilen = capsys.readouterr().out.splitlines()
+    nach = zeilen[next(i for i, z in enumerate(zeilen) if z.startswith("Basisraten: ")) + 1]
+    assert nach.startswith("Zitat: ")
+    for teil in ("Shiller", "Irrational Exuberance", "Jordà", "Schularick", "Taylor", "2017",
+                 "Macrofinancial History and the New Business Cycle Facts",
+                 "NBER Macroeconomics Annual 31", "NBER Business Cycle"):
+        assert teil in nach
+
+
+def test_cli_ein_fred_fehler_laesst_die_anderen_reihen(tmp_path, ohne_netz, monkeypatch, capsys):
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+    heil = cli.fetch_alfred
+
+    def nur_baa_kaputt(serie):
+        if serie == "BAA10Y":
+            raise FredError(f"FRED {serie}: HTTP 500")
+        return heil(serie)
+
+    monkeypatch.setattr(cli, "fetch_alfred", nur_baa_kaputt)
+    assert cli.main(["check", "--at", "2026-12-20T12:00:00-05:00"]) == 0
+
+    aus = capsys.readouterr().out
+    assert "FRED BAA10Y: HTTP 500" in aus
+    assert gespeichert(tmp_path)[0].werte["sahm"] == D("1.0")
+
+
+def test_cli_zwischenspeicher_neben_der_datenbank(tmp_path, ohne_netz, monkeypatch):
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+    db = tmp_path / "anderswo" / "test.sqlite"
+    assert cli.main(["--db", str(db), "check"]) == 0
+
+    assert (db.parent / "regime_prices.sqlite").exists()
+    assert (db.parent / "macro.sqlite").exists()
+    assert not (tmp_path / "data").exists()
+
+
+def test_jede_zugeordnete_klasse_hat_eine_basisrate():
+    """Ein Tippfehler in `ZUORDNUNG` ließe die Basisrate still wegfallen."""
+    zugeordnet = {k for klassen in ZUORDNUNG.values() for k in klassen}
+    assert zugeordnet <= {r.klasse for r in lade_basisraten()}
+
+
+def test_bars_aus_cache_nach_leerer_antwort(tmp_path, monkeypatch):
+    """Eine leere Antwort lässt Balken und Abrufzeit stehen: Der Teilbalken bleibt draußen."""
+    jetzt = [datetime(2026, 12, 18, 11, tzinfo=ET)]
+
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return jetzt[0].astimezone(tz)
+
+    monkeypatch.setattr(daily_prices, "datetime", Uhr)
+    antworten = [[balken(date(2026, 12, 17)), balken(date(2026, 12, 18))], []]
+    with DailyPriceStore(tmp_path / "kurse.sqlite", lambda _: antworten.pop(0)) as store:
+        store.ensure("IWM")
+        jetzt[0] = datetime(2026, 12, 18, 17, tzinfo=ET)
+        assert store.ensure("IWM", refresh_after=timedelta(hours=1))
+        assert antworten == []  # zweimal abgerufen
+        assert [b.day for b in store.bars("IWM")] == [date(2026, 12, 17), date(2026, 12, 18)]
+        assert [b.day for b in bars_aus_cache(store)("IWM")] == [date(2026, 12, 17)]
