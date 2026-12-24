@@ -1,0 +1,207 @@
+"""Makroreihen von FRED/ALFRED (St. Louis Fed), zwischengespeichert in SQLite.
+
+Jeder Wert trägt, ab wann er bekannt war (`available_from`). ALFRED nennt nur
+ein Datum, deshalb gilt alles erst ab dem Folgetag, 00:00 New York:
+
+- Monatsreihen: ab der Erstveröffentlichung laut ALFRED. Spätere Revisionen
+  ersetzen den Wert erst ab ihrem eigenen Datum.
+- `DAILY_SERIES`: ab dem Tag nach der Beobachtung, mit dem heutigen Wert.
+- `SAHMREALTIME`: ihre ALFRED-Vintages beginnen erst 2019. Das Datum kommt
+  deshalb von der Erstveröffentlichung von `UNRATE` für denselben Monat, der
+  Wert aus der letzten Vintage.
+
+Nur `MacroStore.ensure` greift aufs Netz zu. Die Adresse enthält den
+API-Schlüssel, deshalb wird sie nie geloggt und steht in keiner Meldung.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from http.client import HTTPException
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+from finance_ai.config import fred_api_key
+from finance_ai.core.storage import from_db_time, to_db_time
+from finance_ai.data.sec_edgar import EASTERN
+
+ALLOWED_SERIES = frozenset({"T10Y3M", "BAA10Y", "CPIAUCNS", "SAHMREALTIME", "UNRATE"})
+DAILY_SERIES = frozenset({"T10Y3M", "BAA10Y"})
+
+API_URL = "https://api.stlouisfed.org/fred/series/observations"
+OPEN_END = "9999-12-31"  # realtime_end einer Vintage, die noch gilt
+TIMEOUT_SECONDS = 30
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    series: str
+    day: date
+    value: Decimal
+    available_from: datetime
+
+
+Fetcher = Callable[[str], str]
+
+
+class FredError(RuntimeError):
+    pass
+
+
+def fetch_alfred(series: str) -> str:
+    """Antwort von `fred/series/observations` als JSON-Text (Netzwerkzugriff)."""
+    _check_series(series)
+    query = {"series_id": series, "api_key": fred_api_key(), "file_type": "json"}
+    # Tagesreihen nur in der heutigen Fassung: Mit allen Vintages antwortet FRED mit 502.
+    if series not in DAILY_SERIES:
+        query |= {"realtime_start": "1776-07-04", "realtime_end": OPEN_END}
+    try:
+        with urlopen(f"{API_URL}?{urlencode(query)}", timeout=TIMEOUT_SECONDS) as response:
+            return response.read().decode("utf-8")
+    except HTTPError as error:
+        raise FredError(f"FRED {series}: HTTP {error.code}") from None
+    except (OSError, HTTPException) as error:
+        # Nur der Typ: Der Text der Ausnahme kann die Adresse enthalten.
+        raise FredError(f"FRED {series}: Abruf gescheitert ({type(error).__name__})") from None
+
+
+class MacroStore:
+    """Zwischenspeicher der Makroreihen mit einer Zeile je Vintage."""
+
+    def __init__(self, path: Path, fetcher: Fetcher = fetch_alfred):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(path)
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS observations (
+                series TEXT NOT NULL, day TEXT NOT NULL, value TEXT NOT NULL,
+                available_from TEXT NOT NULL, valid_from TEXT NOT NULL, valid_until TEXT,
+                PRIMARY KEY (series, day, valid_from));
+            CREATE TABLE IF NOT EXISTS fetched (
+                series TEXT PRIMARY KEY, fetched_at TEXT NOT NULL);
+            """
+        )
+        self._fetcher = fetcher
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> MacroStore:
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+    def ensure(self, series: str, *, refresh_after: timedelta | None = None) -> bool:
+        """Lädt die Reihe beim ersten Mal oder wenn sie älter als `refresh_after` ist.
+
+        True, wenn es Werte gibt. Eine leere Antwort ersetzt nichts.
+        """
+        _check_series(series)
+        # SAHMREALTIME braucht UNRATE als Datumsquelle.
+        dated = series != "SAHMREALTIME" or self.ensure("UNRATE", refresh_after=refresh_after)
+        row = self._conn.execute(
+            "SELECT fetched_at FROM fetched WHERE series = ?", (series,)
+        ).fetchone()
+        if row is None or (
+            refresh_after is not None and datetime.now(UTC) - from_db_time(row[0]) >= refresh_after
+        ):
+            self._load(series)
+        stored = self._conn.execute(
+            "SELECT 1 FROM observations WHERE series = ? LIMIT 1", (series,)
+        ).fetchone()
+        return dated and stored is not None
+
+    def last_known(self, series: str, at: datetime) -> Observation | None:
+        """Die jüngste Beobachtung, die zu `at` bekannt war, im damaligen Stand."""
+        found = self.history(series, at, 1)
+        return found[0] if found else None
+
+    def history(self, series: str, at: datetime, n: int) -> list[Observation]:
+        """Die letzten `n` zu `at` bekannten Beobachtungen, ältere zuerst."""
+        _check_series(series)
+        moment = to_db_time(at)
+        if series == "SAHMREALTIME":
+            sql = """
+                SELECT s.day, s.value, u.first FROM observations s
+                JOIN (SELECT day, MIN(available_from) AS first FROM observations
+                      WHERE series = 'UNRATE' GROUP BY day) u ON u.day = s.day
+                WHERE s.series = ? AND u.first <= ?
+                ORDER BY s.day DESC LIMIT ?"""
+            params = (series, moment, max(n, 0))
+        else:
+            sql = """
+                SELECT day, value, available_from FROM observations
+                WHERE series = ? AND valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)
+                ORDER BY day DESC LIMIT ?"""
+            params = (series, moment, moment, max(n, 0))
+        rows = self._conn.execute(sql, params).fetchall()
+        return [
+            Observation(series, date.fromisoformat(day), Decimal(value),
+                        from_db_time(available).astimezone(EASTERN))
+            for day, value, available in reversed(rows)
+        ]
+
+    def _load(self, series: str) -> None:
+        text = self._fetcher(series)
+        try:
+            rows = _parse(series, json.loads(text)["observations"])
+        except (ValueError, KeyError, TypeError, ArithmeticError):
+            raise FredError(f"FRED {series}: Antwort nicht lesbar") from None
+        if not rows:
+            return
+        with self._conn:
+            self._conn.execute("DELETE FROM observations WHERE series = ?", (series,))
+            self._conn.executemany("INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?)", rows)
+            self._conn.execute(
+                "INSERT OR REPLACE INTO fetched VALUES (?, ?)",
+                (series, to_db_time(datetime.now(UTC))),
+            )
+
+
+def _parse(series: str, observations: list[dict]) -> list[tuple]:
+    """Zeilen für die Tabelle `observations`. "." heißt: kein Wert."""
+    # Älteste Vintage zuerst, damit die erste je Tag die Erstveröffentlichung ist.
+    valued = sorted(
+        (o for o in observations if o["value"] != "."),
+        key=lambda o: (o["date"], o["realtime_start"]),
+    )
+    if series in DAILY_SERIES or series == "SAHMREALTIME":
+        # Eine Zeile je Tag, mit dem Wert der letzten Vintage. Ihre Realtime-Daten
+        # sagen nichts darüber, wann der Wert bekannt wurde.
+        latest = {o["date"]: str(Decimal(o["value"])) for o in valued}
+        rows = []
+        for day, value in latest.items():
+            known = _known_from(day, 1)
+            rows.append((series, day, value, known, known, None))
+        return rows
+    first: dict[str, str] = {}
+    rows = []
+    for o in valued:
+        day = o["date"]
+        start = _known_from(o["realtime_start"], 1)
+        # realtime_end zählt mit, und auch die Nachfolgerin gilt erst einen Tag
+        # später. Deshalb endet eine Vintage zwei Tage nach realtime_end.
+        end = None if o["realtime_end"] == OPEN_END else _known_from(o["realtime_end"], 2)
+        rows.append(
+            (series, day, str(Decimal(o["value"])), first.setdefault(day, start), start, end)
+        )
+    return rows
+
+
+def _known_from(day: str, days_later: int) -> str:
+    """00:00 New York, `days_later` Tage nach `day`, im Format der Datenbank."""
+    later = date.fromisoformat(day) + timedelta(days=days_later)
+    return to_db_time(datetime.combine(later, time(), tzinfo=EASTERN))
+
+
+def _check_series(series: str) -> None:
+    if series not in ALLOWED_SERIES:
+        raise ValueError(f"Unbekannte FRED-Reihe: {series!r}")

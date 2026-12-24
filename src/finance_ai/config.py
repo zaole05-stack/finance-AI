@@ -29,6 +29,16 @@ def sec_user_agent() -> str:
     return value
 
 
+def fred_api_key() -> str:
+    """API-Schlüssel für FRED/ALFRED. Die Meldung wiederholt ihn nie."""
+    value = os.environ.get("FRED_API_KEY", "").strip()
+    if not value:
+        raise MissingSetting(
+            "FRED_API_KEY fehlt. Kostenlos bei fred.stlouisfed.org anlegen und in .env eintragen."
+        )
+    return value
+
+
 def heartbeat_url() -> str | None:
     """Adresse für das Lebenszeichen an den Wächter. None: kein Wächter eingerichtet.
 
