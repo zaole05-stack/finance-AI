@@ -277,7 +277,7 @@ steht als Nachtrag in Teil A. Die Schwelle wird dabei nicht neu gewählt.
 
 ---
 
-### Aufgabe 1: FRED/ALFRED-Speicher
+### Task 1: Aufgabe 1 – FRED/ALFRED-Speicher
 
 **Dateien:**
 - Neu: `src/finance_ai/data/fred.py`
@@ -409,7 +409,7 @@ git add src/finance_ai/data/fred.py src/finance_ai/config.py tests/test_fred.py 
 git commit -m "FRED/ALFRED-Speicher mit Erstveröffentlichung je Beobachtung"
 ```
 
-### Aufgabe 2: Basisraten
+### Task 2: Aufgabe 2 – Basisraten
 
 **Dateien:**
 - Neu: `src/finance_ai/regime/__init__.py` (Docstring: nur beobachtend, Verweis auf diesen Plan)
@@ -469,7 +469,7 @@ def test_zuordnung_deckt_alle_regime_ausser_unbekannt(): ...
 - [ ] **Schritt 4: Tests laufen lassen.** Erwartet: 5 passed.
 - [ ] **Schritt 5: Commit**: „Basisraten des Regime-Checks als Fixture“.
 
-### Aufgabe 3: Klassifikation
+### Task 3: Aufgabe 3 – Klassifikation
 
 **Dateien:**
 - Neu: `src/finance_ai/regime/indicators.py`
@@ -545,7 +545,7 @@ def test_bankenkrise_nicht_messbar():          # verstaerker_messbar == 2
   Die bisherigen Tests in `test_daily_prices.py` bleiben grün.
 - [ ] **Schritt 5: Commit**: „Regime-Klassifikation nach Präregistrierung“.
 
-### Aufgabe 4: Speicherung, CLI und Briefing-Zeile
+### Task 4: Aufgabe 4 – Speicherung, CLI und Briefing-Zeile
 
 **Dateien:**
 - Ändern: `src/finance_ai/core/storage.py`: `_REGIME_SNAPSHOTS_V11` ans Ende von `MIGRATIONS`
@@ -597,7 +597,7 @@ def test_cli_ohne_schluessel(capsys):          # Ausgabe enthält "ohne FRED_API
   `.venv\Scripts\python -m pytest`. Erwartet: alles grün.
 - [ ] **Schritt 5: Commit**: „Regime-Snapshots speichern (Migration 11), CLI und Briefing-Zeile“.
 
-### Aufgabe 5: Schritt im Lauf
+### Task 5: Aufgabe 5 – Schritt im Lauf
 
 **Dateien:**
 - Ändern: `src/finance_ai/betrieb.py` (`run_once`)
