@@ -8,24 +8,42 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import MappingProxyType
 
+from finance_ai.config import MissingSetting, fred_api_key
 from finance_ai.core.storage import from_db_time, to_db_time
+from finance_ai.data import fred
 from finance_ai.data.fred import MacroStore
 from finance_ai.data.sec_edgar import EASTERN
-from finance_ai.paper_trading.daily_prices import CLOSE_TIME, DailyBar, DailyPriceStore, yahoo_symbol
+from finance_ai.paper_trading.daily_prices import (
+    CLOSE_TIME,
+    DailyBar,
+    DailyPriceStore,
+    fetch_yahoo_daily,
+    yahoo_symbol,
+)
 from finance_ai.regime.basisraten import Basisrate, Messung, lade_basisraten
 from finance_ai.regime.indicators import (
     BarLookup,
     Regime,
+    RegimeRules,
     RegimeSnapshot,
     compute_regime,
     format_de,
 )
 
 PLAN = "2026-12-24-regime-check"
+# Dateinamen der Zwischenspeicher, neben der Datenbank unter `data/`.
+PRICE_CACHE_NAME = "regime_prices.sqlite"
+MACRO_CACHE_NAME = "macro.sqlite"
+# UNRATE lädt der Speicher zusammen mit SAHMREALTIME.
+MACRO_SERIES = ("T10Y3M", "BAA10Y", "CPIAUCNS", "SAHMREALTIME")
+# Ältere Stände lädt der Schritt im stündlichen Lauf neu.
+RUN_REFRESH = timedelta(hours=12)
 
 _KLASSEN = {
     "baer_mit_rezession": "Bären mit Rezession",
@@ -79,6 +97,51 @@ def run_check(
     snapshot = compute_regime(at, bars, macro, raten=lade_basisraten())
     save_snapshot(conn, snapshot)
     return snapshot
+
+
+class AbrufError(RuntimeError):
+    """Kurse oder Makroreihen ließen sich nicht laden. Der Snapshot ist gespeichert."""
+
+
+def check_im_lauf(
+    data_dir: Path,
+    fetch_preise: Callable[[str], list[DailyBar]] | None = None,
+    fetch_makro: fred.Fetcher | None = None,
+) -> Callable[[sqlite3.Connection, datetime], RegimeSnapshot]:
+    """Der Regime-Schritt für `betrieb.run_once`, mit Zwischenspeichern in `data_dir`.
+
+    Erst der Aufruf öffnet die Speicher und lädt. Scheitert ein Abruf, wird mit
+    dem Zwischenspeicher gerechnet und gespeichert, danach kommt `AbrufError`
+    fürs Protokoll. Ohne `FRED_API_KEY` wird ohne Makrodaten gerechnet, das ist
+    kein Fehler.
+    """
+
+    def check(conn: sqlite3.Connection, at: datetime) -> RegimeSnapshot:
+        fehler: list[str] = []
+        rules = RegimeRules()
+        with DailyPriceStore(data_dir / PRICE_CACHE_NAME, fetch_preise or fetch_yahoo_daily) as preise:
+            for ticker in (rules.benchmark, rules.vix):
+                try:
+                    preise.ensure(ticker, refresh_after=RUN_REFRESH)
+                except Exception as error:  # noqa: BLE001  yfinance wirft sehr verschiedene Ausnahmen
+                    fehler.append(f"Kurse {ticker}: {error}")
+            try:
+                fred_api_key()
+            except MissingSetting:
+                snapshot = run_check(conn, at, bars_aus_cache(preise), None)
+            else:
+                with MacroStore(data_dir / MACRO_CACHE_NAME, fetch_makro or fred.fetch_alfred) as makro:
+                    for series in MACRO_SERIES:
+                        try:
+                            makro.ensure(series, refresh_after=RUN_REFRESH)
+                        except Exception as error:  # noqa: BLE001
+                            fehler.append(str(error))
+                    snapshot = run_check(conn, at, bars_aus_cache(preise), makro)
+        if fehler:
+            raise AbrufError("; ".join(fehler))
+        return snapshot
+
+    return check
 
 
 def save_snapshot(conn: sqlite3.Connection, s: RegimeSnapshot) -> None:

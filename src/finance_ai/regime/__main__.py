@@ -18,16 +18,21 @@ from finance_ai.config import MissingSetting, fred_api_key
 from finance_ai.core import storage
 from finance_ai.data.fred import FredError, MacroStore, fetch_alfred
 from finance_ai.paper_trading.daily_prices import DailyPriceStore, fetch_yahoo_daily
-from finance_ai.regime.check import bars_aus_cache, briefing_zeile, run_check
+from finance_ai.regime.check import (
+    MACRO_CACHE_NAME,
+    MACRO_SERIES,
+    PRICE_CACHE_NAME,
+    bars_aus_cache,
+    briefing_zeile,
+    run_check,
+)
 from finance_ai.regime.indicators import RegimeRules
 
-MACRO_CACHE = Path("data") / "macro.sqlite"
-PRICE_CACHE = Path("data") / "regime_prices.sqlite"
+MACRO_CACHE = Path("data") / MACRO_CACHE_NAME
+PRICE_CACHE = Path("data") / PRICE_CACHE_NAME
 # Ältere Stände im Zwischenspeicher werden neu geladen.
 PRICE_REFRESH = timedelta(hours=1)
 MACRO_REFRESH = timedelta(hours=12)
-# UNRATE lädt der Speicher zusammen mit SAHMREALTIME.
-MACRO_SERIES = ("T10Y3M", "BAA10Y", "CPIAUCNS", "SAHMREALTIME")
 
 
 def _zeitpunkt(text: str) -> datetime:

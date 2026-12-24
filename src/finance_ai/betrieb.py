@@ -30,15 +30,17 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 3. Stundenkurse für offene Signale, Bestände, frisch Verkauftes und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
-5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
-6. ein Lebenszeichen an den Wächter, falls eingerichtet (`waechter.py`).
+5. Regime-Check (`regime/`): ordnet die Marktlage ein und speichert sie. Er
+   beobachtet nur und wirkt auf keine Order;
+6. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
+7. ein Lebenszeichen an den Wächter, falls eingerichtet (`waechter.py`).
 
 Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würden
 Signale wegen eines Netzfehlers dauerhaft mit „kein aktueller Kurs“ abgelehnt.
 
-Nach `testlauf-beenden` entfallen Scan und Entscheidung. Backup und Kurse für
-Bestände und ETF bleiben, bis die Aufgabe abgeschaltet ist: Die Auswertung
-führt die letzten Orders erst mit dem nächsten Kursbalken aus.
+Nach `testlauf-beenden` entfallen Scan, Entscheidung und Regime-Check. Backup
+und Kurse für Bestände und ETF bleiben, bis die Aufgabe abgeschaltet ist: Die
+Auswertung führt die letzten Orders erst mit dem nächsten Kursbalken aus.
 """
 
 from __future__ import annotations
@@ -88,10 +90,13 @@ from finance_ai.paper_trading.prices import NoPriceError
 
 if TYPE_CHECKING:
     from finance_ai.data.sec_insider_history import QuarterLoad
+    from finance_ai.regime.indicators import RegimeSnapshot
 
 # Liefert die Signale aus Meldungen zwischen `since` und `now`.
 Scan = Callable[[datetime, datetime], list[Signal]]
 Clock = Callable[[], datetime]
+# Ordnet die Marktlage zum Zeitpunkt ein und speichert sie (`regime.check.check_im_lauf`).
+RegimeCheck = Callable[[sqlite3.Connection, datetime], "RegimeSnapshot"]
 
 # Lädt die gewünschten Quartalsdatensätze und gibt die vorhandenen zurück.
 QuarterDownload = Callable[[set[str]], dict[str, Path]]
@@ -175,14 +180,17 @@ def run_once(
     market_cap: MarketCapLookup,
     backup_dir: Path,
     clock: Clock = lambda: datetime.now(UTC),
+    regime_check: RegimeCheck | None = None,
 ) -> OperationRun:
-    """Ein Lauf: Backup, Scan, Kurse, Entscheidung, Protokoll. Wirft nicht.
+    """Ein Lauf: Backup, Scan, Kurse, Entscheidung, Regime-Check, Protokoll. Wirft nicht.
 
     Fehler einzelner Schritte stehen im Protokoll. Netz und SEC werfen sehr
     verschiedene Ausnahmen, deshalb fängt jeder Schritt `Exception`.
 
-    Für einen beendeten Testlauf entfallen Scan und Entscheidung. Das ist kein
-    Fehler: `scan_until` bleibt leer, der Lauf gilt als gelungen.
+    Der Regime-Check kommt nach der Entscheidung und beobachtet nur.
+
+    Für einen beendeten Testlauf entfallen Scan, Entscheidung und Regime-Check.
+    Das ist kein Fehler: `scan_until` bleibt leer, der Lauf gilt als gelungen.
     """
     now = clock()
     errors: list[str] = []
@@ -217,6 +225,13 @@ def run_once(
                 errors.append(f"Entscheidung: {error}")
 
     errors += [f"Kurse: {message}." for _, message in sorted(prices.unclear.items())]
+
+    if regime_check and not run.is_ended:
+        try:
+            regime_check(conn, now)
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"Regime: {error}")
+
     result = OperationRun(
         test_run=run.id,
         started_at=now,
@@ -679,6 +694,7 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
     from finance_ai.config import sec_user_agent
     from finance_ai.data.sec_edgar import EdgarClient
     from finance_ai.decision.agent import yahoo_market_cap
+    from finance_ai.regime.check import check_im_lauf
 
     run = _require_run(conn, args.testlauf)
     result = run_once(
@@ -688,6 +704,7 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
         )),
         CachedPriceSource(conn, adjust=True),
         yahoo_market_cap, backup_dir,
+        regime_check=check_im_lauf(_paths(args)[0].parent),
     )
     print(_line(result, run))
     _heartbeat()
@@ -921,7 +938,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
     create.add_argument("--id", required=True)
     create.add_argument("--name", required=True)
     create.add_argument("--owner", required=True)
-    run = sub.add_parser("lauf", help="Backup, Scan, Kurse, Entscheidung (stündlich)")
+    run = sub.add_parser("lauf", help="Backup, Scan, Kurse, Entscheidung, Regime-Check (stündlich)")
     run.add_argument("--testlauf", required=True)
     log = sub.add_parser("protokoll", help="Die letzten Läufe anzeigen")
     log.add_argument("--testlauf", required=True)
