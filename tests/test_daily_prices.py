@@ -88,6 +88,24 @@ def test_download_once_also_when_empty(store):
     assert yahoo.calls == ["AAPL", "LEHMQ"]  # jeder Ticker genau einmal
 
 
+def test_ensure_refresh_after(store):
+    prices, yahoo = store
+    prices.ensure("AAPL")
+    prices.ensure("AAPL")
+    prices.ensure("AAPL", refresh_after=timedelta(hours=1))
+    assert yahoo.calls == ["AAPL"]
+
+    yahoo.frames["AAPL"] = frame([("2020-09-02", 130.0, 131.0, 128.0, 0.0)])
+    assert prices.ensure("AAPL", refresh_after=timedelta(0)) is True
+    assert yahoo.calls == ["AAPL", "AAPL"]
+    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 9, 2)]
+
+    # Eine leere Antwort beim Nachladen ersetzt nichts.
+    del yahoo.frames["AAPL"]
+    assert prices.ensure("AAPL", refresh_after=timedelta(0)) is True
+    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 9, 2)]
+
+
 def test_source_quotes_open_and_close_in_new_york(store):
     prices, _ = store
     prices.ensure("AAPL")

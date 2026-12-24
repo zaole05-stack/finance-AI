@@ -30,7 +30,7 @@ import time as clock
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
@@ -190,21 +190,33 @@ class DailyPriceStore:
     def __exit__(self, *_) -> None:
         self.close()
 
-    def ensure(self, ticker: str) -> bool:
-        """Lädt die Kurse beim ersten Mal. True, wenn es Kurse gibt."""
+    def ensure(self, ticker: str, *, refresh_after: timedelta | None = None) -> bool:
+        """Lädt die Kurse beim ersten Mal. True, wenn es Kurse gibt.
+
+        Mit `refresh_after` auch dann neu, wenn der letzte Abruf älter ist.
+        Eine leere Antwort ersetzt dabei keine vorhandenen Kurse.
+        """
         key = yahoo_symbol(ticker)
-        row = self._conn.execute("SELECT bars FROM fetched WHERE ticker = ?", (key,)).fetchone()
-        if row is not None:
+        row = self._conn.execute(
+            "SELECT bars, fetched_at FROM fetched WHERE ticker = ?", (key,)
+        ).fetchone()
+        if row is not None and (
+            refresh_after is None
+            or datetime.now(UTC) - datetime.fromisoformat(row[1]) < refresh_after
+        ):
             return row[0] > 0
         bars = self._fetcher(key)
+        if not bars and row is not None and row[0] > 0:
+            return True
         with self._conn:
+            self._conn.execute("DELETE FROM daily_bars WHERE ticker = ?", (key,))
             self._conn.executemany(
                 "INSERT OR REPLACE INTO daily_bars VALUES (?, ?, ?, ?, ?, ?)",
                 [(key, b.day.isoformat(), str(b.open), str(b.close), str(b.adj_close), str(b.split))
                  for b in bars],
             )
             self._conn.execute(
-                "INSERT INTO fetched VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO fetched VALUES (?, ?, ?)",
                 (key, datetime.now(UTC).isoformat(timespec="seconds"), len(bars)),
             )
         self._series.pop(key, None)
