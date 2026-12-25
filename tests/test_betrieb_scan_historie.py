@@ -5,7 +5,17 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
 from test_betrieb import HOUR, START, once
-from test_betrieb_einstufung import ALDX_FEED, ALDX_ISSUER, ALDX_OWNER, db, earlier_trades  # noqa: F401
+from test_betrieb_einstufung import (  # noqa: F401
+    AFTER_A_BREAK,
+    ALDX_FEED,
+    ALDX_ISSUER,
+    ALDX_OWNER,
+    BREAK_END,
+    BREAK_START,
+    db,
+    earlier_trades,
+    reaching_feed,
+)
 from test_decision import T0
 from test_insider import ALDX, CBK, FIXTURES, FeedClient, constructed_feed, filing
 
@@ -14,10 +24,9 @@ from finance_ai.core import insider_history
 from finance_ai.core.insider_history import owner_trades
 from finance_ai.core.models import ROUTINE, UNCLASSIFIED
 from finance_ai.data import form4_history
-from finance_ai.experts import insider
 
 CBK_OWNER = "0002087401"  # CFO kauft für ~11.000 USD: kein Signal
-BOTH = constructed_feed(ALDX_FEED, (CBK, "0001981546", "Issuer", "2026-11-24T08:20:00-05:00"))
+BOTH = reaching_feed(ALDX_FEED, (CBK, "0001981546", "Issuer", "2026-11-24T08:20:00-05:00"))
 NEW_YORK = timezone(timedelta(hours=-5))
 
 
@@ -50,7 +59,7 @@ def test_next_year_classifies_with_what_the_scan_saw_this_year(db):
     january = datetime(2027, 1, 5, 10, tzinfo=NEW_YORK)
     assert classify(ALDX_OWNER, ALDX_ISSUER, january) == UNCLASSIFIED
 
-    scan_with_history(conn, constructed_feed(ALDX_FEED))(START, T0)  # Kauf im November 2026
+    scan_with_history(conn, reaching_feed(ALDX_FEED))(START, T0)  # Kauf im November 2026
 
     assert classify(ALDX_OWNER, ALDX_ISSUER, january) == ROUTINE
 
@@ -94,6 +103,18 @@ class YearChangeClient:
 
 IN_JANUARY = (JANUARY, ALDX_ISSUER, "Issuer", "2026-01-05T09:00:00-05:00")
 IN_DECEMBER = (DECEMBER, ALDX_ISSUER, "Issuer", "2025-12-31T18:00:00-05:00")
+BEFORE_THE_SCAN = ("0001193125-25-999000", ALDX_ISSUER, "Issuer", "2025-12-31T16:00:00-05:00")
+OTHER_FORM = "0001193125-26-000001"
+ON_FRIDAY = (OTHER_FORM, ALDX_ISSUER, "Issuer", "2026-01-02T20:00:00-05:00")
+
+
+def with_other_form(feed: str, accession: str) -> str:
+    """Der Feed zeigt auch andere Formulare (424B2). Sie zählen für seine Reichweite, sonst nicht."""
+    old = f'term="4"/>\n<id>urn:tag:sec.gov,2008:accession-number={accession}</id>'
+    assert old in feed
+    return feed.replace(old, old.replace('term="4"', 'term="424B2"'))
+
+
 # Letzter gelungener Scan am 31.12. um 17 Uhr New York, der nächste erst am 05.01. um 10 Uhr.
 BEFORE_NEW_YEAR = datetime(2025, 12, 31, 17, tzinfo=NEW_YORK)
 AFTER_NEW_YEAR = datetime(2026, 1, 5, 10, tzinfo=NEW_YORK)
@@ -111,16 +132,19 @@ def test_january_signal_knows_the_december_filing_of_the_same_scan(db):
     """Der Feed liefert die neueste Meldung zuerst. Der Tag darf davon nicht abhängen."""
     conn, _, _ = db
 
-    tags = tags_after_the_break(conn, YearChangeClient(constructed_feed(IN_JANUARY, IN_DECEMBER)))
+    feed = constructed_feed(IN_JANUARY, IN_DECEMBER, BEFORE_THE_SCAN)
+
+    tags = tags_after_the_break(conn, YearChangeClient(feed))
 
     assert tags[JANUARY] == {ROUTINE}
 
 
 def test_january_signal_knows_the_december_filing_from_the_daily_index(db):
-    """Nach einer langen Pause reicht der Feed nicht bis Dezember, der Tagesindex schon."""
+    """Nach einer langen Pause reicht der Feed nur bis Freitagabend, der Tagesindex bis Dezember."""
     conn, _, _ = db
     index = f"4   Brady Todd C   {int(ALDX_OWNER)}   20251231   edgar/data/{int(ALDX_OWNER)}/{DECEMBER}.txt\n"
-    client = YearChangeClient(constructed_feed(IN_JANUARY), {"form.20251231.idx": index})
+    feed = with_other_form(constructed_feed(IN_JANUARY, ON_FRIDAY), OTHER_FORM)
+    client = YearChangeClient(feed, {"form.20251231.idx": index})
 
     tags = tags_after_the_break(conn, client)
 
@@ -144,17 +168,14 @@ def test_scan_without_recorder_leaves_the_history_alone(db):
     assert conn.execute("SELECT COUNT(*) FROM insider_trades").fetchone()[0] == 0
 
 
-def test_gap_days_are_recorded_too(db, monkeypatch):
+def test_gap_days_are_recorded_too(db):
+    """Die ALDX-Meldung steht nur im Tagesindex vom Dienstag, nicht im Feed."""
     conn, _, _ = db
-    seen = []
-    monkeypatch.setattr(insider, "scan_recent", lambda client, since, **_: [])
-    monkeypatch.setattr(insider, "scan_day",
-                        lambda client, day, on_filing, **_: seen.append(on_filing) or [])
-    record = betrieb.history_recorder(conn)
+    client = FeedClient(constructed_feed(AFTER_A_BREAK))
 
-    betrieb.edgar_scan(None, on_filing=record)(T0 - timedelta(days=2), T0)
+    betrieb.edgar_scan(client, on_filing=betrieb.history_recorder(conn))(BREAK_START, BREAK_END)
 
-    assert seen == [record, record]
+    assert [t.accession for t in owner_trades(conn, ALDX_OWNER, BREAK_END)] == [ALDX]
 
 
 def test_history_that_cannot_be_written_is_a_scan_error_and_the_next_run_catches_up(
@@ -199,7 +220,7 @@ def test_filing_the_history_cannot_read_still_gives_its_signal(db, monkeypatch, 
 
     monkeypatch.setattr(form4_history, "filing_trades", unreadable)
 
-    signals = scan_with_history(conn, constructed_feed(ALDX_FEED))(START, T0)
+    signals = scan_with_history(conn, reaching_feed(ALDX_FEED))(START, T0)
 
     assert [s.ticker for s in signals] == ["ALDX"]
     assert conn.execute("SELECT COUNT(*) FROM insider_trades").fetchone()[0] == 0

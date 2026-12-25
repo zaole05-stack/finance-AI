@@ -29,6 +29,7 @@ from finance_ai.core.testrun import (
     get_test_run,
 )
 from finance_ai.decision import run as run_module
+from finance_ai.decision.agent import DecisionRules, MarketCapUnavailable
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 from finance_ai.data.fred import FredError
@@ -205,6 +206,58 @@ def test_failed_price_download_skips_the_decision(db):
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
 
 
+def test_no_decision_when_even_the_benchmark_has_no_prices(db):
+    """yfinance meldet eine Störung oft als leere Antwort statt als Fehler."""
+    conn, run, backups = db
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=lambda t, s, e: [])
+
+    assert "Keine Entscheidung" in result.error
+    assert run.settings.benchmark_ticker in result.error
+    portfolio = run.portfolio(run.portfolios[0])
+    assert storage.list_decisions(conn, portfolio) == []
+    assert storage.pending_signals(conn, portfolio, T0)
+
+
+def test_signal_without_a_price_waits_for_the_next_run(db):
+    """Ein einzelner Ticker ohne Kurse ist keine Ablehnung und kein Fehler des Laufs."""
+    conn, run, backups = db
+    portfolio = run.portfolio(run.portfolios[0])
+
+    def without_aaa(ticker, start, end):
+        return [] if ticker == "AAA" else fetcher(ticker, start, end)
+
+    first = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=without_aaa)
+
+    assert first.ok and first.orders == 0 and first.missing_prices == ("AAA",)
+    assert [s.ticker for s in storage.pending_signals(conn, portfolio, T0)] == ["AAA"]
+
+    second = once(conn, run, backups, lambda s, n: [], at=T0 + HOUR)
+
+    assert second.ok and second.orders >= 1
+    assert storage.pending_signals(conn, portfolio, T0 + HOUR) == []
+
+
+def test_failed_market_cap_lookup_is_logged_and_the_signal_stays_open(db):
+    conn, _, backups = db
+    run = create_test_run(
+        conn, "mit-grenze", "Insider", "a", START, Settings(rules=DecisionRules(max_positions=2)),
+        default_portfolios([insider.EXPERT]), code_rules=code_rules(),
+    )
+
+    def down(ticker):
+        raise MarketCapUnavailable("ConnectionError")
+
+    prices = CachedPriceSource(conn, fetcher, clock=lambda: T0)
+    result = betrieb.run_once(
+        conn, run, lambda s, n: [sig("AAA")], prices, down, backups, clock=lambda: T0
+    )
+
+    assert result.error == "Börsenwert: Abruf gescheitert für AAA. Die Signale bleiben offen."
+    assert result.orders == 0
+    assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
+
+
 def test_unclear_price_adjustment_is_an_error_but_other_tickers_go_on(db):
     conn, run, backups = db
     once(conn, run, backups, lambda s, n: [sig("AAA")])
@@ -264,18 +317,6 @@ def test_tickers_cover_pending_signals_holdings_and_benchmark(db):
     storage.save_signal(conn, sig("BBB", n=1))
     tickers = betrieb.tracked_tickers(conn, run, T0 + HOUR)
     assert {"AAA", "BBB", run.settings.benchmark_ticker} <= tickers
-
-
-def test_edgar_scan_fills_gaps_with_daily_indexes(monkeypatch):
-    days = []
-    monkeypatch.setattr(insider, "scan_recent", lambda client, since, **_: [])
-    monkeypatch.setattr(insider, "scan_day", lambda client, day, **_: days.append(day) or [])
-    scan = betrieb.edgar_scan(client=None)
-
-    scan(T0 - timedelta(hours=3), T0)
-    assert days == []
-    scan(T0 - timedelta(days=3), T0)
-    assert days == [(T0 - timedelta(days=d)).date() for d in (3, 2, 1)]
 
 
 def test_cli_creates_run_with_current_settings_and_shows_log(tmp_path, capsys):

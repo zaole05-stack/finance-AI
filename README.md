@@ -13,6 +13,7 @@ Specialised agents watch sources one person has no time to follow (insider purch
 | M2 Insider expert on SEC Form 4 (Atom feed) | done |
 | M3 Decision agent with shadow evaluation per expert | done |
 | M4 Streamlit dashboard | done |
+| Technical test on a broker paper account | order journal, reconciliation, shutdown, alerts and daily mail built and tested against a fake broker ([PILOT.md](docs/PILOT.md)); no real broker adapter yet |
 | Continuous paper run | ready, not started (the team still has to settle open rules, which are frozen at the start) |
 | Backtest of the insider expert | built, full run open |
 | Latency measurement (can a day-trading mode work at all?) | running, verdict early January 2027 |

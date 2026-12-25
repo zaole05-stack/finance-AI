@@ -1,6 +1,6 @@
 """Regime-Check berechnen, speichern und als Briefing-Zeile ausgeben.
 
-Die Snapshots stehen in der Tabelle `regime_snapshots` (Migration 11). Sie
+Die Snapshots stehen in der Tabelle `regime_snapshots` (Migration 13). Sie
 beobachten nur: Keine Order und kein Fingerabdruck hängt daran.
 """
 

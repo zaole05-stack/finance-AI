@@ -28,7 +28,7 @@ Makroreihen mit dem Tag ihrer **Erstveröffentlichung** laut ALFRED.
 `regime/indicators.py` klassifiziert aus Werten, die zum Zeitpunkt `at`
 bekannt waren. `regime/basisraten.py` liest eine kleine Fixture. In
 `run_once` kommt ein Schritt nach der Entscheidung mit eigenem `try/except`.
-Die Snapshots landen in Migration 11.
+Die Snapshots landen in Migration 13.
 
 **Technik:** Python 3.12, sqlite3, `urllib` (FRED-API, JSON), `csv`,
 `Decimal`, pytest. Keine neue Abhängigkeit.
@@ -295,7 +295,7 @@ um 16:00 ET jetzt den VIX des Vortags.
 
 - Kein Import aus `regime/` in `decision/`, `evaluation/` oder `core/`.
   `betrieb.py` bekommt den Check nur als optionalen Parameter.
-- Die Migration 11 wird nur an `MIGRATIONS` angehängt. Ältere Migrationen bleiben unverändert.
+- Die Migration 13 wird nur an `MIGRATIONS` angehängt. Ältere Migrationen bleiben unverändert.
 - `FRED_API_KEY` nur aus `finance_ai.config.fred_api_key()`. Nie loggen,
   nie in Ausnahmen oder in die Datenbank schreiben. Die URL enthält den
   Schlüssel, deshalb wird auch sie nie geloggt.
@@ -601,7 +601,7 @@ def test_bankenkrise_nicht_messbar():          # verstaerker_messbar == 2
 ### Task 4: Aufgabe 4 – Speicherung, CLI und Briefing-Zeile
 
 **Dateien:**
-- Ändern: `src/finance_ai/core/storage.py`: `_REGIME_SNAPSHOTS_V11` ans Ende von `MIGRATIONS`
+- Ändern: `src/finance_ai/core/storage.py`: `_REGIME_SNAPSHOTS_V13` ans Ende von `MIGRATIONS`
 - Neu: `src/finance_ai/regime/check.py`, `src/finance_ai/regime/__main__.py`
 - Test: `tests/test_regime_check.py`; Ergänzung in `tests/test_migrations.py`
 
@@ -646,7 +646,7 @@ def test_briefing_zeile_straffung():
 
 def test_briefing_zeile_unbekannt():           # nennt die fehlenden Größen, keine Basisrate
 def test_speichern_und_laden_gleich():         # save_snapshot -> list_snapshots, Decimal exakt
-def test_migration_11_auf_v10_datenbank():       # in test_migrations.py: v10-Datei öffnen -> Tabelle da, Daten erhalten
+def test_migration_13_auf_v12_datenbank():       # in test_migrations.py: v12-Datei öffnen -> Tabelle da, Daten erhalten
 def test_cli_ohne_schluessel(capsys):          # Ausgabe enthält "ohne FRED_API_KEY", Exit 0
 ```
 
