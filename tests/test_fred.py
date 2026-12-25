@@ -140,6 +140,31 @@ def test_unbrauchbare_antwort_behaelt_den_speicher(tmp_path, answer):
         assert macro.last_known("T10Y3M", datetime(2011, 8, 1, tzinfo=ET)).value == Decimal("3.11")
 
 
+@pytest.mark.parametrize("sahm_kaputt", [False, True])
+def test_unrate_fehler_blockiert_sahmrealtime_nicht(tmp_path, sahm_kaputt):
+    """Scheitert UNRATE, wird SAHMREALTIME trotzdem geladen; gemeldet wird jeder Fehler."""
+    calls = []
+
+    def fetcher(series):
+        calls.append(series)
+        if len(calls) <= 2:
+            return fixture_fetcher(series)
+        if series == "UNRATE":
+            raise FredError("FRED UNRATE: HTTP 502")
+        if sahm_kaputt:
+            raise FredError("FRED SAHMREALTIME: HTTP 503")
+        return fixture_fetcher(series)
+
+    with MacroStore(tmp_path / "macro.sqlite", fetcher) as macro:
+        assert macro.ensure("SAHMREALTIME")
+        with pytest.raises(FredError) as fehler:
+            macro.ensure("SAHMREALTIME", refresh_after=timedelta(0))
+        assert calls[2:] == ["UNRATE", "SAHMREALTIME"]
+        assert "FRED UNRATE: HTTP 502" in str(fehler.value)
+        assert ("FRED SAHMREALTIME: HTTP 503" in str(fehler.value)) is sahm_kaputt
+        assert macro.last_known("SAHMREALTIME", datetime(2011, 2, 5, tzinfo=ET)) is not None
+
+
 @pytest.mark.parametrize("answer", ['{"observations": []}', "<html>Wartung</html>", "fehler"])
 def test_erfolgloser_refresh_wartet_vor_dem_naechsten_versuch(tmp_path, monkeypatch, answer):
     """Nach einer leeren oder kaputten Antwort nicht bei jedem Lauf neu laden."""

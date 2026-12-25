@@ -116,11 +116,19 @@ class MacroStore:
         """Lädt die Reihe beim ersten Mal oder wenn sie älter als `refresh_after` ist.
 
         True, wenn es Werte gibt. Eine leere Antwort ersetzt nichts. Nach einem
-        Versuch ohne neue Werte wartet der nächste `RETRY_AFTER`.
+        Versuch ohne neue Werte wartet der nächste `RETRY_AFTER`. Scheitert bei
+        SAHMREALTIME das Nachladen von UNRATE, wird SAHMREALTIME trotzdem
+        geladen; danach kommt der Fehler, bei zwei Fehlern beide in einem.
         """
         _check_series(series)
-        # SAHMREALTIME braucht UNRATE als Datumsquelle.
-        dated = series != "SAHMREALTIME" or self.ensure("UNRATE", refresh_after=refresh_after)
+        fehler: list[Exception] = []
+        dated = True
+        if series == "SAHMREALTIME":
+            # SAHMREALTIME braucht UNRATE als Datumsquelle.
+            try:
+                dated = self.ensure("UNRATE", refresh_after=refresh_after)
+            except Exception as error:  # noqa: BLE001  wird unten erneut geworfen
+                fehler.append(error)
         row = self._conn.execute(
             "SELECT fetched_at FROM fetched WHERE series = ?", (series,)
         ).fetchone()
@@ -130,7 +138,14 @@ class MacroStore:
                     "INSERT OR REPLACE INTO attempted VALUES (?, ?)",
                     (series, to_db_time(datetime.now(UTC))),
                 )
-            self._load(series)
+            try:
+                self._load(series)
+            except Exception as error:
+                if not fehler:
+                    raise
+                raise FredError(f"{fehler[0]}; {error}") from error
+        if fehler:
+            raise fehler[0]
         stored = self._conn.execute(
             "SELECT 1 FROM observations WHERE series = ? LIMIT 1", (series,)
         ).fetchone()
