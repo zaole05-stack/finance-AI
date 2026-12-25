@@ -1,6 +1,6 @@
 # Entscheidungsvorlage bis zum Piloten
 
-Stand: 2026-12-16 · von A (@zaole05-stack) · an B (@Jumikage), C (@elouanhsg), D (@flooo13)
+Stand: 2026-12-16, E2 geändert am 25.12. · von A (@zaole05-stack) · an B (@Jumikage), C (@elouanhsg), D (@flooo13)
 
 **Pilot** heißt hier: der kurze Test auf dem Paper-Konto des Brokers aus
 [WEG-ZUM-ECHTEN-GELD.md](../WEG-ZUM-ECHTEN-GELD.md), Abschnitt 3. Dort gibt das
@@ -34,7 +34,7 @@ und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
 | Nr | Frage | Vorschlag A | Wer | Frist |
 |---|---|---|---|---|
 | **E1** | Papiertest über 6 Monate oder Backtest mit Test auf dem Paper-Konto? | Backtest und Paper-Konto, wie in WEG beschrieben | alle | 08.01. |
-| **E2** | Welcher Broker? | Trading 212, wenn drei Prüfungen bestehen, sonst Interactive Brokers | alle | 08.01. |
+| **E2** | Welcher Broker? | Interactive Brokers (geändert am 25.12.) | alle | 08.01. |
 | **E3** | Routine-Regel: nur Insider mit dreijähriger Historie oder nur Routinekäufer ausschließen? | wie in der Studie: nur Insider mit Historie, opportunistische behalten | B | 15.01. |
 | **E4** | Haltedauer | 30 Tage statt 91 | B, alle | 15.01. |
 | **E5** | Plätze und Startkapital im Backtest | 15 Plätze, 15.000 USD | B | 15.01. |
@@ -73,21 +73,56 @@ als zehn Jahre.
 
 ### E2 – Broker
 
-**Stand** (WEG, Abschnitt 7, geprüft am 28.11.): Alpaca fällt weg. Trading 212
-führt laut Vergleichsportalen die Steuer ab. Die offizielle Seite dazu war
-nicht lesbar. Bei drei Punkten ist unklar, ob es geht:
-1. Ist die API bei deutschen Konten freigeschaltet?
-2. Gibt es im echten Handel Limit-Orders?
-3. Sind unsere Signale handelbar?
+**Geändert am 25.12.:** Bisher stand hier Trading 212, falls drei Prüfungen
+bestehen. Ein vierter Punkt kam dazu: Unser Order-Journal braucht eine eigene
+Kennung je Order. Geht die Antwort des Brokers verloren, fragt es den Stand
+über diese Kennung ab, statt die Order noch einmal zu senden.
 
-Interactive Brokers deckt breit ab. Dafür muss man sich einmal pro Woche mit
-zweitem Faktor anmelden und die Steuer selbst erklären.
+**Stand:** Alpaca fällt weg (WEG, Abschnitt 7). Die Tabelle beruht auf den
+Dokus der Anbieter vom 25.12. An einem Konto ist nichts getestet.
 
-**Vorschlag:** A eröffnet bis zum 08.01. ein Demo-Konto bei Trading 212 und
-prüft dort die Punkte 1 und 3. Für Punkt 3 dienen die Signale von April bis
-September 2026 als Liste. Punkt 2 lässt sich im Demo-Konto nicht prüfen. Dafür
-fragt A beim Support schriftlich nach. Scheitert ein Punkt, wird es Interactive Brokers. Die Wahl
-betrifft echtes Geld, deshalb entscheiden alle.
+| | Trading 212 | Interactive Brokers (TWS API) |
+|---|---|---|
+| Eigene Kennung mitgeben | nein, nur [Ticker, Stückzahl und Handelszeit-Option][t212-order] | ja, [`orderRef`][ib-exec] |
+| Kennung wiederfinden | nein, [der Verlauf][t212-verlauf] zeigt nur die ID von Trading 212 | ja, bei offenen und erledigten Orders und bei Ausführungen |
+| Order doppelt gesendet | kann laut Doku doppelt ausgeführt werden | `orderRef` verhindert das nicht, davor schützt unser Journal |
+| Limit-Orders im echten Handel | [ja][t212-hilfe] | ja |
+| Paper-Konto | eigene Demo-Umgebung | nur mit [eröffnetem und eingezahltem echten Konto][ib-konto] (Typ „IBKR Pro“) |
+| Anmeldung | API-Schlüssel | TWS oder IB Gateway muss laufen, [etwa einmal pro Woche][ib-login] Anmeldung mit zweitem Faktor |
+| Steuer | wird laut Vergleichsportalen abgeführt, offiziell nicht bestätigt | selbst erklären |
+
+**Vorschlag:** Interactive Brokers. Das Journal kann dort bleiben, wie es ist.
+Bei Trading 212 müssten wir eine Order ohne Antwort über Ticker, Richtung,
+Stückzahl und Uhrzeit suchen. Das ist nur eine Vermutung, und ein Irrtum kann
+einen doppelten Kauf bedeuten. Der Pilot soll bei dem Broker laufen, bei dem
+später das echte Geld liegt, weil er genau diese Anbindung prüft.
+
+**Was das kostet:**
+- Vor dem Piloten muss ein echtes Konto eröffnet und eingezahlt sein. Das
+  macht der Kontoinhaber selbst.
+- Der PC muss laufen, dazu kommen die wöchentliche Anmeldung und die eigene
+  Steuererklärung.
+- Erledigte Orders und Ausführungen liefert die API standardmäßig nur
+  [vom laufenden Tag][ib-orders]. Steht der PC über Mitternacht still, könnte
+  das Journal eine ausgeführte Order für verloren halten. Der Adapter muss
+  diesen Fall abfangen.
+
+**Wer trotzdem Trading 212 will:** Dann wird das Journal umgebaut. Offen ist
+außerdem, ob die API bei deutschen Konten freigeschaltet ist und ob unsere
+Signale dort handelbar sind. API-Orders laufen
+[nur in der Hauptwährung des Kontos][t212-api]. Ist das Euro, muss der Pilot
+umrechnen, was er heute nicht kann.
+
+Die Wahl betrifft echtes Geld, deshalb entscheiden alle.
+
+[t212-order]: https://docs.trading212.com/api/orders/placemarketorder.md
+[t212-verlauf]: https://docs.trading212.com/api/historical-events/orders_1.md
+[t212-hilfe]: https://helpcentre.trading212.com/hc/en-us/articles/14584770928157-Trading-212-API-key
+[t212-api]: https://docs.trading212.com/api.md
+[ib-exec]: https://interactivebrokers.github.io/tws-api/classIBApi_1_1Execution.html
+[ib-konto]: https://www.interactivebrokers.com/campus/ibkr-api-page/webapi-doc/
+[ib-login]: https://www.interactivebrokers.com/campus/ibkr-quant-news/keeping-an-ibkr-api-system-running-unattended/
+[ib-orders]: https://www.interactivebrokers.com/campus/ibkr-quant-news/order-states-and-partial-fills-on-the-ibkr-api-keeping-your-systems-view-of-each-order-in-step-with-the-account/
 
 ## Block 2: Regelwerk vor dem Einfrieren (Frist 15.01.2027)
 
@@ -248,6 +283,8 @@ Diese Punkte bleiben offen, blockieren den Piloten aber nicht:
 
 - Vor dem ersten echten Euro: Höhe der Einzahlung, Obergrenze pro Position,
   Notgroschen, Verlustgrenze relativ zum ETF (KONZEPT, „Offen“).
+  Ausnahme bei Interactive Brokers: Die erste Einzahlung für das Paper-Konto
+  ist schon vor dem Piloten nötig (E2).
 - LLM-Budget (C): Der Pilot handelt nur Insider-Signale.
 - Devisen-Experte (D): läuft getrennt vom Aktien-Testlauf.
 - Day Trading: Das Urteil der Latenz-Messung (Stufe 0) kommt etwa Anfang
@@ -260,7 +297,7 @@ Entscheidungen verschiebt alles um eine Woche.
 
 | Bis | Was | Wer |
 |---|---|---|
-| 08.01.2027 | E1 und E2 entschieden, Demo-Konto bei Trading 212 geprüft | alle, A |
+| 08.01.2027 | E1 und E2 entschieden | alle |
 | 15.01.2027 | Regelwerk (E3 bis E11) entschieden und eingefroren | B, alle |
 | Anfang Februar | Backtest: Prüfabschnitt, danach einmal der zurückgehaltene Zeitraum | B |
 | Anfang Februar | Anbindung an den Broker, parallel: Orders, Abgleich der Bestände, Abschalten bei −25 %, Notfall-Verkauf, tägliche Mail | A |
