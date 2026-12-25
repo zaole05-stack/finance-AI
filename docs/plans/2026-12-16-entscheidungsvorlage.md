@@ -6,6 +6,10 @@ Stand: 2026-12-16, E2 geändert am 25.12. · von A (@zaole05-stack) · an B (@Ju
 [WEG-ZUM-ECHTEN-GELD.md](../WEG-ZUM-ECHTEN-GELD.md), Abschnitt 3. Dort gibt das
 System zum ersten Mal selbst Orders auf.
 
+**Nachtrag vom 25.12.2026:** A führt das Projekt vorerst allein und hat E1 und
+E2 entschieden, beide wie vorgeschlagen. E3 bis E13 sind weiter offen. Der Text
+unten ist der Stand vor dieser Entscheidung.
+
 ## Warum diese Vorlage
 
 Seit dem 29.11. kommen alle Commits von A. Im Dezember gab es keinen Review und
@@ -33,8 +37,8 @@ und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
 
 | Nr | Frage | Vorschlag A | Wer | Frist |
 |---|---|---|---|---|
-| **E1** | Papiertest über 6 Monate oder Backtest mit Test auf dem Paper-Konto? | Backtest und Paper-Konto, wie in WEG beschrieben | alle | 08.01. |
-| **E2** | Welcher Broker? | Interactive Brokers (geändert am 25.12.) | alle | 08.01. |
+| **E1** | Papiertest über 6 Monate oder Backtest mit Test auf dem Paper-Konto? | Backtest und Paper-Konto, wie in WEG beschrieben | alle | **beschlossen 25.12.** |
+| **E2** | Welcher Broker? | Interactive Brokers (geändert am 25.12.) | alle | **beschlossen 25.12.** |
 | **E3** | Routine-Regel: nur Insider mit dreijähriger Historie oder nur Routinekäufer ausschließen? | wie in der Studie: nur Insider mit Historie, opportunistische behalten | B | 15.01. |
 | **E4** | Haltedauer | 30 Tage statt 91 | B, alle | 15.01. |
 | **E5** | Plätze und Startkapital im Backtest | 15 Plätze, 15.000 USD | B | 15.01. |
@@ -56,6 +60,8 @@ Abschnitt 2).
 
 ### E1 – Offen 11 bestätigen
 
+**Beschlossen am 25.12.2026 von A:** bestätigt.
+
 **Frage:** Gilt [WEG-ZUM-ECHTEN-GELD.md](../WEG-ZUM-ECHTEN-GELD.md)? Dann gibt
 es keinen Papiertest über 6 Monate. An seine Stelle treten der Backtest mit
 zurückgehaltenem Zeitraum (2011-07 bis 2022-12 prüfen, 2023–2026 genau einmal
@@ -72,6 +78,8 @@ als zehn Jahre.
 - A passt KONZEPT.md und PLAN.md an.
 
 ### E2 – Broker
+
+**Beschlossen am 25.12.2026 von A:** Interactive Brokers.
 
 **Geändert am 25.12.:** Bisher stand hier Trading 212, falls drei Prüfungen
 bestehen. Ein vierter Punkt kam dazu: Unser Order-Journal braucht eine eigene
@@ -113,7 +121,7 @@ Signale dort handelbar sind. API-Orders laufen
 [nur in der Hauptwährung des Kontos][t212-api]. Ist das Euro, muss der Pilot
 umrechnen, was er heute nicht kann.
 
-Die Wahl betrifft echtes Geld, deshalb entscheiden alle.
+Ursprünglich sollten alle entscheiden, weil die Wahl echtes Geld betrifft.
 
 [t212-order]: https://docs.trading212.com/api/orders/placemarketorder.md
 [t212-verlauf]: https://docs.trading212.com/api/historical-events/orders_1.md
@@ -297,7 +305,7 @@ Entscheidungen verschiebt alles um eine Woche.
 
 | Bis | Was | Wer |
 |---|---|---|
-| 08.01.2027 | E1 und E2 entschieden | alle |
+| erledigt am 25.12.2026 | E1 und E2 entschieden | A |
 | 15.01.2027 | Regelwerk (E3 bis E11) entschieden und eingefroren | B, alle |
 | Anfang Februar | Backtest: Prüfabschnitt, danach einmal der zurückgehaltene Zeitraum | B |
 | Anfang Februar | Anbindung an den Broker, parallel: Orders, Abgleich der Bestände, Abschalten bei −25 %, Notfall-Verkauf, tägliche Mail | A |
