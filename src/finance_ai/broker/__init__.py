@@ -14,6 +14,7 @@ from finance_ai.broker.api import (
     Broker,
     BrokerError,
     BrokerOrder,
+    NotProvable,
     NotSent,
     OrderStatus,
     OutcomeUnknown,
@@ -21,6 +22,6 @@ from finance_ai.broker.api import (
 from finance_ai.broker.fake import FakeBroker
 
 __all__ = [
-    "Broker", "BrokerError", "BrokerOrder", "FakeBroker", "NotSent", "OrderStatus",
+    "Broker", "BrokerError", "BrokerOrder", "FakeBroker", "NotProvable", "NotSent", "OrderStatus",
     "OutcomeUnknown",
 ]

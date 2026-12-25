@@ -8,8 +8,8 @@ from datetime import datetime
 from decimal import Decimal
 
 from finance_ai.boersenzeiten import boerse_offen
-from finance_ai.broker import Broker, BrokerError
-from finance_ai.broker.api import ZERO, OrderStatus
+from finance_ai.broker import Broker, NotProvable
+from finance_ai.broker.api import FREMD, ZERO, OrderStatus
 from finance_ai.broker.journal import JournalEntry, OrderJournal
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side
 from finance_ai.core.storage import to_db_time
@@ -69,8 +69,10 @@ def order_klaeren(
         entry = _ungeklaert(journal, order_id)
         try:
             stand = broker.order_status(order_id, seit=entry.created_at, stueck=entry.quantity)
-        except BrokerError:
-            stand = None  # genau dafür ist der Befehl da
+        except NotProvable:
+            # Genau dafür ist der Befehl da. Jeder andere Fehler (Gateway aus,
+            # Client-ID belegt) bricht ab: Dann weiß der Broker es vielleicht doch.
+            stand = None
         if stand is not None:
             raise NichtMoeglich(f"Die Order läuft noch beim Broker ({stand.status.value})")
     pruefen_klaerbar(journal, order_id, ausgefuehrt, kurs)
@@ -115,6 +117,11 @@ def bestand_uebernehmen(
         # Ihre spätere Ausführung käme zur Korrektur noch dazu.
         raise NichtMoeglich(f"Es läuft noch eine Order für {', '.join(laufend)}")
     erwartet, echt = journal.expected_positions(), broker.positions()
+    fremd = sorted(t for t in echt if t.startswith(FREMD))
+    if fremd:
+        # Im Journal belegte sie einen Platz, und kein Halt wiese mehr auf sie hin.
+        raise NichtMoeglich(f"Beim Broker liegt etwas anderes als US-Aktien: {', '.join(fremd)}. "
+                            "Erst dort auflösen")
     zeilen = []
     with conn:
         for ticker in sorted(erwartet.keys() | echt.keys()):

@@ -322,7 +322,9 @@ class _Schritt:
                     f"laeuft:{e.client_order_id}:{self.tag}", (PUSH,),
                     f"{_art(e)} {e.ticker} läuft seit über einem Tag ({e.status.value})",
                     f"{e.quantity} Stück, ausgeführt {e.filled_quantity}. Beim Broker nachsehen. "
-                    "Solange sie läuft, wartet jeder Verkauf dieser Aktie.",
+                    "Solange sie läuft, wartet jeder Verkauf dieser Aktie. Kann der Broker "
+                    "sie nicht mehr belegen, den Ausgang mit `order-klaeren --id "
+                    f"{e.client_order_id}` eintragen (docs/PILOT.md).",
                 )
         aktuell = konten.laden(self.conn, self.konto.account)
         if aktuell.halted_at is not None:

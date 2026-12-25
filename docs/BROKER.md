@@ -87,10 +87,14 @@ ein Schein-Gateway mit den Datentypen von `ib_async`. Einrichten:
 - **Unklar bleibt unklar.** Ohne Beleg vom Server gilt eine Order als `pending`.
   Nach Mitternacht (New York oder Ortszeit) zeigt das Gateway womöglich keine
   früheren Ausführungen mehr. Dann gilt nur noch die volle Ausführung, alles
-  andere ist ein Fehler. Solche Orders klärt `order-klaeren` von Hand.
+  andere ist ein Fehler (`NotProvable`). Solche Orders klärt `order-klaeren` von
+  Hand. Die tägliche Meldung „läuft seit über einem Tag“ nennt den Befehl mit der
+  ID. Ist das Gateway nicht erreichbar, bricht `order-klaeren` ab.
 - **Nur Dollar.** Bei anderer Basiswährung oder Bargeld in fremder Währung bricht
   der Adapter ab.
-- **Andere Wertpapiere** im Konto meldet er als `FREMD:…`. Das hält das Konto an.
+- **Andere Wertpapiere** im Konto meldet er als `FREMD:…`. Das hält das Konto an,
+  bis sie beim Broker aufgelöst sind. `fortsetzen --bestand-uebernehmen` lehnt
+  sie ab.
 
 ## Noch offen
 

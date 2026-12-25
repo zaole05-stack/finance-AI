@@ -97,6 +97,18 @@ def test_adopting_the_broker_positions_ends_a_difference(w):
     assert w.journal.expected_positions() == {"AAA": D(200), "CCC": D(5)}
 
 
+def test_adopting_refuses_holdings_other_than_us_stocks(w):
+    """Eine Option im Journal belegte einen Platz, und kein Halt wiese mehr auf sie hin."""
+    w.kauf("AAA", "100")
+    w.schritt()
+    w.broker._positions = {"AAA": D(100), "FREMD:OPT:AAA 270115C00010000": D(1)}
+    konten.anhalten(w.conn, "paper", "Bestand weicht ab", T0 + HOUR)
+    with pytest.raises(NichtMoeglich, match="FREMD:OPT"):
+        hand.bestand_uebernehmen(w.conn, w.broker, w.konto, T0 + 2 * HOUR)
+    assert w.journal.expected_positions() == {"AAA": D(100)}
+    assert w.konto.halted_at
+
+
 @pytest.mark.parametrize("stoerung", ["drop_next", "teilweise"])
 def test_adopting_is_refused_while_an_order_is_running(w, stoerung):
     """Sonst zählte die Korrektur Stücke, die später noch als Ausführung kommen."""
@@ -475,3 +487,31 @@ def test_settling_asks_the_broker_first(w, tmp_path, monkeypatch):
     assert w.journal.expected_positions() == {"AAA": D(100)}
     with pytest.raises(SystemExit, match="gibt es nicht"):
         befehl(tmp_path / "test.sqlite", *args, "x")
+
+
+def _antwortet_nicht(fehler):
+    def order_status(client_order_id, **_):
+        raise fehler
+    return order_status
+
+
+def test_settling_stops_when_the_broker_cannot_be_asked(w, tmp_path, monkeypatch):
+    """Gateway aus oder Client-ID belegt: Dann weiß der Broker es vielleicht doch."""
+    from finance_ai.broker import BrokerError
+    order = _unklar(w)
+    monkeypatch.setattr(cli, "broker_fuer", lambda konto: w.broker)
+    w.broker.order_status = _antwortet_nicht(BrokerError("ConnectionRefusedError"))
+    with pytest.raises(SystemExit, match="ConnectionRefusedError"):
+        befehl(tmp_path / "test.sqlite", "order-klaeren", "--konto", "paper", "--id", order.id,
+               "--nicht-angekommen", "--bestaetigen")
+    assert w.journal.get(order.id).status is OrderStatus.PENDING
+
+
+def test_settling_by_hand_when_the_broker_cannot_prove_it(w, tmp_path, monkeypatch):
+    from finance_ai.broker import NotProvable
+    order = _unklar(w)
+    monkeypatch.setattr(cli, "broker_fuer", lambda konto: w.broker)
+    w.broker.order_status = _antwortet_nicht(NotProvable("stammt nicht von heute"))
+    assert befehl(tmp_path / "test.sqlite", "order-klaeren", "--konto", "paper", "--id",
+                  order.id, "--nicht-angekommen", "--bestaetigen") == 0
+    assert w.journal.get(order.id).status is OrderStatus.LOST

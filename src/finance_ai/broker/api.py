@@ -70,6 +70,16 @@ class OutcomeUnknown(BrokerError):
     """
 
 
+class NotProvable(BrokerError):
+    """Der Broker ist erreichbar, kann aber nicht mehr belegen, was aus einer Order wurde.
+
+    Dann bleibt nur, den Ausgang von Hand einzutragen (`order-klaeren`).
+    """
+
+
+FREMD = "FREMD:"  # Anfang des Schlüssels für Bestand, der keine US-Aktie ist
+
+
 class NotSent(BrokerError):
     """Die Order ging nachweislich nicht hinaus, das Hindernis ist vorübergehend.
 

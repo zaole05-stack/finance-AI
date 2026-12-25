@@ -88,7 +88,7 @@ Danach läuft alles über `betrieb lauf --testlauf pilot-1`, siehe
 | `status --konto paper` | Zustand, Bestand, laufende Orders, was noch fehlt |
 | `notverkauf --konto paper --ticker ABC --bestaetigen` | ganzen Bestand sofort verkaufen, nur bei offener Börse |
 | `fortsetzen --konto paper` | Halt aufheben, nachdem die Abweichung geklärt ist |
-| `fortsetzen --konto paper --bestand-uebernehmen --bestaetigen` | dazu den Bestand des Brokers übernehmen (Split, Trade von Hand), nur ohne laufende Order |
+| `fortsetzen --konto paper --bestand-uebernehmen --bestaetigen` | dazu den Bestand des Brokers übernehmen (Split, Trade von Hand), nur ohne laufende Order und nur US-Aktien |
 | `order-klaeren --konto paper --id … --ausgefuehrt 40 --kurs 12.30 --bestaetigen` | Ausgang einer unklaren Order eintragen, nachdem du in TWS nachgesehen hast. Kam sie nie an: `--nicht-angekommen` statt Stück und Kurs. Die ID zeigt `status` |
 | `freigeben --konto paper --bestaetigen` | Abschaltung aufheben |
 | `einzahlung --konto paper --summe 6000 --bestaetigen` | Summe aller Einzahlungen neu setzen, der Kontowert wird der neue Höchststand |
