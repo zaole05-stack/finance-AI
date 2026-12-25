@@ -1,0 +1,5 @@
+klasse,n_episoden,tiefe_median,erholung_median_monate,rendite_1j,rendite_10j,messung,belastbarkeit,zeitraum,quelle
+baer_mit_rezession,14,-0.327,49.5,,,monat_rtr,robust,1871–2026,"baserates_bears_by_split.csv, True/NBER"
+baer_ohne_rezession,7,-0.267,28,,,monat_rtr,mittel,1871–2026,"baserates_bears_by_split.csv, False/NBER"
+baer_mit_bankenkrise,4,-0.433,51.5,,,monat_rtr,anekdotisch,1871–2020,"baserates_bears_by_split.csv, True/JSTcrisis"
+inflation_5_steigend,11,,,-0.008,0.093,monat_rtr,robust,1914–2026,"baserates_cpi_regime_forward.csv, f1 bzw. f10, 1914–2026, „4 >=5 rising“ (Mittelwerte)"

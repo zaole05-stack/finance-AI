@@ -252,6 +252,20 @@ def test_code_rules_name_the_routine_rule():
     assert routine["Quelle"].startswith("Cohen, Malloy & Pomorski 2012")
 
 
+def test_code_rules_name_who_is_classified():
+    """Welche Person einer Meldung eingestuft wird, entscheidet über den Tag des Signals."""
+    routine = code_rules()["Routine"]
+    assert routine["Person"] == "erster Officer oder Director der Meldung"
+    assert routine["Ohne lesbare CIK von Person oder Emittent"] == "unclassified"
+
+
+def test_code_rules_name_where_the_history_comes_from():
+    """Ab dem Jahreswechsel entscheidet auch, was der Scan gesehen hat, über den Tag."""
+    assert code_rules()["Routine"]["Historie"] == (
+        "Quartalsdatensätze der SEC, ergänzt um die Meldungen des laufenden Scans"
+    )
+
+
 def test_fingerprint_ignores_key_order():
     rules = code_rules()
     reordered = dict(reversed(list(rules.items())))
@@ -267,3 +281,8 @@ def test_run_with_market_cap_limit_needs_a_lookup(conn):
         run_test_run(conn, run, T0, PRICES)
     (main, *_) = run_test_run(conn, run, T0, PRICES, market_cap=lambda _: D("3000000000"))
     assert main.orders == []
+
+
+def test_run_decides_from_its_very_start(conn):
+    run = make_run(conn)
+    assert run_test_run(conn, run, run.started_at, PRICES)
