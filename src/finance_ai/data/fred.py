@@ -194,9 +194,13 @@ def _parse(series: str, observations: list[dict]) -> list[tuple]:
         values: dict[str, str] = {}
         for o in valued:
             values.setdefault(o["date"], str(Decimal(o["value"])))
+        # Nachtrag A.10: FRED veröffentlicht den Tageswert von d erst im Laufe
+        # von d+1, ohne Uhrzeit. Wie bei den Monatsreihen gilt der
+        # Veröffentlichungstag noch nicht als bekannt, also ab d+2, 00:00 ET.
+        lag = 2 if series in DAILY_SERIES else 1
         rows = []
         for day, value in values.items():
-            known = _known_from(day, 1)
+            known = _known_from(day, lag)
             rows.append((series, day, value, known, known, None))
         return rows
     first: dict[str, str] = {}

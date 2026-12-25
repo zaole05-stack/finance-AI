@@ -96,9 +96,10 @@ def test_luecke_okt_2025_kein_wert(store):
     assert [o.day for o in obs] == [date(2025, 8, 1), date(2025, 9, 1), date(2025, 11, 1)]
 
 
-def test_tagesreihe_ab_folgetag(store):
-    assert store.last_known("T10Y3M", datetime(2011, 7, 5, 23, tzinfo=ET)).day < date(2011, 7, 5)
-    assert store.last_known("T10Y3M", datetime(2011, 7, 6, 0, tzinfo=ET)).day == date(2011, 7, 5)
+def test_tagesreihe_ab_zweitem_folgetag(store):
+    # Nachtrag A.10: FRED veröffentlicht den Wert von Tag d erst im Laufe von d+1.
+    assert store.last_known("T10Y3M", datetime(2011, 7, 6, 23, tzinfo=ET)).day < date(2011, 7, 5)
+    assert store.last_known("T10Y3M", datetime(2011, 7, 7, 0, tzinfo=ET)).day == date(2011, 7, 5)
 
 
 def test_nichts_bekannt_vor_dem_ersten_wert(store):

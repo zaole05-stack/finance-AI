@@ -234,6 +234,36 @@ steht als Nachtrag in Teil A. Die Schwelle wird dabei nicht neu gewählt.
 | Test „HY-Sprung Nov. 2026“ | Test mit synthetischer `BAA10Y`-Reihe | Lizenz |
 | „Bären ohne Rezession: n = 7, robust“ | `mittel` | Regel in A.5: 5–9 Episoden höchstens `mittel` |
 
+## A.10 Nachtrag vom 2026-12-25: Bekannt-ab der Tagesreihen
+
+**Fehler in A.2.** Für `T10Y3M` und `BAA10Y` steht dort „Beobachtungstag + 1
+Tag, 00:00 ET“. FRED veröffentlicht den Wert für Tag d aber erst im Laufe von
+d+1, ohne Uhrzeit. Mit der alten Regel sähe ein Rückblick zum Einstieg am
+d+1 um 09:30 ET einen Wert, den der Live-Betrieb zu dieser Zeit noch nicht hat.
+Das ist ein kleiner, aber systematischer Unterschied zwischen Backtest und
+Live-Betrieb. An Schwellentagen kann er R2 oder `STRAFFUNG` kippen. Gefunden
+hat ihn die Abschlussprüfung des Branchs `feat/regime-check`.
+
+**Neue Regel.** `T10Y3M` und `BAA10Y` gelten ab **Beobachtungstag + 2 Tage,
+00:00 ET** als bekannt. Begründung: Der Veröffentlichungstag ist d+1. Wie bei
+den Monatsreihen (A.2, „+1 Tag, 00:00 ET“) gilt der Wert am Tag seiner
+Veröffentlichung noch nicht als bekannt.
+
+**Was unverändert bleibt:**
+
+- alle Schwellen, Fenster und Vorrangregeln (A.3, A.4);
+- die Regel für veraltete Werte (A.2): Das Beobachtungsdatum ist weiterhin
+  höchstens 10 Kalendertage alt;
+- die Monatsreihen, `SAHMREALTIME` und die Yahoo-Reihen.
+
+**Kosten.** Der Kontext hängt höchstens einen Handelstag länger hinterher als
+nötig. Eine Schwelle wird dafür nicht neu gewählt.
+
+**Teil B.** Dieser Nachtrag ersetzt die Regel „`date` + 1 Tag“ für
+`DAILY_SERIES` in Aufgabe 1 und den Test `test_tagesreihe_ab_folgetag`.
+Umgesetzt ist er in `data/fred.py` (`_load`), getestet durch
+`test_tagesreihe_ab_zweitem_folgetag`.
+
 ---
 
 # Teil B – Phase 1: Implementierung
