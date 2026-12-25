@@ -141,6 +141,9 @@ def compute_regime(
     iwm_trend = vix = None
     balken = sichtbar(rules.benchmark)
     if len(balken) >= rules.trend_tage:
+        # Heute geladene `adj_close` taugen auch für einen Rückblick: Spätere
+        # Dividenden und Splits skalieren alle Balken bis `at` gleich und kürzen
+        # sich im Quotienten (test_spaetere_dividende_aendert_iwm_trend_nicht).
         schnitt = sum(b.adj_close for b in balken[-rules.trend_tage:]) / rules.trend_tage
         iwm_trend = balken[-1].adj_close / schnitt - 1
         quelle("Yahoo", rules.benchmark, balken[-1].day)
