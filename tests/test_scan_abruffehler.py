@@ -273,7 +273,7 @@ def test_log_line_does_not_call_the_scan_incomplete_when_the_period_moved_on(db)
     conn, run, backups = db
     client = FlakyClient([two_filings()], broken={CBK: timeout()})
 
-    line = betrieb._line(once(conn, run, backups, betrieb.edgar_scan(client)))
+    line = betrieb._line(once(conn, run, backups, betrieb.edgar_scan(client)), run)
 
     assert "· 1 neue Signale ·" in line and "unvollständig" not in line
     assert f"FEHLER Scan: Der Abruf von 1 Meldung ist gescheitert, sie fehlt: {CBK}" in line
