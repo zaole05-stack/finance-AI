@@ -24,7 +24,9 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
    Signale werden nicht doppelt angelegt. Reicht der Feed der SEC nicht so weit
    zurück, füllen die Tagesindizes die Lücke. Fehlt ein Index noch, steht das
    als Fehler im Protokoll, und der nächste Lauf scannt ab dem offenen Tag
-   wieder. Jedes Signal bekommt dabei aus der
+   wieder. Scheitert der Abruf einer einzelnen Meldung, fehlt sie, und das
+   steht mit ihrer Nummer als Fehler im Protokoll. Jedes Signal bekommt dabei
+   aus der
    Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
    oder `unclassified` (Beschluss 15). Die Käufe und Verkäufe jeder gescannten
    Meldung kommen in diese Tabelle (Beschluss 14). Fehlen der Tabelle Werktage,
@@ -110,6 +112,54 @@ class IncompleteScan(Exception):
         super().__init__(reason)
         self.signals = signals
         self.complete_until = complete_until
+
+
+# So viele gescheiterte Meldungen nennt der Fehler im Protokoll mit Nummer. Bei
+# einer Sperre der SEC scheitern alle, und die Zeile soll lesbar bleiben.
+NAMED_FAILURES = 5
+
+
+class _WatchedDownloads:
+    """Reicht Abrufe von Meldungen an den Client weiter und merkt sich die gescheiterten.
+
+    Der Experte überspringt eine Meldung, deren Abruf scheitert, mit einer
+    Warnung, und eine, die es nicht gibt, ganz still. Ohne diese Liste erführe
+    der Lauf nie, dass ihm eine fehlt.
+    """
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self._fetched: set[str] = set()
+        self.failed: dict[str, str] = {}  # Nummer der Meldung -> Grund
+
+    def get(self, url: str) -> str | None:
+        accession = url.rsplit("/", 1)[-1].removesuffix(".txt")
+        try:
+            text = self._client.get(url)
+        except OSError as error:
+            self._missing(accession, str(error))
+            raise
+        if text:
+            self._fetched.add(accession)
+            self.failed.pop(accession, None)
+        else:
+            self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
+        return text
+
+    def _missing(self, accession: str, why: str) -> None:
+        """Steht eine Meldung im Tagesindex und im Feed, zählt der Abruf, der gelingt."""
+        if accession not in self._fetched:
+            self.failed[accession] = why
+
+    def reason(self) -> str:
+        count = len(self.failed)
+        named = [f"{accession} ({why})" for accession, why in self.failed.items()]
+        rest = count - NAMED_FAILURES
+        more = f" und {rest} weitere" if rest > 0 else ""
+        which = "1 Meldung ist gescheitert, sie fehlt" if count == 1 else (
+            f"{count} Meldungen ist gescheitert, sie fehlen"
+        )
+        return f"Der Abruf von {which}: {', '.join(named[:NAMED_FAILURES])}{more}."
 
 
 Clock = Callable[[], datetime]
@@ -386,6 +436,14 @@ def edgar_scan(
     Form-4-Meldung bleibt mit einer Warnung aus. Sonst stünde der Scan-Zeitraum
     für immer.
 
+    Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
+    5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
+    übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
+    Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. Der
+    Zeitraum rückt trotzdem vor. Ihn festzuhalten hieße, in jedem Lauf alles
+    seit dem letzten vollständigen Scan neu zu laden, und jeder neue
+    Abruffehler dabei hielte ihn weiter fest.
+
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
     wiederholt: Ein gespeichertes Signal bekäme den Tag nie mehr.
@@ -400,10 +458,12 @@ def edgar_scan(
     from finance_ai.data import sec_edgar
     from finance_ai.experts.insider import scan_filings
 
-    def check(refs) -> list[Signal]:
-        return scan_filings(client, refs, classify=classify, on_filing=on_filing)
-
     def scan(since: datetime, now: datetime) -> list[Signal]:
+        downloads = _WatchedDownloads(client)
+
+        def check(refs) -> list[Signal]:
+            return scan_filings(downloads, refs, classify=classify, on_filing=on_filing)
+
         feed = sec_edgar.read_form4_feed(client, since)
         signals: list[Signal] = []
         open_gap, done = None, None
@@ -419,13 +479,18 @@ def edgar_scan(
                     ).astimezone(UTC)
                 day += timedelta(days=1)
         signals += check(feed.refs)
+        reasons = []
         if open_gap:
-            raise IncompleteScan(
-                signals,
+            reasons.append(
                 f"Meldungen vor {missing_before:%d.%m.%Y %H:%M} Uhr New York fehlen: Der Feed "
                 f"der SEC reicht nicht bis zum letzten Scan zurück, und {open_gap}. Der "
-                "nächste Lauf versucht es wieder.",
-                complete_until=done,
+                "nächste Lauf versucht es wieder."
+            )
+        if downloads.failed:
+            reasons.append(downloads.reason())
+        if reasons:
+            raise IncompleteScan(
+                signals, " ".join(reasons), complete_until=done if open_gap else now
             )
         return signals
 
