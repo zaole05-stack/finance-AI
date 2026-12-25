@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from finance_ai.core.storage import from_db_time, to_db_time
 from finance_ai.core.testrun import TestRun
+from finance_ai.meldungen import geld
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,17 +91,27 @@ def fortsetzen(conn: sqlite3.Connection, account: str) -> None:
         )
 
 
-def einzahlung_setzen(conn: sqlite3.Connection, account: str, deposit: Decimal) -> None:
-    """Neue Summe der Einzahlungen. Der Höchststand verschiebt sich um denselben Betrag,
-    sonst sähe eine Auszahlung aus wie ein Verlust."""
-    if not (deposit.is_finite() and deposit > 0):
-        raise ValueError("Einzahlung muss größer als 0 sein")
+def einzahlung_setzen(
+    conn: sqlite3.Connection, account: str, deposit: Decimal, wert: Decimal
+) -> None:
+    """Neue Summe der Einzahlungen, nachdem das Geld beim Broker gebucht ist.
+
+    `wert` ist der Kontowert danach. Er wird der neue Höchststand, die
+    Warnstufen beginnen von vorn. Sonst sähe eine Auszahlung aus wie ein Verlust.
+    """
     konto = laden(conn, account)
-    high = max(konto.hoechststand + deposit - konto.deposit, deposit)
+    pruefen(account, deposit, konto.max_loss)
+    if not (wert.is_finite() and wert > 0):
+        raise ValueError(f"Der Broker meldet einen Kontowert von {wert}")
+    if wert <= deposit * (1 - konto.max_loss):
+        raise ValueError(
+            f"Kontowert {geld(wert)}: Bei einer Einzahlung von {geld(deposit)} würde das Konto "
+            "sofort abgeschaltet. Vermutlich ist das Geld noch nicht beim Broker"
+        )
     with conn:
         conn.execute(
-            "UPDATE pilot_konten SET deposit = ?, hoechststand = ? WHERE account = ?",
-            (str(deposit), str(high), account),
+            "UPDATE pilot_konten SET deposit = ?, hoechststand = ?, warnstufe = 0"
+            " WHERE account = ?", (str(deposit), str(wert), account),
         )
 
 

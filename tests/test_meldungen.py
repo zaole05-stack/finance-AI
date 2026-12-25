@@ -82,6 +82,39 @@ def test_message_older_than_three_days_is_not_sent_but_stays_visible(conn):
     assert push.gesendet == [] and len(offene(conn)) == 1
 
 
+def test_halt_and_shutdown_never_expire(conn):
+    for key in ("abweichung:x", "abschaltung:x"):
+        melden(conn, "paper", key, ("push",), "B", "T", NOW)
+    assert zustellen(conn, {"push": Kanal()}, NOW + timedelta(days=9)) == 2
+
+
+def test_push_redirect_is_an_error(service):  # noqa: F811
+    """urllib folgte sonst mit einem GET ohne Inhalt, und die Meldung gälte als zugestellt."""
+    import http.server
+    import threading
+
+    ziel, requests = service()
+
+    class Umleitung(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(302)
+            self.send_header("Location", ziel)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Umleitung)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(KanalFehler, match="HTTP 302"):
+            HttpPostKanal(f"http://127.0.0.1:{server.server_port}/").send("B", "T")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert requests == []
+
+
 # --- Kanäle ---------------------------------------------------------------------------
 
 
@@ -100,17 +133,24 @@ def test_push_error_does_not_name_the_address(service):  # noqa: F811
 
 @pytest.mark.parametrize("port, klasse, starttls", [(587, "SMTP", True), (465, "SMTP_SSL", False)])
 def test_mail_is_always_encrypted(monkeypatch, port, klasse, starttls):
-    schritte = []
+    schritte, geprueft = [], []
 
     class Server:
-        def __init__(self, host, p, timeout, **kw):
+        def __init__(self, host, p, timeout, context=None):
             schritte.append((host, p))
+            self.pruefen(context)
+        def pruefen(self, context):
+            if context is not None:
+                assert context.check_hostname
+                assert context.verify_mode is meldungen.ssl.CERT_REQUIRED
+                geprueft.append(True)
         def __enter__(self):
             return self
         def __exit__(self, *a):
             pass
         def starttls(self, context):
             schritte.append("starttls")
+            self.pruefen(context)
         def login(self, user, password):
             schritte.append("login")
         def send_message(self, message):
@@ -121,6 +161,7 @@ def test_mail_is_always_encrypted(monkeypatch, port, klasse, starttls):
                                   "an@example.org")).send("Zeile1\nZeile2", "Text ä")
     assert schritte == [("smtp.example.org", port), *(["starttls"] if starttls else []), "login",
                         ("Zeile1 Zeile2", "an@example.org", "Text ä")]
+    assert geprueft == [True]
 
 
 def test_mail_error_does_not_leak_the_account(monkeypatch):

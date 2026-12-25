@@ -1,8 +1,8 @@
 """Tägliche Mail zum Pilot-Konto (WEG-ZUM-ECHTEN-GELD.md, Abschnitt 6).
 
 Fällig um 16:30 Uhr New Yorker Zeit, auch an Tagen ohne Handel: Bleibt sie aus,
-stimmt etwas nicht. War der Laptop aus, kommt sie mit dem nächsten Lauf und
-umfasst dann alles seit der letzten Mail.
+stimmt etwas nicht. War der Laptop aus oder der Versand gestört, umfasst die
+nächste alles seit der letzten zugestellten Mail und ersetzt die liegen gebliebenen.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from finance_ai.core.insider_history import NEW_YORK
 from finance_ai.core.models import Side
 from finance_ai.core.storage import from_db_time, get_order, get_signal, to_db_time
 from finance_ai.core.testrun import TestRun
-from finance_ai.meldungen import MAIL, geld, melden, prozent
+from finance_ai.meldungen import MAIL, geld, melden, offene, prozent
 from finance_ai.paper_trading.prices import NoPriceError, PriceSource
 from finance_ai.pilot.hand import KORREKTUR
 from finance_ai.pilot.konto import PilotKonto
@@ -38,15 +38,22 @@ def ablegen(
     tag = lokal.date() if lokal.time() >= FAELLIG else lokal.date() - timedelta(days=1)
     bis = _faellig_am(tag)
     row = conn.execute(
-        "SELECT MAX(key) FROM meldungen WHERE account = ? AND key LIKE ?",
-        (konto.account, PRAEFIX + "%"),
+        "SELECT MAX(key), MAX(CASE WHEN sent_at IS NOT NULL THEN key END)"
+        " FROM meldungen WHERE account = ? AND key LIKE ?", (konto.account, PRAEFIX + "%"),
     ).fetchone()
-    letzte = date.fromisoformat(row[0].removeprefix(PRAEFIX)) if row[0] else None
+    letzte, zugestellt = (k and date.fromisoformat(k.removeprefix(PRAEFIX)) for k in row)
     if bis <= konto.started_at or (letzte and letzte >= tag):
         return False
-    seit = _faellig_am(letzte) if letzte else konto.started_at
+    seit = _faellig_am(zugestellt) if zugestellt else konto.started_at
     betreff, text = _Mail(conn, run, konto, prices, tag, seit, bis).schreiben()
-    return melden(conn, konto.account, f"{PRAEFIX}{tag}", (MAIL,), betreff, text, now)
+    neu = f"{PRAEFIX}{tag}"
+    abgelegt = melden(conn, konto.account, neu, (MAIL,), betreff, text, now)
+    with conn:
+        conn.execute(
+            "DELETE FROM meldungen WHERE account = ? AND key LIKE ? AND key < ?"
+            " AND sent_at IS NULL", (konto.account, PRAEFIX + "%", neu),
+        )
+    return abgelegt
 
 
 def _faellig_am(tag: date) -> datetime:
@@ -119,9 +126,11 @@ class _Mail:
     def _etf(self) -> str:
         etf = self.run.settings.benchmark_ticker
         try:
-            start = self.prices.first_at_or_after(etf, self.konto.started_at)[1]
+            erster, start = self.prices.first_at_or_after(etf, self.konto.started_at)
             jetzt = self.prices.last_at_or_before(etf, self.bis)[1]
         except NoPriceError:
+            erster = None
+        if erster is None or erster > self.bis:
             return f"{etf} seit dem Start: Kurs fehlt"
         return f"{etf} seit dem Start: {prozent(jetzt / start - 1)}"
 
@@ -187,6 +196,11 @@ class _Mail:
             texte += [t for t in row if t]
         anzahl = Counter(teil for text in texte for teil in text.split(" | "))
         zeilen = [f"{n} × {teil}" for teil, n in anzahl.most_common()]
+        zeilen += [
+            f"Nicht zugestellt ({m.kanal}): {m.betreff}"
+            for m in offene(self.conn, self.konto.account)
+            if self.seit < m.created_at < self.bis and not m.key.startswith(PRAEFIX)
+        ]
         for row in self.conn.execute(
             "SELECT o.side, o.ticker, p.ergebnis, p.grund FROM pilot_orders p"
             " JOIN orders o ON o.id = p.order_id"

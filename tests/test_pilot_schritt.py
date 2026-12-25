@@ -280,13 +280,6 @@ def test_first_high_is_the_deposit(w):
     assert w.meldungen()[0].startswith("warnung:10:")
 
 
-def test_new_deposit_moves_the_high_by_the_same_amount(w):
-    w.broker._cash = D(12000)
-    w.schritt()
-    konten.einzahlung_setzen(w.conn, "paper", D(15000))
-    assert (w.konto.deposit, w.konto.hoechststand) == (D(15000), D(17000))
-
-
 # --- Liegen gebliebener Bestand --------------------------------------------------------
 
 
@@ -375,3 +368,147 @@ def test_a_bug_in_one_part_does_not_stop_the_rest(w, monkeypatch):
     assert w.meldungen() == ["regeln:2026-11-24"]
 
 
+
+
+# --- Aus dem Review --------------------------------------------------------------------
+
+
+def test_outdated_buy_is_never_sent_when_a_run_broke_off(w):
+    """Sein Verkauf ist schon abgelegt, der Lauf brach vor dem Kauf ab."""
+    w.kauf("BBB", "10", at=T0 + 8 * HOUR)
+    kauf = w.kauf("AAA", at=T0 + 9 * HOUR)
+    w.verkauf("AAA", at=T0 + 20 * HOUR)
+    w.broker.timeout_next()  # BBB: Ausgang unklar, der Lauf endet hier
+    w.schritt(T0 + DAY)
+    w.schritt(T0 + DAY + HOUR)
+    assert w.ergebnis(kauf) == "entfaellt" and "AAA" not in w.broker.positions()
+
+
+@pytest.mark.parametrize("zuerst", [D(0), D(40)])
+def test_running_order_with_unreadable_status_does_not_halt(w, zuerst):
+    w.broker.fill_next_partially(zuerst)
+    kauf = w.kauf("AAA")
+    w.schritt()
+    w.broker.fill_rest(kauf.id)
+    status = w.broker.order_status
+
+    def kaputt(_):
+        raise BrokerError("429")
+
+    w.broker.order_status = kaputt
+    w.schritt(T0 + HOUR)
+    assert w.konto.halted_at is None
+    w.broker.order_status = status
+    w.schritt(T0 + 2 * HOUR)
+    assert w.konto.halted_at is None and w.journal.expected_positions() == {"AAA": D(100)}
+
+
+def test_running_order_the_broker_forgot_is_closed_after_a_day(w):
+    w.broker.fill_next_partially(D(40))
+    kauf = w.kauf("AAA")
+    w.schritt()
+    del w.broker._orders[kauf.id]
+    w.schritt(T0 + HOUR)
+    assert w.journal.get(kauf.id).status.value == "partially_filled"
+    w.verkauf("AAA", at=T0 + DAY + HOUR)
+    w.schritt(T0 + DAY + HOUR)
+    assert w.broker.positions() == {} and f"order:{kauf.id}" in w.meldungen()
+
+
+def test_position_of_an_ended_test_run_is_reported(w):
+    from finance_ai.core.testrun import end_test_run
+
+    w.kauf("AAA")
+    w.schritt()
+    w.run = end_test_run(w.conn, "pilot", T0 + HOUR)
+    w.schritt(T0 + 2 * HOUR)
+    assert w.meldungen() == ["rest:AAA:2026-11-24"]
+
+
+def test_shutdown_message_names_orders_still_running():
+    w = Welt(max_loss=D("0.005"))
+    w.broker.fill_next_partially(D(0))
+    w.kauf("AAA")
+    w.schritt()
+    w.broker._cash = D(9000)
+    w.schritt(T0 + HOUR)
+    text = w.conn.execute("SELECT text FROM meldungen WHERE key LIKE 'abschaltung%'").fetchone()[0]
+    assert "Kauf AAA" in text and "beim Broker" in text
+
+
+def test_long_error_series_is_still_one_push(w):
+    w.conn.executemany(
+        "INSERT INTO operation_runs (test_run, started_at, finished_at, scan_since, new_signals,"
+        " orders, error) VALUES ('pilot', ?, ?, ?, 0, 0, 'Scan: x')",
+        [((T0 + i * HOUR).isoformat(),) * 3 for i in range(2100)],
+    )
+    for i in range(2100, 2103):
+        w.lauf(T0 + i * HOUR, "Scan: x")
+        w.schritt(T0 + i * HOUR)
+    assert len(w.meldungen()) == 1
+
+
+# Geld bewegt sich erst, dann kommt der Befehl.
+@pytest.mark.parametrize("vorher, wert, summe", [(12000, 12000, 12000), (10000, 8500, 8500)])
+def test_deposit_change_restarts_the_high_at_the_account_value(w, vorher, wert, summe):
+    w.broker._cash = D(vorher)
+    w.schritt()
+    w.broker._cash = D(wert)
+    w.schritt(T0 + HOUR)
+    bisher = len(w.meldungen())
+    konten.einzahlung_setzen(w.conn, "paper", D(summe), w.broker.account_value())
+    assert (w.konto.deposit, w.konto.hoechststand, w.konto.warnstufe) == (D(summe), D(wert), 0)
+    w.schritt(T0 + 2 * HOUR)
+    assert len(w.meldungen()) == bisher
+    w.broker._cash = D(wert) * D("0.89")
+    w.schritt(T0 + 3 * HOUR)
+    assert len(w.meldungen()) == bisher + 1
+
+
+def test_deposit_that_would_shut_down_at_once_is_refused(w):
+    with pytest.raises(ValueError, match="noch nicht"):
+        konten.einzahlung_setzen(w.conn, "paper", D(14000), D(10000))
+    assert w.konto.deposit == D(10000)
+
+
+def test_order_running_longer_than_a_day_is_reported_daily(w):
+    """Sonst wartete ein Verkauf unbemerkt für immer auf sie."""
+    w.broker.fill_next_partially(D(40))
+    kauf = w.kauf("AAA")
+    w.schritt()
+    w.schritt(T0 + HOUR)
+    assert w.meldungen() == []
+    for stunden in (25, 26):
+        w.schritt(T0 + stunden * HOUR)
+    assert w.meldungen() == [f"laeuft:{kauf.id}:2026-11-25"]
+
+
+def test_forgotten_order_with_a_wrong_position_halts_and_can_be_adopted(w):
+    from finance_ai.pilot import hand
+
+    w.broker.fill_next_partially(D(40))
+    kauf = w.kauf("AAA")
+    w.schritt()
+    w.broker._positions["AAA"] = D(70)
+    del w.broker._orders[kauf.id]
+    w.schritt(T0 + HOUR)
+    assert w.konto.halted_at is None
+    w.schritt(T0 + 25 * HOUR)
+    assert w.konto.halted_at
+    hand.bestand_uebernehmen(w.conn, w.broker, w.konto, T0 + 26 * HOUR)
+    w.schritt(T0 + 27 * HOUR)
+    assert w.konto.halted_at is None and w.journal.expected_positions() == {"AAA": D(70)}
+
+
+def test_order_already_sent_by_a_parallel_run_stops_this_one(w, monkeypatch):
+    import sqlite3
+
+    from finance_ai.broker.journal import OrderJournal
+
+    def doppelt(*a):
+        raise sqlite3.IntegrityError("UNIQUE")
+
+    w.kauf("AAA")
+    monkeypatch.setattr(OrderJournal, "send", doppelt)
+    ergebnis = w.schritt()
+    assert ergebnis.gesendet == 0 and "in einem anderen Lauf" in ergebnis.hinweise[0]

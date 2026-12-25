@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import sys
 from datetime import datetime
 
 from finance_ai.core.testrun import TestRun
@@ -39,7 +40,10 @@ def nach_dem_lauf(
         except Exception as error:  # noqa: BLE001
             logger.exception("Pilot: %s gescheitert", teil.__name__)
             zeile += f" · FEHLER {type(error).__name__}: {error}"
-    return zeile
+    # Texte vom Broker können Zeichen enthalten, an denen `print` in eine Datei
+    # scheitert. Dann bliebe das Lebenszeichen aus.
+    encoding = sys.stdout.encoding or "utf-8"
+    return zeile.encode(encoding, "replace").decode(encoding)
 
 
 def _handeln(conn, run, konto: PilotKonto, prices, now) -> str:

@@ -35,8 +35,10 @@ def notverkauf(
         raise NichtMoeglich("Die Börse ist geschlossen")
     journal = OrderJournal(conn, broker, konto.account)
     journal.sync(now)
-    if any(e.ticker == ticker and not e.status.is_final for e in journal.entries()):
-        raise NichtMoeglich(f"Für {ticker} läuft noch eine Order")
+    # Ein laufender Kauf hält den Notverkauf nicht auf. Füllt er sich danach
+    # weiter, liegt wieder Bestand da, den der Verkauf der Simulation abbaut.
+    if any(e.ticker == ticker and e.side is Side.SELL for e in journal.running()):
+        raise NichtMoeglich(f"Für {ticker} läuft noch ein Verkauf")
     stueck = broker.positions().get(ticker, ZERO)
     if stueck <= 0:
         raise NichtMoeglich(f"{ticker}: kein Bestand beim Broker")
@@ -50,15 +52,19 @@ def notverkauf(
 def bestand_uebernehmen(
     conn: sqlite3.Connection, broker: Broker, konto: PilotKonto, now: datetime
 ) -> list[str]:
-    """Trägt den Bestand des Brokers als Korrektur ins Journal ein.
+    """Trägt den Bestand des Brokers als Korrektur ins Journal ein und hebt den Halt auf.
 
     Für alles, was das Journal nicht kennen kann: Splits, Trades von Hand in der
     App des Brokers. Vorher klären, woher die Abweichung kommt.
     """
     journal = OrderJournal(conn, broker, konto.account)
     journal.sync(now)
-    if journal.unresolved():
-        raise NichtMoeglich("Der Ausgang mindestens einer Order ist noch unklar")
+    for entry in journal.forgotten(now):
+        journal.close_forgotten(entry, now)
+    laufend = sorted({e.ticker for e in journal.running()})
+    if laufend:
+        # Ihre spätere Ausführung käme zur Korrektur noch dazu.
+        raise NichtMoeglich(f"Es läuft noch eine Order für {', '.join(laufend)}")
     erwartet, echt = journal.expected_positions(), broker.positions()
     zeilen = []
     with conn:
@@ -75,5 +81,9 @@ def bestand_uebernehmen(
                  OrderStatus.FILLED.value, stueck, "Bestand vom Broker übernommen",
                  to_db_time(now), to_db_time(now)),
             )
-            zeilen.append(f"{ticker}: {soll} → {ist} Stück")
+            zeilen.append(f"{ticker}: {soll} -> {ist} Stück")
+        conn.execute(
+            "UPDATE pilot_konten SET halted_at = NULL, halt_reason = NULL WHERE account = ?",
+            (konto.account,),
+        )
     return zeilen

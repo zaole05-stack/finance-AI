@@ -62,11 +62,19 @@ def test_emergency_sell_refuses_with_a_reason(w, at, ticker, grund):
 
 
 def test_emergency_sell_waits_for_an_open_order(w):
-    w.broker.fill_next_partially(D(10))
     w.kauf("AAA")
     w.schritt()
-    with pytest.raises(NichtMoeglich, match="läuft noch eine Order"):
+    w.broker.fill_next_partially(D(10))
+    hand.notverkauf(w.conn, w.broker, w.konto, "AAA", T0 + HOUR)
+    with pytest.raises(NichtMoeglich, match="läuft noch ein Verkauf"):
         hand.notverkauf(w.conn, w.broker, w.konto, "AAA", T0 + HOUR)
+
+
+def test_emergency_sell_is_not_blocked_by_a_running_buy(w):
+    w.broker.fill_next_partially(D(40))
+    w.kauf("AAA")
+    w.schritt()
+    assert hand.notverkauf(w.conn, w.broker, w.konto, "AAA", T0 + HOUR).filled_quantity == 40
 
 
 # --- Bestand übernehmen ----------------------------------------------------------------
@@ -86,11 +94,16 @@ def test_adopting_the_broker_positions_ends_a_difference(w):
     assert w.journal.expected_positions() == {"AAA": D(200), "CCC": D(5)}
 
 
-def test_adopting_is_refused_while_an_outcome_is_unknown(w):
-    w.broker.drop_next()
+@pytest.mark.parametrize("stoerung", ["drop_next", "teilweise"])
+def test_adopting_is_refused_while_an_order_is_running(w, stoerung):
+    """Sonst zählte die Korrektur Stücke, die später noch als Ausführung kommen."""
+    if stoerung == "teilweise":
+        w.broker.fill_next_partially(D(40))
+    else:
+        w.broker.drop_next()
     w.kauf("AAA")
     w.schritt()
-    with pytest.raises(NichtMoeglich, match="unklar"):
+    with pytest.raises(NichtMoeglich, match="läuft noch"):
         hand.bestand_uebernehmen(w.conn, w.broker, w.konto, T0 + HOUR / 6)
 
 
@@ -118,13 +131,20 @@ def test_create_account_with_its_own_short_test_run(tmp_path, capsys):
     conn.close()
     with pytest.raises(SystemExit, match="gibt es schon"):
         befehl(path, *ANLEGEN)
+    andere = ["p2" if a == "p1" else "paper " if a == "paper" else a for a in ANLEGEN]
+    with pytest.raises(SystemExit, match="gibt es schon"):
+        befehl(path, *andere)
+    conn = storage.connect(path)
+    assert get_test_run(conn, "p2") is None
+    conn.close()
 
 
 @pytest.mark.parametrize("extra", [["--haltedauer-tage", "2"], ["--abschaltgrenze", "0.3"]])
-def test_real_money_account_refuses_test_shortcuts(tmp_path, extra):
+@pytest.mark.parametrize("konto", ["live", "echt"])
+def test_only_paper_accounts_take_test_shortcuts(tmp_path, extra, konto):
     path = tmp_path / "neu.sqlite"
-    args = ["live" if a == "paper" else a for a in ANLEGEN]
-    with pytest.raises(SystemExit, match="live"):
+    args = [konto if a == "paper" else a for a in ANLEGEN]
+    with pytest.raises(SystemExit, match="mit paper beginnt"):
         befehl(path, *args, *extra)
     conn = storage.connect(path)
     assert get_test_run(conn, "p1") is None
@@ -165,7 +185,7 @@ def test_emergency_sell_command_needs_confirmation_and_adapter(w, tmp_path, monk
     assert w.broker.positions() == {}
 
 
-def test_continue_release_and_deposit_commands(tmp_path, monkeypatch):
+def test_continue_release_and_deposit_commands(tmp_path, monkeypatch, capsys):
     path = tmp_path / "db.sqlite"
     w = Welt(path, max_loss=D("0.005"))
     w.broker._cash = D(9000)
@@ -173,14 +193,22 @@ def test_continue_release_and_deposit_commands(tmp_path, monkeypatch):
     w.schritt()
     assert w.konto.halted_at and shutdown_state(w.conn, "paper")
     monkeypatch.setattr(cli, "broker_fuer", lambda konto: w.broker)
-    assert befehl(path, "fortsetzen", "--konto", "paper", "--bestand-uebernehmen") == 0
+    uebernehmen = ["fortsetzen", "--konto", "paper", "--bestand-uebernehmen"]
+    with pytest.raises(SystemExit, match="bestaetigen"):
+        befehl(path, *uebernehmen)
+    assert befehl(path, *uebernehmen, "--bestaetigen") == 0
+    out = capsys.readouterr().out
+    assert "CCC: 0 -> 5 Stück" in out and "noch abgeschaltet" in out
     assert w.konto.halted_at is None and w.journal.expected_positions() == {"CCC": D(5)}
     with pytest.raises(SystemExit, match="bestaetigen"):
         befehl(path, "freigeben", "--konto", "paper")
     assert befehl(path, "freigeben", "--konto", "paper", "--bestaetigen") == 0
     assert shutdown_state(w.conn, "paper") is None
-    assert befehl(path, "einzahlung", "--konto", "paper", "--summe", "12000") == 0
-    assert w.konto.deposit == 12000
+    w.broker._cash = D(12000)
+    with pytest.raises(SystemExit, match="bestaetigen"):
+        befehl(path, "einzahlung", "--konto", "paper", "--summe", "12000")
+    assert befehl(path, "einzahlung", "--konto", "paper", "--summe", "12000", "--bestaetigen") == 0
+    assert (w.konto.deposit, w.konto.hoechststand) == (D(12000), w.broker.account_value())
     w.conn.close()
 
 
@@ -239,6 +267,62 @@ def test_hourly_run_calls_the_pilot_before_the_heartbeat(w, tmp_path, monkeypatc
     monkeypatch.setattr(lauf, "broker_fuer",
                         lambda konto: reihenfolge.append("pilot") or FakeBroker(D(1), {}))
     monkeypatch.setattr(betrieb, "_heartbeat", lambda: reihenfolge.append("lebenszeichen"))
-    assert betrieb.main(["--db", str(tmp_path / "test.sqlite"), "lauf", "--testlauf", "pilot"]) == 0
+    args = ["--db", str(tmp_path / "test.sqlite"), "lauf", "--testlauf", "pilot"]
+    assert betrieb.main(args, clock=lambda: T0) == 0
     assert reihenfolge == ["pilot", "lebenszeichen"]
     assert "Pilot paper" in capsys.readouterr().out
+
+
+def test_status_shows_why_a_channel_does_not_work(w, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FINANCE_AI_PUSH_URL", "http://unsicher.example")
+    befehl(tmp_path / "test.sqlite", "status", "--konto", "paper")
+    assert "FINANCE_AI_PUSH_URL" in capsys.readouterr().out
+
+
+def test_message_probe_needs_both_channels(monkeypatch, capsys):
+    mail, push = Kanal(), Kanal(kaputt=True)
+    monkeypatch.setattr(cli, "kanaele_aus_env", lambda: ({"mail": mail}, []))
+    assert cli.main(["meldung-testen"]) == 1
+    monkeypatch.setattr(cli, "kanaele_aus_env", lambda: ({"mail": mail, "push": push}, []))
+    assert cli.main(["meldung-testen"]) == 1
+    push.kaputt = False
+    assert cli.main(["meldung-testen"]) == 0
+    assert len(mail.gesendet) == 3 and "push: gesendet" in capsys.readouterr().out
+
+
+def test_odd_characters_do_not_break_a_redirected_output(w, tmp_path, monkeypatch):
+    """Umgeleitet schreibt Windows cp1252, die Texte vom Broker können alles enthalten."""
+    import io
+    import sys
+
+    ausgabe = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", ausgabe)
+    konten.anhalten(w.conn, "paper", "Grund \u2192 \u4e2d", T0)
+    assert befehl(tmp_path / "test.sqlite", "status", "--konto", "paper") == 0
+
+
+def test_odd_characters_do_not_stop_the_hourly_run(w, monkeypatch):
+    import io
+    import sys
+
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    monkeypatch.setattr(lauf, "pilot_step", lambda *a: _wirf("\u2192"))
+    print(lauf.nach_dem_lauf(w.conn, w.run, w.prices, T0), flush=True)
+
+
+def _wirf(text):
+    raise RuntimeError(text)
+
+
+def test_status_lists_undelivered_messages_with_the_reason(w, tmp_path, capsys):
+    from finance_ai.meldungen import KanalFehler, melden, zustellen
+
+    class Aus:
+        def send(self, betreff, text):
+            raise KanalFehler("HTTP 500")
+
+    melden(w.conn, "paper", "k1", ("push",), "Betreff eins", "T", T0)
+    zustellen(w.conn, {"push": Aus()}, T0)
+    befehl(tmp_path / "test.sqlite", "status", "--konto", "paper", at=T0 + 4 * DAY)
+    out = capsys.readouterr().out
+    assert "Betreff eins" in out and "HTTP 500" in out and "zu alt" in out

@@ -28,6 +28,11 @@ def mail(w, at):
     ).fetchone())
 
 
+def zugestellt(w):
+    w.conn.execute("UPDATE meldungen SET sent_at = created_at")
+    w.conn.commit()
+
+
 def test_mail_is_due_once_after_half_past_four(w):
     assert mail(w, T0 + 6 * HOUR) is None  # 16:00 New York
     assert mail(w, T0 + 6 * HOUR + timedelta(minutes=30)) is not None
@@ -48,6 +53,7 @@ def test_day_without_trading_says_so(w):
 def test_mail_shows_value_changes_and_distances(w):
     w.schritt()
     mail(w, ABEND)
+    zugestellt(w)
     w.broker._cash = D(12000)
     w.schritt(T0 + DAY)
     w.broker._cash = D(11000)
@@ -71,6 +77,7 @@ def test_mail_lists_trades_with_signal_and_link(w):
     assert "Kauf AAA: 100 von 100 Stück zu 10,00 (filled)" in text
     assert "AAA Kauf 1" in text and "https://www.sec.gov/AAA/insider/1" in text
     # Am nächsten Tag steht der Kauf nicht noch einmal da, die Position aber schon.
+    zugestellt(w)
     text = mail(w, ABEND + DAY)[1]
     assert "Kauf AAA:" not in text
     assert "AAA: 100 Stück, Einstieg 10,00, jetzt 10,00 (+0,0 %), Haltedauer bis 26.11.2026" in text
@@ -117,3 +124,53 @@ def test_missing_prices_do_not_stop_the_mail(w):
     w.prices = StaticPriceSource({})
     text = mail(w, ABEND)[1]
     assert "IWM seit dem Start: Kurs fehlt" in text and "jetzt: Kurs fehlt" in text
+
+
+# --- Aus dem Review --------------------------------------------------------------------
+
+
+class Kanal:
+    def send(self, betreff, text):
+        pass
+
+
+def test_mail_repeats_what_was_never_delivered(w):
+    from finance_ai.meldungen import zustellen
+
+    w.kauf("AAA")
+    w.schritt()
+    for i in range(5):  # Mail fünf Tage gestört
+        text = mail(w, ABEND + i * DAY)[1]
+        assert "Kauf AAA:" in text
+    anzahl = "SELECT COUNT(*) FROM meldungen WHERE key LIKE 'tagesmail%'"
+    assert w.conn.execute(anzahl).fetchone()[0] == 1  # die neue ersetzt die alten
+    assert zustellen(w.conn, {"mail": Kanal()}, ABEND + 4 * DAY) == 1
+    assert "Kauf AAA:" not in mail(w, ABEND + 5 * DAY)[1]
+
+
+def test_mail_names_undelivered_pushes(w):
+    w.broker.reject_next("nein")
+    w.kauf("AAA")
+    w.schritt()
+    assert "Nicht zugestellt (push): Kauf AAA gescheitert" in mail(w, ABEND)[1]
+
+
+def test_etf_and_position_change_have_the_right_sign(w):
+    from finance_ai.paper_trading.prices import StaticPriceSource
+
+    w.kauf("AAA")
+    w.schritt()
+    w.prices = StaticPriceSource({
+        "IWM": [(T0, D(200)), (T0 + 5 * HOUR, D(220))],
+        "AAA": [(T0, D(10)), (T0 + 5 * HOUR, D(8))],
+    })
+    text = mail(w, ABEND)[1]
+    assert "IWM seit dem Start: +10,0 %" in text and "jetzt 8,00 (-20,0 %)" in text
+
+
+def test_etf_without_a_price_since_the_start(w):
+    """Der erste Kurs liegt nach dem Stichtag: Der Vergleich liefe rückwärts."""
+    from finance_ai.paper_trading.prices import StaticPriceSource
+
+    w.prices = StaticPriceSource({"IWM": [(T0 - DAY, D(200)), (T0 + 2 * DAY, D(220))]})
+    assert "IWM seit dem Start: Kurs fehlt" in mail(w, ABEND)[1]

@@ -19,13 +19,13 @@ from finance_ai.core import storage
 from finance_ai.core.settings import load_settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
 from finance_ai.decision.regelwerk import code_rules
-from finance_ai.meldungen import MAIL, PUSH, geld, kanaele_aus_env, offene
+from finance_ai.meldungen import MAIL, PUSH, geld, kanaele_aus_env, offene, zu_alt
 from finance_ai.pilot import hand
 from finance_ai.pilot import konto as konten
 from finance_ai.pilot.adapter import broker_fuer
 from finance_ai.pilot.konto import PilotKonto
 
-ECHTGELD = "live"
+SPIELGELD = "paper"  # Anfang des Namens. Nur diese Konten dürfen abkürzen.
 GRENZE = Decimal("0.25")
 
 
@@ -46,7 +46,7 @@ def _parser() -> argparse.ArgumentParser:
 
     def befehl(name: str, hilfe: str) -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=hilfe)
-        p.add_argument("--konto", required=True, help="z. B. paper")
+        p.add_argument("--konto", required=True, type=str.strip, help="z. B. paper")
         return p
 
     neu = befehl("konto-anlegen", "Konto und eigenen Testlauf anlegen")
@@ -65,10 +65,12 @@ def _parser() -> argparse.ArgumentParser:
     weiter = befehl("fortsetzen", "Nach einer geklärten Abweichung wieder senden")
     weiter.add_argument("--bestand-uebernehmen", action="store_true",
                         help="Bestand des Brokers ins Journal eintragen (Split, Trade von Hand)")
+    weiter.add_argument("--bestaetigen", action="store_true")
     frei = befehl("freigeben", "Abschaltung aufheben")
     frei.add_argument("--bestaetigen", action="store_true")
-    einzahlung = befehl("einzahlung", "Summe aller Einzahlungen neu setzen")
+    einzahlung = befehl("einzahlung", "Summe aller Einzahlungen neu setzen, nach der Buchung")
     einzahlung.add_argument("--summe", required=True, type=_zahl)
+    einzahlung.add_argument("--bestaetigen", action="store_true")
     sub.add_parser("meldung-testen", help="Probe an Mail und Push senden")
     return parser
 
@@ -77,6 +79,10 @@ def main(
     argv: Sequence[str] | None = None, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 ) -> int:
     args = _parser().parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        # Umgeleitet schreibt Windows cp1252. Ein Zeichen, das dort fehlt, darf
+        # keinen Befehl abbrechen, der schon etwas geändert hat.
+        sys.stdout.reconfigure(errors="replace")
 
     import finance_ai.config  # noqa: F401  lädt die .env
 
@@ -113,10 +119,11 @@ def _anlegen(conn: sqlite3.Connection, args, now: datetime) -> int:
         if args.haltedauer_tage < 1:
             raise SystemExit("Haltedauer muss mindestens 1 Tag sein")
         rules = replace(rules, holding_period=timedelta(days=args.haltedauer_tage))
-    if args.konto.strip().lower() == ECHTGELD and (
+    if not args.konto.lower().startswith(SPIELGELD) and (
         rules.holding_period != settings.rules.holding_period or args.abschaltgrenze != GRENZE
     ):
-        raise SystemExit("Das Konto live handelt nur mit der vollen Haltedauer und 25 % Grenze")
+        raise SystemExit("Kurze Haltedauer und andere Abschaltgrenze gibt es nur für Konten, "
+                         "deren Name mit paper beginnt")
     run = create_test_run(
         conn, args.testlauf, args.name, args.owner, now, replace(settings, rules=rules),
         default_portfolios([EXPERT]), code_rules=code_rules(),
@@ -133,8 +140,8 @@ def _anlegen(conn: sqlite3.Connection, args, now: datetime) -> int:
 def _status(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) -> int:
     aus = shutdown_state(conn, konto.account)
     journal = OrderJournal(conn, None, konto.account)
-    kanaele, _ = kanaele_aus_env()
-    wartend = len(offene(conn, konto.account))
+    kanaele, hinweise = kanaele_aus_env()
+    wartend = offene(conn, konto.account)
     lauf = conn.execute(
         "SELECT * FROM pilot_laeufe WHERE account = ? ORDER BY at DESC LIMIT 1", (konto.account,)
     ).fetchone()
@@ -156,7 +163,12 @@ def _status(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) ->
     print("Adapter: vorhanden" if broker_fuer(konto) else f"Kein Adapter für {konto.adapter!r}")
     for name, kanal in (("Mail", MAIL), ("Push", PUSH)):
         print(f"{name}: {'eingerichtet' if kanal in kanaele else 'nicht eingerichtet'}")
-    print(f"{wartend} {'Meldung' if wartend == 1 else 'Meldungen'} nicht zugestellt")
+    for hinweis in hinweise:
+        print(hinweis)
+    print(f"{len(wartend)} {'Meldung' if len(wartend) == 1 else 'Meldungen'} nicht zugestellt")
+    for m in wartend:
+        grund = "zu alt, wird nicht mehr gesendet" if zu_alt(m, now) else "wartet"
+        print(f"  {m.kanal}: {m.betreff} ({grund}{f', {m.last_error}' if m.last_error else ''})")
     print(f"Börse {'offen' if boerse_offen(now) else 'geschlossen'}, "
           f"Handelskalender bis {kalender_bis():%d.%m.%Y}")
     return 0
@@ -182,10 +194,18 @@ def _notverkauf(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime
 
 def _fortsetzen(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) -> int:
     if args.bestand_uebernehmen:
-        for zeile in hand.bestand_uebernehmen(conn, _broker(konto), konto, now):
+        broker = _broker(konto)
+        if not args.bestaetigen:
+            raise SystemExit(f"Trägt den Bestand des Brokers ins Journal ein "
+                             f"({konto.halt_reason or 'kein Halt'}). "
+                             "Zum Ausführen --bestaetigen anhängen.")
+        for zeile in hand.bestand_uebernehmen(conn, broker, konto, now):
             print(zeile)
-    konten.fortsetzen(conn, konto.account)
-    print("Handel fortgesetzt. Weicht der Bestand noch ab, hält der nächste Lauf wieder an.")
+    else:
+        konten.fortsetzen(conn, konto.account)
+    print("Halt aufgehoben. Weicht der Bestand noch ab, hält der nächste Lauf wieder an.")
+    if shutdown_state(conn, konto.account):
+        print("Das Konto ist noch abgeschaltet und sendet nichts (`freigeben`).")
     return 0
 
 
@@ -199,7 +219,14 @@ def _freigeben(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime)
 
 
 def _einzahlung(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) -> int:
-    konten.einzahlung_setzen(conn, konto.account, args.summe)
+    wert = _broker(konto).account_value()
+    if not args.bestaetigen:
+        raise SystemExit(
+            f"Setzt die Einzahlung von {geld(konto.deposit)} auf {geld(args.summe)} und den "
+            f"Höchststand von {geld(konto.hoechststand)} auf den Kontowert {geld(wert)}. Erst "
+            "ausführen, wenn das Geld gebucht ist. Dann --bestaetigen anhängen."
+        )
+    konten.einzahlung_setzen(conn, konto.account, args.summe, wert)
     neu = konten.laden(conn, konto.account)
     print(f"Einzahlung {geld(neu.deposit)}, Höchststand {geld(neu.hoechststand)}")
     return 0

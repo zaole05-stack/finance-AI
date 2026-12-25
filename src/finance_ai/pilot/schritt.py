@@ -23,7 +23,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -33,7 +33,7 @@ from finance_ai.broker import Broker
 from finance_ai.broker.abgleich import reconcile_journal
 from finance_ai.broker.abschaltung import check_shutdown, shutdown_state
 from finance_ai.broker.api import ZERO, OrderStatus
-from finance_ai.broker.journal import OrderJournal
+from finance_ai.broker.journal import JournalEntry, OrderJournal
 from finance_ai.core.insider_history import NEW_YORK
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side
 from finance_ai.core.storage import list_orders, to_db_time
@@ -47,8 +47,8 @@ from finance_ai.pilot.konto import PilotKonto
 WARNSTUFEN = (20, 10)  # Prozent unter dem Höchststand, höchste zuerst
 FEHLER_IN_FOLGE = 3
 GESCHEITERT = frozenset({OrderStatus.REJECTED, OrderStatus.LOST, OrderStatus.CANCELLED})
-# So viele Läufe zurück wird eine Fehlerserie verfolgt (gut 80 Tage).
-MAX_LAEUFE = 2000
+# Eine Order läuft höchstens bis zum Schluss der Sitzung. Danach stimmt etwas nicht.
+LAEUFT_ZU_LANGE = timedelta(days=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +135,8 @@ class _Schritt:
             f"Konto {k.account} abgeschaltet",
             f"Kontowert {geld(state.account_value)}, Einzahlung {geld(state.deposit)}. "
             "Es gehen keine Orders mehr hinaus, auch keine Verkäufe. Offene Positionen bleiben "
-            "bestehen. Wie es weitergeht, entscheidest du (docs/PILOT.md).",
+            "bestehen. Wie es weitergeht, entscheidest du (docs/PILOT.md)."
+            + self._noch_unterwegs(),
         )
         self.hinweise.append("Konto abgeschaltet")
         return True
@@ -160,15 +161,23 @@ class _Schritt:
     # --- Abgleich -----------------------------------------------------------------------
 
     def _abgleichen(self) -> bool:
-        """True, wenn die Bestände stimmen und keine Order unklar ist."""
+        """True, wenn die Bestände stimmen und keine Order unklar ist.
+
+        Eine laufende Order kann jederzeit weiter ausgeführt werden. Ein
+        Unterschied bei ihrer Aktie hält das Konto deshalb nicht an.
+        """
         ergebnis = reconcile_journal(self.journal, self.now)
         if ergebnis.differences:
             # Eine Order kann zwischen den beiden Abfragen ausgeführt worden sein.
             ergebnis = reconcile_journal(self.journal, self.now)
         self.abgleich = ergebnis.describe()
+        vergessen = self.journal.forgotten(self.now)
         if ergebnis.ok:
+            for entry in vergessen:
+                self.journal.close_forgotten(entry, self.now)
             return True
-        unklar = {e.ticker for e in self.journal.unresolved()}
+        ids = {e.client_order_id for e in vergessen}
+        unklar = {e.ticker for e in self.journal.running() if e.client_order_id not in ids}
         if any(d.ticker not in unklar for d in ergebnis.differences):
             konten.anhalten(self.conn, self.konto.account, self.abgleich, self.now)
         self.hinweise.append(self.abgleich)
@@ -223,10 +232,12 @@ class _Schritt:
         if not boerse_offen(self.now):
             return
         offen = self._offene()
-        verkaeufe = [o for o in offen if o.side is Side.SELL]
-        for order in verkaeufe:
-            if not self._verkaufen(order):
+        for order in offen:
+            if order.side is Side.SELL and not self._verkaufen(order):
                 return
+        # Alle Verkäufe, auch erledigte: Ein früherer Lauf kann den Verkauf schon
+        # abgelegt haben und dann abgebrochen sein.
+        verkaeufe = [o for o in self._orders() if o.side is Side.SELL]
         for order in offen:
             if order.side is not Side.BUY:
                 continue
@@ -255,8 +266,7 @@ class _Schritt:
 
     def _kaufhindernis(self, order: Order) -> str | None:
         bestand = self.journal.expected_positions()
-        kaeufe = [e for e in self.journal.entries()
-                  if e.side is Side.BUY and not e.status.is_final]
+        kaeufe = [e for e in self.journal.running() if e.side is Side.BUY]
         belegt = bestand.keys() | {e.ticker for e in kaeufe}
         if order.ticker in belegt:
             return "schon im Bestand"
@@ -278,7 +288,7 @@ class _Schritt:
         return self.prices.last_at_or_before(ticker, self.now)[1]
 
     def _laufende(self, ticker: str) -> bool:
-        return any(e.ticker == ticker and not e.status.is_final for e in self.journal.entries())
+        return any(e.ticker == ticker for e in self.journal.running())
 
     def _abschicken(self, order: Order) -> bool:
         try:
@@ -298,32 +308,51 @@ class _Schritt:
     def _gescheiterte_orders(self) -> None:
         for e in self.journal.entries():
             if e.status in GESCHEITERT:
-                art = "Kauf" if e.side is Side.BUY else "Verkauf"
                 self._melden(
                     f"order:{e.client_order_id}", (PUSH,),
-                    f"{art} {e.ticker} gescheitert ({e.status.value})",
+                    f"{_art(e)} {e.ticker} gescheitert ({e.status.value})",
                     f"{e.quantity} Stück, ausgeführt {e.filled_quantity}. {e.reason}".strip(),
+                )
+            elif not e.status.is_final and self.now - e.created_at > LAEUFT_ZU_LANGE:
+                self._melden(
+                    f"laeuft:{e.client_order_id}:{self.tag}", (PUSH,),
+                    f"{_art(e)} {e.ticker} läuft seit über einem Tag ({e.status.value})",
+                    f"{e.quantity} Stück, ausgeführt {e.filled_quantity}. Beim Broker nachsehen. "
+                    "Solange sie läuft, wartet jeder Verkauf dieser Aktie.",
                 )
         aktuell = konten.laden(self.conn, self.konto.account)
         if aktuell.halted_at is not None:
             self._melden(
                 f"abweichung:{to_db_time(aktuell.halted_at)}", (PUSH,),
                 f"Konto {aktuell.account} angehalten: Bestand weicht ab",
-                f"{aktuell.halt_reason}. Bis zum Befehl `fortsetzen` geht keine Order hinaus.",
+                f"{aktuell.halt_reason}. Bis zum Befehl `fortsetzen` geht keine Order hinaus."
+                + self._noch_unterwegs(),
             )
 
+    def _noch_unterwegs(self) -> str:
+        """Halt und Abschaltung stoppen nur neue Orders, nicht die beim Broker."""
+        laufend = [f"{_art(e)} {e.ticker}, {e.quantity - e.filled_quantity} Stück"
+                   for e in self.journal.running()]
+        if not laufend:
+            return ""
+        return f" Noch beim Broker, bei Bedarf dort stornieren: {'; '.join(laufend)}."
+
     def _liegen_geblieben(self) -> None:
-        """Bestand beim Broker, den die Simulation schon verkauft hat."""
+        """Bestand beim Broker, für den kein Verkauf mehr kommt."""
         simuliert = holdings_from_orders(self._orders())
         wartend = {o.ticker for o in self._offene()}
+        if self.run.is_ended:
+            simuliert, grund = {}, "der Testlauf ist beendet"
+        else:
+            grund = "die Simulation hält die Aktie nicht mehr"
         for ticker, stueck in self.journal.expected_positions().items():
             if stueck > 0 and not (
                 ticker in simuliert or ticker in wartend or self._laufende(ticker)
             ):
                 self._melden(
                     f"rest:{ticker}:{self.tag}", (PUSH,), f"Notverkauf nötig: {ticker}",
-                    f"{stueck} Stück liegen noch beim Broker, der Verkauf ist gescheitert. "
-                    "Das System versucht es nicht noch einmal.",
+                    f"{stueck} Stück liegen noch beim Broker, {grund}. "
+                    "Von allein verkauft das System sie nicht.",
                 )
 
     def _protokollieren(self) -> None:
@@ -340,31 +369,35 @@ class _Schritt:
             )
 
     def _fehlerserien(self) -> None:
-        laeufe = [(to_db_time(r.started_at), r.error or "")
-                  for r in list_operation_runs(self.conn, self.run.id, MAX_LAEUFE)]
         for name in ("Scan", "Kurse"):
-            self._serie(name, [
-                (at, any(teil.startswith(f"{name}:") for teil in text.split(" | ")), text)
-                for at, text in laeufe
-            ])
-        self._serie("Broker", [
-            (row["at"], row["fehler"] is not None, row["fehler"])
-            for row in self.conn.execute(
-                "SELECT at, fehler FROM pilot_laeufe WHERE account = ? ORDER BY at DESC LIMIT ?",
-                (self.konto.account, MAX_LAEUFE),
+            self._serie(
+                name, "SELECT started_at AS at, error AS text,"
+                " ' | ' || COALESCE(error, '') LIKE ? AS kaputt FROM operation_runs"
+                " WHERE test_run = ?", (f"% | {name}:%", self.run.id),
             )
-        ])
-        if laeufe and "Regeln im Code geändert" in laeufe[0][1]:
-            self._melden(f"regeln:{self.tag}", (PUSH,), "Regeln im Code geändert",
-                         f"Der Testlauf {self.run.id} entscheidet nichts mehr. {laeufe[0][1]}")
+        self._serie(
+            "Broker", "SELECT at, fehler AS text, fehler IS NOT NULL AS kaputt FROM pilot_laeufe"
+            " WHERE account = ?", (self.konto.account,),
+        )
+        for letzter in list_operation_runs(self.conn, self.run.id, 1):
+            if "Regeln im Code geändert" in (letzter.error or ""):
+                self._melden(f"regeln:{self.tag}", (PUSH,), "Regeln im Code geändert",
+                             f"Der Testlauf {self.run.id} entscheidet nichts mehr. {letzter.error}")
 
-    def _serie(self, name: str, laeufe: list[tuple[str, bool, str]]) -> None:
-        """Meldet eine Fehlerserie einmal. `laeufe`: (Zeit, gescheitert, Text), neueste zuerst."""
-        erster, anzahl = None, 0
-        for at, gescheitert, _ in laeufe:
-            if not gescheitert:
-                break
-            erster, anzahl = at, anzahl + 1
-        if anzahl >= FEHLER_IN_FOLGE:
-            self._melden(f"folge:{name}:{erster}", (PUSH,),
-                         f"{name}: {anzahl} Läufe in Folge gescheitert", laeufe[0][2])
+    def _serie(self, name: str, laeufe: str, werte: tuple[str, ...]) -> None:
+        """Meldet einmal, was seit dem letzten guten Lauf durchgehend scheitert.
+
+        `laeufe` ist eine Abfrage mit den Spalten at, text und kaputt.
+        """
+        row = self.conn.execute(
+            f"WITH l AS ({laeufe}) SELECT COUNT(*) AS anzahl, MIN(at) AS erster,"
+            " (SELECT text FROM l ORDER BY at DESC LIMIT 1) AS text"
+            " FROM l WHERE at > COALESCE((SELECT MAX(at) FROM l WHERE NOT kaputt), '')", werte,
+        ).fetchone()
+        if row["anzahl"] >= FEHLER_IN_FOLGE:
+            self._melden(f"folge:{name}:{row['erster']}", (PUSH,),
+                         f"{name}: {row['anzahl']} Läufe in Folge gescheitert", row["text"])
+
+
+def _art(entry: JournalEntry) -> str:
+    return "Kauf" if entry.side is Side.BUY else "Verkauf"

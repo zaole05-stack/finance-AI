@@ -30,6 +30,8 @@ MAIL, PUSH = "mail", "push"
 TIMEOUT_SECONDS = 10
 # Danach ist eine Warnung überholt. Sie bleibt im Postausgang sichtbar.
 MAX_AGE = timedelta(days=3)
+# Diese Zustände bleiben, bis jemand eingreift. Ihre Meldung veraltet nicht.
+BLEIBT = ("abweichung:", "abschaltung:")
 
 
 class KanalFehler(RuntimeError):
@@ -81,6 +83,10 @@ def offene(conn: sqlite3.Connection, account: str | None = None) -> list[Meldung
     ]
 
 
+def zu_alt(m: Meldung, now: datetime) -> bool:
+    return now - m.created_at > MAX_AGE and not m.key.startswith(BLEIBT)
+
+
 def zustellen(conn: sqlite3.Connection, kanaele: Mapping[str, Kanal], now: datetime) -> int:
     """Schickt offene Meldungen hinaus, gibt die Anzahl der zugestellten zurück.
 
@@ -90,7 +96,7 @@ def zustellen(conn: sqlite3.Connection, kanaele: Mapping[str, Kanal], now: datet
     sent, broken = 0, set()
     for m in offene(conn):
         kanal = kanaele.get(m.kanal)
-        if kanal is None or m.kanal in broken or now - m.created_at > MAX_AGE:
+        if kanal is None or m.kanal in broken or zu_alt(m, now):
             continue
         try:
             kanal.send(m.betreff, m.text)
@@ -139,6 +145,13 @@ class SmtpKanal:
             raise KanalFehler(f"Mail: {type(error).__name__} {code}".strip()) from None
 
 
+class _KeineUmleitung(urllib.request.HTTPRedirectHandler):
+    """urllib folgt einer Umleitung mit GET ohne Inhalt. Die Meldung wäre verloren."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class HttpPostKanal:
     """Schickt den Text per POST an eine geheime Adresse. Vorläufig (Modultext)."""
 
@@ -151,7 +164,8 @@ class HttpPostKanal:
             headers={"Content-Type": "text/plain; charset=utf-8"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS):
+            opener = urllib.request.build_opener(_KeineUmleitung)
+            with opener.open(request, timeout=TIMEOUT_SECONDS):
                 pass
         except urllib.error.HTTPError as error:
             error.close()
