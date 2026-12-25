@@ -513,6 +513,9 @@ def test_order_running_longer_than_a_day_is_reported_daily(w):
     for stunden in (25, 26):
         w.schritt(T0 + stunden * HOUR)
     assert w.meldungen() == [f"laeuft:{kauf.id}:2026-11-25"]
+    text = w.conn.execute("SELECT text FROM meldungen WHERE key LIKE 'laeuft:%'").fetchone()[0]
+    # Kann der Broker sie nicht mehr belegen, hilft nur der Eintrag von Hand.
+    assert "order-klaeren" in text and kauf.id in text
 
 
 def test_forgotten_order_with_a_wrong_position_halts_and_can_be_adopted(w):

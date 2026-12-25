@@ -21,7 +21,13 @@ from ib_async import (  # noqa: E402
     TradeLogEntry,
 )
 
-from finance_ai.broker import BrokerError, NotSent, OrderStatus, OutcomeUnknown  # noqa: E402
+from finance_ai.broker import (  # noqa: E402
+    BrokerError,
+    NotProvable,
+    NotSent,
+    OrderStatus,
+    OutcomeUnknown,
+)
 from finance_ai.broker.ibkr import IbkrBroker  # noqa: E402
 from finance_ai.broker.journal import OrderJournal  # noqa: E402
 from finance_ai.config import IbkrZugang  # noqa: E402
@@ -490,9 +496,9 @@ def test_unbekannt_nur_am_selben_tag(gw, broker):
     gw.jetzt = T0 + timedelta(hours=2)
     assert stand(broker) is None
     gw.jetzt = T0 + timedelta(days=1)
-    with pytest.raises(BrokerError, match="belegen"):
+    with pytest.raises(NotProvable, match="belegen"):
         stand(broker)
-    with pytest.raises(BrokerError, match="belegen"):
+    with pytest.raises(NotProvable, match="belegen"):
         stand(broker, seit=None)
 
 
@@ -500,7 +506,7 @@ def test_am_folgetag_zaehlt_nur_die_volle_ausfuehrung(gw, broker):
     """Fehlen die Ausführungen von gestern, sähe ein Teilkauf wie 0 Stück aus, und das endgültig."""
     gw.fertig = [trade("c1", status="Cancelled")]
     gw.jetzt = T0 + timedelta(days=1)
-    with pytest.raises(BrokerError, match="belegen"):
+    with pytest.raises(NotProvable, match="belegen"):
         stand(broker)
     gw.fertig, gw.fills = [], [fill("c1", 100)]
     assert stand(broker).status is OrderStatus.FILLED
@@ -515,7 +521,7 @@ def test_mitternacht_gilt_auch_am_ort_des_gateways(gw):
     broker = IbkrBroker(lambda: IbkrZugang(KONTO, 4002), lambda: gw,
                         ortszeit=timezone(timedelta(hours=1)))
     gw.jetzt = T0 + timedelta(hours=8, minutes=30)  # 00:30 in Berlin, 18:30 in New York
-    with pytest.raises(BrokerError, match="belegen"):
+    with pytest.raises(NotProvable, match="belegen"):
         stand(broker)
 
 

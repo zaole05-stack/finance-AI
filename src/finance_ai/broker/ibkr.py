@@ -27,9 +27,11 @@ from decimal import Decimal
 
 from finance_ai.boersenzeiten import boerse_offen
 from finance_ai.broker.api import (
+    FREMD,
     ZERO,
     BrokerError,
     BrokerOrder,
+    NotProvable,
     NotSent,
     OrderStatus,
     OutcomeUnknown,
@@ -103,7 +105,7 @@ class IbkrBroker:
                 if c.secType == "STK" and c.currency == "USD":
                     name = _ticker(c.symbol)
                 else:
-                    name = f"FREMD:{c.secType}:{c.localSymbol or c.symbol}"
+                    name = f"{FREMD}{c.secType}:{c.localSymbol or c.symbol}"
                 result[name] = result.get(name, ZERO) + p.position
             return result
 
@@ -155,7 +157,7 @@ class IbkrBroker:
             voll = stand is not None and stand.status is OrderStatus.FILLED
             if not voll and not self._belegbar(seit):
                 # Auch „storniert, 0 Stück“ wäre falsch, wenn nur die Ausführungen fehlen.
-                raise BrokerError("Das Gateway kann nicht belegen, was aus der Order wurde: Sie "
+                raise NotProvable("Das Gateway kann nicht belegen, was aus der Order wurde: Sie "
                                   "stammt nicht von heute")
             return stand
 
