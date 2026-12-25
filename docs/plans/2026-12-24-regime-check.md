@@ -702,6 +702,16 @@ def test_snapshot_gespeichert(...):
   `.venv\Scripts\python -m pytest`. Erwartet: alles grün.
 - [ ] **Schritt 5: Commit**: „Regime-Check als beobachtender Schritt in run_once“.
 
+> **Nachtrag vom 2026-12-25 (Teil B):** Seit `main` den Pilot-Schritt hat
+> (`pilot.lauf.nach_dem_lauf`, nach `run_once`), liefe der Check aus
+> `run_once` davor und könnte mit hängenden Abrufen bei Yahoo oder FRED das
+> Senden der Pilot-Orders über den Börsenschluss schieben. Der Schritt ist
+> deshalb aus `run_once` heraus: `betrieb.regime_nach_dem_lauf(conn, run,
+> result, regime_check) -> str | None` läuft in `_run` nach dem Pilot, zum
+> Zeitpunkt `result.started_at`, und hängt einen Fehler als
+> `"Regime: {error}"` an die schon gespeicherte Zeile in `operation_runs`.
+> Teil A ist davon nicht berührt: Der Check beobachtet weiter nur.
+
 ## Nicht in diesem Plan
 
 - **Phase 1b:** Kontextwerte Echtzeit-CAPE und Kreditlücke. Beide kommen erst

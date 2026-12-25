@@ -67,9 +67,13 @@ def db(tmp_path):
 
 
 def once(conn, run, backups, scan, at=T0, fetch=fetcher, regime_check=None):
+    """Ein Lauf; mit `regime_check` danach der Regime-Schritt wie in `_run`."""
     prices = CachedPriceSource(conn, fetch, clock=lambda: at, adjust=True)
-    return betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at,
-                            regime_check=regime_check)
+    result = betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at)
+    if regime_check is None:
+        return result
+    betrieb.regime_nach_dem_lauf(conn, run, result, regime_check)
+    return betrieb.list_operation_runs(conn, run.id, 1)[0]
 
 
 def test_run_scans_downloads_decides_and_logs(db):
@@ -773,9 +777,10 @@ def test_cli_lauf_baut_den_check_neben_der_datenbank(tmp_path, monkeypatch, ohne
     monkeypatch.delenv("FINANCE_AI_HEARTBEAT_URL", raising=False)
     monkeypatch.setattr(regime, "fetch_yahoo_daily", tagesbalken)
 
-    def lauf(conn, *args, regime_check):
-        regime_check(conn, T0)
-        return betrieb.OperationRun("t1", T0, T0, START, T0, 0, 0, (), None, None)
+    def lauf(conn, run, *args):
+        result = betrieb.OperationRun("t1", T0, T0, START, T0, 0, 0, (), None, None)
+        betrieb._save(conn, result)
+        return result
 
     monkeypatch.setattr(betrieb, "run_once", lauf)
 
@@ -785,3 +790,56 @@ def test_cli_lauf_baut_den_check_neben_der_datenbank(tmp_path, monkeypatch, ohne
     assert snapshot_count(conn) == 1
     conn.close()
     assert (tmp_path / "data" / "regime_prices.sqlite").exists()
+
+
+def test_cli_lauf_regime_check_erst_nach_dem_pilot(tmp_path, monkeypatch, capsys):
+    """Die Abrufe des Regime-Checks dürfen das Senden der Pilot-Orders nicht verzögern."""
+    db = tmp_path / "data" / "finance_ai.sqlite"
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+    monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.com")
+    monkeypatch.delenv("FINANCE_AI_HEARTBEAT_URL", raising=False)
+    schritte = []
+
+    def lauf(conn, run, *args):
+        schritte.append("lauf")
+        result = betrieb.OperationRun("t1", T0, T0, START, T0, 0, 0, (), None, None)
+        betrieb._save(conn, result)
+        return result
+
+    def pilot(conn, run, prices, now):
+        schritte.append("pilot")
+        return None
+
+    def check_im_lauf(data_dir):
+        def check(conn, at):
+            schritte.append(("regime", at))
+            raise RuntimeError("FRED down")
+        return check
+
+    import finance_ai.pilot.lauf as pilot_lauf
+    monkeypatch.setattr(betrieb, "run_once", lauf)
+    monkeypatch.setattr(pilot_lauf, "nach_dem_lauf", pilot)
+    monkeypatch.setattr(regime, "check_im_lauf", check_im_lauf)
+
+    code = betrieb.main([*base, "lauf", "--testlauf", "t1"])
+
+    assert schritte == ["lauf", "pilot", ("regime", T0)]
+    assert code == 1 and "FEHLER Regime: FRED down" in capsys.readouterr().out
+    conn = storage.connect(db)
+    assert betrieb.list_operation_runs(conn, "t1")[0].error == "Regime: FRED down"
+    conn.close()
+
+
+def test_regime_fehler_haengt_an_vorhandenen_fehler(db):
+    conn, run, backups = db
+
+    def offline(ticker, start, end):
+        raise ConnectionError("Yahoo nicht erreichbar")
+
+    result = once(conn, run, backups, lambda s, n: [], fetch=offline, regime_check=kaputtes_regime)
+
+    assert "Keine Entscheidung" in result.error
+    assert result.error.endswith(" | Regime: FRED down")
+    assert betrieb.list_operation_runs(conn, run.id) == [result]
