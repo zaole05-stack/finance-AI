@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
@@ -243,3 +244,61 @@ def test_simulate_until_leaves_orders_pending_and_ignores_later_prices():
     assert accounts.delayed.rejections == []
     # Ohne Stichtag wird wie bisher alles ausgeführt.
     assert simulate(orders, PRICES, D("1000"), NO_SLIP)[MAIN_PORTFOLIO].pending_delayed == ()
+
+
+@pytest.mark.parametrize("ids", [("a", "z"), ("z", "a")])
+def test_purchases_of_one_run_keep_the_rank_of_the_decision(ids):
+    """Reicht das Geld nicht für beide, bekommt es der besser gereihte Kauf, nicht die kleinere ID."""
+    first = replace(order(Side.BUY, "60", at("01-05", 15)), id=ids[0])
+    second = replace(order(Side.BUY, "60", at("01-05", 15), ticker="IWM"), id=ids[1])
+    cash = max(PRICES.first_at_or_after(t, at("01-05", 15))[1] for t in (first.ticker, "IWM")) * 70
+
+    accounts = simulate([first, second], PRICES, cash, COSTS)[MAIN_PORTFOLIO]
+
+    assert [p.ticker for p in accounts.immediate.positions] == [first.ticker]
+    assert [r.order_id for r in accounts.immediate.rejections] == [second.id]
+
+
+def test_sale_frees_the_cash_for_a_purchase_of_the_same_run():
+    """Beide Orders haben dieselbe Zeit. Die zufällige ID darf nicht über die Reihenfolge entscheiden."""
+    first = order(Side.BUY, "190", at("01-05", 15))
+    sell = replace(order(Side.SELL, "190", at("02-02", 15)), id="z")
+    buy = replace(order(Side.BUY, "90", at("02-02", 15), ticker="IWM"), id="a")
+
+    accounts = simulate([first, sell, buy], PRICES, D("10000"), COSTS)[MAIN_PORTFOLIO]
+
+    for account in (accounts.immediate, accounts.delayed):
+        assert account.rejections == []
+        assert [p.ticker for p in account.positions] == ["IWM"]
+
+
+def test_proportional_fee_is_charged_on_the_sale():
+    costs = CostModel(fee_fixed=D("10"), fee_rate=D("0.1"), slippage_rate=D("0"), tax_rate=D("0"))
+    account = Account("a", D("1000"), costs)
+    account.buy("ABCD", D("90"), D("10"), at("11-23", 15))  # 900 + 10 + 90 Gebühr
+    assert account.cash == D("0")
+    fill = account.sell("ABCD", D("90"), D("20"), at("11-24", 15))
+    assert fill.fee == D("190")  # 10 + 10 % von 1800
+    assert account.cash == D("1610")
+
+
+def test_benchmark_invests_everything_that_the_fees_leave():
+    costs = CostModel(fee_fixed=D("10"), fee_rate=D("0.1"), slippage_rate=D("0"), tax_rate=D("0"))
+    source = StaticPriceSource({"IWM": [(at("11-23", 15), D("10"))]})
+    account = buy_and_hold("IWM", at("11-23", 14), source, D("1000"), costs)
+    assert account.position("IWM").quantity == D("90")  # 900 + 10 + 10 % von 900
+    assert account.cash == D("0")
+
+
+@pytest.mark.parametrize("cash", ["0", "-1"])
+def test_account_needs_start_cash(cash):
+    with pytest.raises(ValueError, match="Startkapital"):
+        Account("a", D(cash), COSTS)
+
+
+def test_gain_below_one_dollar_is_taxed_too():
+    costs = CostModel(fee_fixed=D("0"), slippage_rate=D("0"), tax_rate=D("0.25"))
+    account = Account("a", D("100"), costs)
+    account.buy("ABCD", D("1"), D("10"), at("11-23", 15))
+    assert account.sell("ABCD", D("1"), D("10.80"), at("11-24", 15)).tax == D("0.2")
+    assert account.loss_carryforward == D("0")

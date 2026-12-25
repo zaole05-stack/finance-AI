@@ -56,6 +56,7 @@ from finance_ai.data.form4 import Form4, parse_form4
 from finance_ai.data.sec_edgar import (
     EdgarClient,
     Filing,
+    FilingRef,
     fetch_filing,
     form4_filings,
     recent_form4_filings,
@@ -202,7 +203,19 @@ def scan_day(
     on_filing: OnFiling | None = None,
 ) -> list[Signal]:
     """Prüft alle Form-4-Meldungen eines Tages. Bei ~600 Meldungen dauert das gut eine Minute."""
-    return list(_scan(client, form4_filings(client, day), min_value, clock, classify, on_filing))
+    return scan_filings(client, form4_filings(client, day), min_value, clock, classify, on_filing)
+
+
+def scan_filings(
+    client: EdgarClient,
+    refs: Iterable[FilingRef],
+    min_value: Decimal = DEFAULT_MIN_VALUE,
+    clock: Clock = _now,
+    classify: Classify | None = None,
+    on_filing: OnFiling | None = None,
+) -> list[Signal]:
+    """Prüft vorgegebene Meldungen, etwa aus einem Tagesindex, den der Aufrufer selbst gelesen hat."""
+    return list(_scan(client, refs, min_value, clock, classify, on_filing))
 
 
 def scan_recent(
@@ -220,8 +233,8 @@ def scan_recent(
     Zeiträume sind unschädlich, weil gespeicherte Signale nicht doppelt
     angelegt werden. Lücken über mehr als einen Geschäftstag holt `scan_day` nach.
     """
-    return list(
-        _scan(client, recent_form4_filings(client, since), min_value, clock, classify, on_filing)
+    return scan_filings(
+        client, recent_form4_filings(client, since), min_value, clock, classify, on_filing
     )
 
 
