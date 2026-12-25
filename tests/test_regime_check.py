@@ -127,6 +127,26 @@ def test_unbekannte_klasse_beim_laden():
         list_snapshots(conn)
 
 
+def test_historische_snapshots_getrennt_vom_lauf():
+    """Ein Rückblick mit `--at` darf nicht als Beobachtung des Laufs zählen."""
+    conn = storage.connect()
+    lauf = schnappschuss(Regime.NORMAL)
+    rueckblick = schnappschuss(Regime.REZESSIONSRISIKO, at=AT + timedelta(days=30))
+    save_snapshot(conn, lauf)
+    save_snapshot(conn, rueckblick, historisch=True)
+
+    assert list_snapshots(conn) == [lauf]
+    assert list_snapshots(conn, historisch=True) == [rueckblick]
+    assert list_snapshots(conn, historisch=None) == [rueckblick, lauf]
+
+
+def test_run_check_speichert_historisch_auf_wunsch():
+    conn = storage.connect()
+    ergebnis = run_check(conn, AT, None, None, historisch=True)
+    assert list_snapshots(conn) == []
+    assert list_snapshots(conn, historisch=True) == [ergebnis]
+
+
 def test_run_check_berechnet_und_speichert():
     conn = storage.connect()
     ergebnis = run_check(conn, AT, None, None)
@@ -184,10 +204,10 @@ def ohne_netz(tmp_path, monkeypatch):
     return abrufe
 
 
-def gespeichert(tmp_path):
+def gespeichert(tmp_path, historisch=None):
     conn = storage.connect(tmp_path / "data" / "finance_ai.sqlite")
     try:
-        return list_snapshots(conn)
+        return list_snapshots(conn, historisch=historisch)
     finally:
         conn.close()
 
@@ -264,6 +284,18 @@ def test_cli_yahoo_fehler(tmp_path, ohne_netz, monkeypatch, capsys):
     assert cli.main(["check"]) == 0
     assert "Kurse IWM: keine Verbindung" in capsys.readouterr().out
     assert len(gespeichert(tmp_path)) == 1
+
+
+def test_cli_mit_at_speichert_historisch(tmp_path, ohne_netz):
+    assert cli.main(["check", "--at", "2026-12-20T12:00:00-05:00"]) == 0
+    assert gespeichert(tmp_path, historisch=False) == []
+    assert len(gespeichert(tmp_path, historisch=True)) == 1
+
+
+def test_cli_ohne_at_speichert_wie_der_lauf(tmp_path, ohne_netz):
+    assert cli.main(["check"]) == 0
+    assert len(gespeichert(tmp_path, historisch=False)) == 1
+    assert gespeichert(tmp_path, historisch=True) == []
 
 
 def test_cli_at_ohne_zeitzone(ohne_netz, capsys):

@@ -92,10 +92,12 @@ def run_check(
     at: datetime,
     bars: BarLookup | None,
     macro: MacroStore | None,
+    *,
+    historisch: bool = False,
 ) -> RegimeSnapshot:
     """Berechnet die Einordnung zum Zeitpunkt `at` und speichert sie."""
     snapshot = compute_regime(at, bars, macro, raten=lade_basisraten())
-    save_snapshot(conn, snapshot)
+    save_snapshot(conn, snapshot, historisch=historisch)
     return snapshot
 
 
@@ -113,16 +115,16 @@ def check_im_lauf(
     fetch_makro: fred.Fetcher | None = None,
     preise_neu_nach: timedelta = RUN_REFRESH,
     makro_neu_nach: timedelta = RUN_REFRESH,
-) -> Callable[[sqlite3.Connection, datetime], RegimeSnapshot]:
+) -> Callable[..., RegimeSnapshot]:
     """Der Regime-Schritt für `betrieb.run_once` und die CLI, Zwischenspeicher in `data_dir`.
 
     Erst der Aufruf öffnet die Speicher und lädt. Scheitert ein Abruf, wird mit
     dem Zwischenspeicher gerechnet und gespeichert, danach kommt `AbrufError`
     fürs Protokoll. Ohne `FRED_API_KEY` wird ohne Makrodaten gerechnet, das ist
-    kein Fehler.
+    kein Fehler. `historisch=True` markiert einen Rückblick von Hand.
     """
 
-    def check(conn: sqlite3.Connection, at: datetime) -> RegimeSnapshot:
+    def check(conn: sqlite3.Connection, at: datetime, *, historisch: bool = False) -> RegimeSnapshot:
         fehler: list[str] = []
         rules = RegimeRules()
         with DailyPriceStore(data_dir / PRICE_CACHE_NAME, fetch_preise or fetch_yahoo_daily) as preise:
@@ -134,7 +136,7 @@ def check_im_lauf(
             try:
                 fred_api_key()
             except MissingSetting:
-                snapshot = run_check(conn, at, bars_aus_cache(preise), None)
+                snapshot = run_check(conn, at, bars_aus_cache(preise), None, historisch=historisch)
             else:
                 with MacroStore(data_dir / MACRO_CACHE_NAME, fetch_makro or fred.fetch_alfred) as makro:
                     for series in MACRO_SERIES:
@@ -142,7 +144,7 @@ def check_im_lauf(
                             makro.ensure(series, refresh_after=makro_neu_nach)
                         except Exception as error:  # noqa: BLE001
                             fehler.append(str(error))
-                    snapshot = run_check(conn, at, bars_aus_cache(preise), makro)
+                    snapshot = run_check(conn, at, bars_aus_cache(preise), makro, historisch=historisch)
         if fehler:
             raise AbrufError("; ".join(fehler), snapshot)
         return snapshot
@@ -150,11 +152,13 @@ def check_im_lauf(
     return check
 
 
-def save_snapshot(conn: sqlite3.Connection, s: RegimeSnapshot) -> None:
+def save_snapshot(conn: sqlite3.Connection, s: RegimeSnapshot, *, historisch: bool = False) -> None:
+    """`historisch=True` für einen Rückblick von Hand (`check --at`)."""
     with conn:
         conn.execute(
             "INSERT INTO regime_snapshots (at, regime, gruende, werte, verstaerker_aktiv, "
-            "verstaerker_messbar, basisraten, quellen, plan) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "verstaerker_messbar, basisraten, quellen, plan, historisch) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 to_db_time(s.at),
                 s.regime.value,
@@ -165,19 +169,29 @@ def save_snapshot(conn: sqlite3.Connection, s: RegimeSnapshot) -> None:
                 json.dumps([r.klasse for r in s.basisraten]),
                 json.dumps(list(s.quellen), ensure_ascii=False),
                 PLAN,
+                int(historisch),
             ),
         )
 
 
-def list_snapshots(conn: sqlite3.Connection, limit: int = 30) -> list[RegimeSnapshot]:
+def list_snapshots(
+    conn: sqlite3.Connection, limit: int = 30, *, historisch: bool | None = False
+) -> list[RegimeSnapshot]:
     """Die letzten Einordnungen nach `at`, neueste zuerst.
 
-    Die Basisraten kommen aus der Fixture. `ValueError`, wenn eine gespeicherte
+    Standard: nur die des Laufs. `historisch=True` nur Rückblicke von Hand,
+    `None` alle. Die Basisraten kommen aus der Fixture. `ValueError`, wenn eine gespeicherte
     Klasse dort fehlt.
     """
-    rows = conn.execute(
-        "SELECT * FROM regime_snapshots ORDER BY at DESC, id DESC LIMIT ?", (limit,)
-    ).fetchall()
+    if historisch is None:
+        rows = conn.execute(
+            "SELECT * FROM regime_snapshots ORDER BY at DESC, id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM regime_snapshots WHERE historisch = ? "
+            "ORDER BY at DESC, id DESC LIMIT ?", (int(historisch), limit),
+        ).fetchall()
     raten = {r.klasse: r for r in lade_basisraten()}
 
     def rate(klasse: str) -> Basisrate:

@@ -153,4 +153,11 @@ def test_migration_11_auf_v10_datenbank(tmp_path, monkeypatch):
             "verstaerker_messbar, basisraten, quellen, plan) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ("2026-12-20T17:00:00+00:00", "boom", "[]", "{}", 0, 2, "[]", "[]", "x"),
         )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO regime_snapshots (at, regime, gruende, werte, verstaerker_aktiv, "
+            "verstaerker_messbar, basisraten, quellen, plan, historisch) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2026-12-20T17:00:00+00:00", "normal", "[]", "{}", 0, 2, "[]", "[]", "x", 2),
+        )
     conn.close()

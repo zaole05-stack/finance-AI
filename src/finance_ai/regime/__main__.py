@@ -3,7 +3,8 @@
 Lädt IWM und ^VIX von Yahoo und, mit `FRED_API_KEY`, die Makroreihen, wie der
 Schritt im Lauf (`check.check_im_lauf`). Die Zwischenspeicher liegen neben der
 Datenbank. Ein Fehler beim Laden kostet eine Zeile Ausgabe, gerechnet wird mit
-dem, was da ist.
+dem, was da ist. Mit `--at` gilt der Snapshot als Rückblick (`historisch`) und
+zählt nicht zu den Beobachtungen des Laufs.
 """
 
 from __future__ import annotations
@@ -68,7 +69,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             preise_neu_nach=PRICE_REFRESH, makro_neu_nach=MACRO_REFRESH,
         )
         try:
-            snapshot = check_jetzt(conn, args.at or datetime.now(UTC))
+            # Mit `--at` ein Rückblick: getrennt von den Beobachtungen des Laufs.
+            snapshot = check_jetzt(
+                conn, args.at or datetime.now(UTC), historisch=args.at is not None
+            )
         except AbrufError as error:
             print(f"{error}. Weiter mit dem Zwischenspeicher.")
             snapshot = error.snapshot

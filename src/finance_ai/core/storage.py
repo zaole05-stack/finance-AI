@@ -310,6 +310,7 @@ CREATE TABLE price_adjustments (
 # Einordnung der Marktlage je Berechnung (regime/check.py). Rein beobachtend,
 # keine Order hängt daran. `werte` hält Decimal als Text, `basisraten` nur die
 # Klassennamen der Fixture, `plan` die Präregistrierung, nach der gerechnet wurde.
+# `historisch` = 1: Rückblick von Hand (`check --at`), keine Beobachtung des Laufs.
 _REGIME_SNAPSHOTS_V11 = """
 CREATE TABLE regime_snapshots (
     id                  INTEGER PRIMARY KEY,
@@ -322,9 +323,10 @@ CREATE TABLE regime_snapshots (
     verstaerker_messbar INTEGER NOT NULL,
     basisraten          TEXT NOT NULL,
     quellen             TEXT NOT NULL,
-    plan                TEXT NOT NULL
+    plan                TEXT NOT NULL,
+    historisch          INTEGER NOT NULL DEFAULT 0 CHECK (historisch IN (0, 1))
 );
-CREATE INDEX regime_snapshots_at ON regime_snapshots (at);
+CREATE INDEX regime_snapshots_at ON regime_snapshots (historisch, at);
 """
 
 MIGRATIONS: tuple[str, ...] = (
