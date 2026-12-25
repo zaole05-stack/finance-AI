@@ -251,19 +251,31 @@ def parse_current_feed(text: str) -> FeedPage:
     return FeedPage(list(entries.values()), len(raw), oldest)
 
 
-def recent_form4_filings(
+@dataclass(frozen=True, slots=True)
+class FeedRead:
+    """Was der Atom-Feed seit `since` hergegeben hat."""
+
+    refs: list[FilingRef]
+    # Wahr nur, wenn ein Eintrag vor `since` gelesen wurde. Ein Ende des Feeds
+    # oder der Seitengrenze beweist nicht, dass davor nichts fehlt.
+    reached: bool
+    oldest: datetime | None  # ältester gelesener Eintrag, gleich welcher Formtyp
+
+
+def read_form4_feed(
     client: EdgarClient,
     since: datetime,
     max_pages: int = FEED_MAX_PAGES,
     page_size: int = FEED_PAGE_SIZE,
-) -> list[FilingRef]:
-    """Form-4-Meldungen aus dem Atom-Feed, die seit `since` eingegangen sind.
+) -> FeedRead:
+    """Form-4-Meldungen aus dem Atom-Feed seit `since`, und ob der Feed so weit reichte.
 
-    Blättert, bis ein Eintrag älter als `since` ist oder der Feed endet. Der
-    Feed reicht nur etwa einen Geschäftstag zurück. Für ältere Tage bleibt der
-    Tagesindex (`form4_filings`).
+    Blättert, bis ein Eintrag älter als `since` ist oder der Feed endet. Reicht
+    der Feed nicht bis `since`, fehlen die Meldungen vor `oldest`. Für sie
+    bleibt der Tagesindex (`form4_filings`).
     """
     refs: dict[str, FilingRef] = {}
+    oldest: datetime | None = None
     for page in range(max_pages):
         text = client.get(current_feed_url(start=page * page_size, count=page_size))
         if not text:
@@ -272,8 +284,26 @@ def recent_form4_filings(
         for entry in feed.entries:
             if entry.updated >= since:
                 refs.setdefault(entry.ref.accession, entry.ref)
-        if feed.size < page_size or (feed.oldest is not None and feed.oldest < since):
+        if feed.oldest is not None:
+            oldest = feed.oldest if oldest is None else min(oldest, feed.oldest)
+            if feed.oldest < since:
+                return FeedRead(list(refs.values()), True, oldest)
+        if feed.size < page_size:
             break
     else:
         log.warning("Atom-Feed nach %d Seiten nicht bis %s gelesen", max_pages, since)
-    return list(refs.values())
+    return FeedRead(list(refs.values()), False, oldest)
+
+
+def recent_form4_filings(
+    client: EdgarClient,
+    since: datetime,
+    max_pages: int = FEED_MAX_PAGES,
+    page_size: int = FEED_PAGE_SIZE,
+) -> list[FilingRef]:
+    """Form-4-Meldungen aus dem Atom-Feed, die seit `since` eingegangen sind.
+
+    Der Feed reicht nur etwa einen Geschäftstag zurück. Ob er bis `since`
+    gereicht hat, sagt nur `read_form4_feed`.
+    """
+    return read_form4_feed(client, since, max_pages, page_size).refs

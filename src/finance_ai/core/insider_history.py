@@ -27,7 +27,11 @@ Test in tests/test_core_insider_history.py prüft, dass beide übereinstimmen.
 **Grenze:** Fehlt in der Tabelle ein Quartal, erkennt `classify_owner` das nicht.
 Ein Routine-Händler kann dann als opportunistisch erscheinen. Deshalb wird die
 Historie vor dem Teststart vollständig geladen (Beschluss 14, Befehl
-`betrieb historie-laden`). `missing_quarters` nennt, was noch fehlt. Die Parameter
+`betrieb historie-laden`). `missing_quarters` nennt, was noch fehlt. Die Wochen
+zwischen dem letzten Quartalsdatensatz und dem Teststart kommen tageweise aus
+den Tagesindizes (`betrieb historie-nachladen`); `missing_days` nennt die
+Werktage, die keine der beiden Quellen abdeckt, und der Lauf scannt erst, wenn
+sie geladen sind. Die Parameter
 (`ROUTINE_YEARS`, `OPEN_MARKET_CODES`) stehen im eingefrorenen Regelwerk
 (decision/regelwerk.py).
 """
@@ -38,7 +42,7 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -188,6 +192,56 @@ def missing_quarters(conn: sqlite3.Connection, year: int, years: int = ROUTINE_Y
     loaded = loaded_quarters(conn)
     needed = [f"{y}q{q}" for y in range(year - years, year) for q in (1, 2, 3, 4)]
     return [quarter for quarter in needed if quarter not in loaded]
+
+
+def mark_day_loaded(
+    conn: sqlite3.Connection, day: date, filings: int, trades: int, at: datetime
+) -> None:
+    """Merkt einen Tag aus dem Tagesindex als vollständig geladen. Der erste Eintrag bleibt.
+
+    Nur für Tage, deren Meldungen alle gelesen wurden (außer wenigen, die die SEC
+    gelöscht hat, siehe `data/form4_backfill.py`; `filings` zählt sie mit), oder
+    für Werktage ohne Index vor einem Tag mit Index (Feiertag, `filings = 0`).
+    Hat ein solcher Tag später doch einen Index, ersetzt der Eintrag mit
+    Meldungen den leeren.
+    """
+    with conn:
+        conn.execute(
+            "INSERT INTO insider_history_days (day, loaded_at, filings, trades) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET "
+            "loaded_at = excluded.loaded_at, filings = excluded.filings, trades = excluded.trades "
+            "WHERE insider_history_days.filings = 0 AND excluded.filings > 0",
+            (day.isoformat(), to_db_time(at), filings, trades),
+        )
+
+
+def loaded_days(conn: sqlite3.Connection) -> set[date]:
+    return {date.fromisoformat(r[0]) for r in conn.execute("SELECT day FROM insider_history_days")}
+
+
+def missing_days(
+    conn: sqlite3.Connection, year: int, until: date | None = None, years: int = ROUTINE_YEARS
+) -> list[date]:
+    """Werktage, die Einstufungen im Jahr `year` brauchen und die keine Quelle abdeckt.
+
+    Abgedeckt ist ein Tag durch sein geladenes Quartal oder durch den
+    Tagesindex (`mark_day_loaded`). Tage nach `until` liefert der Scan des
+    Testlaufs; `until` ist also sein Starttag, den der Scan erst ab der
+    Startuhrzeit sieht. Wochenenden zählen nicht: Die SEC nimmt dann keine
+    Meldungen an. Leer heißt: Die Historie ist so vollständig, wie diese
+    Quellen es erlauben (ohne Korrekturen 4/A und ohne abgeschnittene Indizes).
+    """
+    quarters = loaded_quarters(conn)
+    days = loaded_days(conn)
+    last = date(year - 1, 12, 31) if until is None else min(until, date(year - 1, 12, 31))
+    missing = []
+    day = date(year - years, 1, 1)
+    while day <= last:
+        quarter = f"{day.year}q{(day.month - 1) // 3 + 1}"
+        if day.weekday() < 5 and quarter not in quarters and day not in days:
+            missing.append(day)
+        day += timedelta(days=1)
+    return missing
 
 
 def year_start(year: int) -> datetime:

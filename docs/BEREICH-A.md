@@ -23,10 +23,10 @@ sie nachträglich anzusehen. Was dabei auffällt, kommt als eigener PR.
 | 8 Backups | ja, OneDrive-Probelauf fehlt | `core/backup.py`, `betrieb.py backup-pruefen` |
 | 9–10 Notenschlüssel `confidence`, 0,5 als Standard | nein, Abstimmung offen | `experts/insider.py` setzt weiter 0,6 für die oberste Führung (B) |
 | 11 Oberste Führung als eigene Regel | nein | siehe Beschluss 11 |
-| 12 `tags` am `Signal` | ja in `core/`, nein im Experten | `core/models.py`. `experts/insider.py` setzt noch keine Tags (B) |
+| 12 `tags` am `Signal` | ja | `core/models.py`, gesetzt in `experts/insider.py` |
 | 13 Tabelle der Insider-Historie | ja | `insider_trades` (Migration 4), `core/insider_history.py` |
-| 14 Historie vor dem Start laden | **nein** | kein Ladebefehl für `insider_trades` in `finance_ai.sqlite` |
-| 15 Einstufung routine/opportunistic/unclassified | ja als Funktion, nicht im Lauf | `core/insider_history.classify_owner`, wird nirgends aufgerufen |
+| 14 Historie vor dem Start laden | Befehle da, Laden gehört vor jeden Start | `betrieb.py historie-laden`, `historie-nachladen`, Prüfung mit `startklar` |
+| 15 Einstufung routine/opportunistic/unclassified | ja | `core/insider_history.classify_owner`, im Lauf über `betrieb.history_classifier` |
 | 16–17 Tag-Filter und Portfolios | ja | `core/testrun.default_portfolios`, `decision/run.py` |
 
 Folge: Der Routine-Ausschluss ist gebaut, **wirkt aber noch nicht**. Kein Signal

@@ -10,11 +10,14 @@ synchronisierten Ordner wie OneDrive (siehe docs/BEREICH-A.md, Beschluss 8).
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 PREFIX = "finance_ai"
 _STAMP = "%Y%m%dT%H%M%SZ"
@@ -138,4 +141,49 @@ def backup_if_due(
     last = latest_backup_time(target_dir)
     if last is not None and now - last < every:
         return None
-    return backup(conn, target_dir, "taeglich", now)
+    path = backup(conn, target_dir, "taeglich", now)
+    prune_daily(target_dir, now)
+    return path
+
+
+def prune_daily(
+    target_dir: str | Path, now: datetime, keep_days: int = 7
+) -> list[Path]:
+    """Löscht alte Tageskopien und gibt die gelöschten Pfade zurück.
+
+    Behalten werden alle Tageskopien jünger als `keep_days`, davor die jüngste
+    Kopie je ISO-Kalenderwoche (UTC) und in jedem Fall die jüngste Kopie
+    überhaupt. Ohne Regel wächst der Ordner um eine volle Kopie pro Tag
+    (Lückenanalyse E4). Kopien mit anderem Anlass, etwa `vor_migration`, und
+    fremde Dateien bleiben unberührt.
+    """
+    target = Path(target_dir)
+    if not target.is_dir():
+        return []
+    daily = sorted(
+        (datetime.strptime(m.group(1), _STAMP).replace(tzinfo=UTC), p)
+        for p in target.iterdir()
+        if (m := _NAME.match(p.name)) and p.name.endswith("-taeglich.sqlite")
+    )
+    if not daily:
+        return []
+    keep = {daily[-1][1]}
+    newest_per_week: dict[tuple[int, int], Path] = {}
+    for stamp, path in daily:  # aufsteigend: die jüngste Kopie je Woche gewinnt
+        if now - stamp < timedelta(days=keep_days):
+            keep.add(path)
+        else:
+            newest_per_week[stamp.isocalendar()[:2]] = path
+    keep.update(newest_per_week.values())
+    removed = []
+    for path in (p for _, p in daily if p not in keep):
+        try:
+            path.unlink()
+        except OSError as error:
+            # Etwa von OneDrive gesperrt. Die neue Kopie ist schon fertig, ein
+            # Fehler hier ließe sie im Protokoll wie gescheitert aussehen. Der
+            # nächste Durchlauf versucht es wieder.
+            log.warning("Alte Tageskopie %s nicht gelöscht: %s", path.name, error)
+            continue
+        removed.append(path)
+    return removed
