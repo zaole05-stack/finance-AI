@@ -232,7 +232,7 @@ def test_cli_run_records_into_its_database(db, tmp_path, monkeypatch):
     conn.close()
     seen = {}
 
-    def fake_edgar_scan(client, classify=None, on_filing=None):
+    def fake_edgar_scan(client, classify=None, on_filing=None, test_start=None):
         seen["on_filing"] = on_filing
         return lambda since, now: []
 

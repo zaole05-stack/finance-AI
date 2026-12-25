@@ -140,7 +140,7 @@ def test_cli_run_classifies_with_the_history_of_its_database(db, tmp_path, monke
     conn.close()
     seen = {}
 
-    def fake_edgar_scan(client, classify=None, on_filing=None):
+    def fake_edgar_scan(client, classify=None, on_filing=None, test_start=None):
         seen["classify"] = classify
         return lambda since, now: []
 

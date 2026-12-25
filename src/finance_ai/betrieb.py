@@ -462,14 +462,18 @@ def history_recorder(conn: sqlite3.Connection) -> OnFiling:
 
 
 def edgar_scan(
-    client, classify: Classify | None = None, on_filing: OnFiling | None = None
+    client,
+    classify: Classify | None = None,
+    on_filing: OnFiling | None = None,
+    test_start: datetime | None = None,
 ) -> Scan:
     """Atom-Feed für die letzten Stunden, Tagesindizes für alles, was davor fehlt.
 
     Der Feed zeigt höchstens 3.000 Einträge, an vollen Tagen weniger als einen
     Tag. Gelesen wird er ab `FEED_OVERLAP` vor `since`, weil die SEC Meldungen
-    verspätet zeigt. Zeigt er nichts Älteres, fehlen Meldungen: Dann kommen die
-    Tagesindizes der Tage von `since` bis zum ältesten Eintrag des Feeds dazu.
+    verspätet zeigt, aber nicht vor `test_start`, dem Beginn des Testlaufs. Zeigt
+    er nichts Älteres, fehlen Meldungen: Dann kommen die Tagesindizes der Tage
+    von `since` bis zum ältesten Eintrag des Feeds dazu.
     Die Tage sind Tage in New York, so heißen die Indizes. Doppelte Signale
     sind unschädlich.
 
@@ -512,7 +516,10 @@ def edgar_scan(
         def check(refs) -> list[Signal]:
             return scan_filings(downloads, refs, classify=classify, on_filing=on_filing)
 
-        feed = sec_edgar.read_form4_feed(client, since - FEED_OVERLAP)
+        read_from = since - FEED_OVERLAP
+        if test_start is not None:
+            read_from = max(read_from, test_start)
+        feed = sec_edgar.read_form4_feed(client, read_from)
         signals: list[Signal] = []
         open_gap, done = None, None
         if not feed.reached:
@@ -899,6 +906,7 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path, clock: Clock) -> int:
         conn, run,
         history_checked(conn, run, edgar_scan(
             EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
+            test_start=run.started_at,
         )),
         prices, yahoo_market_cap, backup_dir,
     )

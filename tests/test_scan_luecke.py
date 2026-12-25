@@ -482,3 +482,46 @@ def test_feed_that_ends_inside_the_overlap_is_a_gap():
 
     assert client.index_requests == ["form.20261124.idx"]
     assert ALDX_SIGNAL in ids(signals)
+
+
+def test_first_scan_does_not_overlap_into_the_time_before_the_test_run():
+    """Der Testlauf entscheidet nur über Meldungen ab seinem Start, 08:00 Uhr."""
+    client = FeedClient(constructed_feed(entry(ALDX, "2026-11-24T07:40:00"),
+                                         entry(DBD, "2026-11-24T07:00:00")))
+
+    assert betrieb.edgar_scan(client, test_start=START)(START, T0) == []
+
+
+def test_overlap_reaches_back_to_the_start_of_a_young_test_run():
+    """Zweiter Scan ab 08:10 Uhr: Die verspätete Meldung von 08:05 Uhr zählt."""
+    client = FeedClient(constructed_feed(entry(ALDX, "2026-11-24T08:05:00"),
+                                         entry(DBD, "2026-11-24T07:00:00")))
+
+    signals = betrieb.edgar_scan(client, test_start=START)(new_york("2026-11-24T08:10:00"), T0)
+
+    assert ids(signals) == [ALDX_SIGNAL]
+
+
+def test_cli_run_tells_the_scan_when_the_test_run_started(db, tmp_path, monkeypatch):
+    conn, run, backups = db
+    conn.close()
+    seen = {}
+
+    def fake_edgar_scan(client, classify=None, on_filing=None, test_start=None):
+        seen["test_start"] = test_start
+        return lambda since, now: []
+
+    def fake_run_once(conn, run, scan, prices, market_cap, backup_dir):
+        return betrieb.OperationRun(
+            test_run=run.id, started_at=T0, finished_at=T0, scan_since=START, scan_until=T0,
+            new_signals=0, orders=0, missing_prices=(), backup=None, error=None,
+        )
+
+    monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.org")
+    monkeypatch.setattr(betrieb, "edgar_scan", fake_edgar_scan)
+    monkeypatch.setattr(betrieb, "run_once", fake_run_once)
+
+    betrieb.main(["--db", str(tmp_path / "finance_ai.sqlite"), "--backup-dir", str(backups),
+                  "lauf", "--testlauf", run.id])
+
+    assert seen["test_start"] == run.started_at
