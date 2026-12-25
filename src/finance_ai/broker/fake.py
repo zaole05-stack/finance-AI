@@ -1,7 +1,7 @@
 """Schein-Broker im Speicher, nur für Tests.
 
 Führt Market-Orders sofort zum hinterlegten Kurs aus, ohne Gebühren. Kein
-Kredit, keine Leerverkäufe. Wie Trading 212 erkennt er Wiederholungen nicht:
+Kredit, keine Leerverkäufe. Wie ein echter Broker erkennt er Wiederholungen nicht:
 Dieselbe Client-Order-ID zweimal gesendet wird zweimal ausgeführt.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from decimal import Decimal
 
-from finance_ai.broker.api import ZERO, BrokerOrder, OrderStatus, OutcomeUnknown
+from finance_ai.broker.api import ZERO, BrokerOrder, NotSent, OrderStatus, OutcomeUnknown
 from finance_ai.core.models import Side
 
 
@@ -24,6 +24,7 @@ class FakeBroker:
         # Client-Order-IDs aller Orders, die den Broker erreicht haben.
         self.received: list[str] = []
         self._reject_reason: str | None = None
+        self._refuse_reason: str | None = None
         self._timeout = False
         self._drop = False
         self._partial: Decimal | None = None
@@ -32,6 +33,10 @@ class FakeBroker:
 
     def reject_next(self, reason: str) -> None:
         self._reject_reason = reason
+
+    def refuse_next(self, reason: str) -> None:
+        """Die Order geht gar nicht erst hinaus, ein neuer Versuch ist erlaubt."""
+        self._refuse_reason = reason
 
     def timeout_next(self) -> None:
         """Der Broker nimmt die Order an und führt sie aus, die Antwort geht verloren."""
@@ -69,6 +74,9 @@ class FakeBroker:
     def place_order(
         self, client_order_id: str, ticker: str, side: Side, quantity: Decimal
     ) -> BrokerOrder:
+        if self._refuse_reason is not None:
+            reason, self._refuse_reason = self._refuse_reason, None
+            raise NotSent(reason)
         if self._drop:
             self._drop = False
             raise OutcomeUnknown("Zeitüberschreitung beim Senden")
@@ -80,7 +88,7 @@ class FakeBroker:
             raise OutcomeUnknown("Zeitüberschreitung nach dem Senden")
         return order
 
-    def order_status(self, client_order_id: str) -> BrokerOrder | None:
+    def order_status(self, client_order_id: str, **_: object) -> BrokerOrder | None:
         return self._orders.get(client_order_id)
 
     def _execute(

@@ -4,20 +4,18 @@ Stand: 2026-12-10 · Grundlage: [KONZEPT.md](KONZEPT.md)
 
 ## Ziel der ersten Ausbaustufe
 
-Ein System, das **6 Monate Paper Trading** fährt und am Ende die Entscheidungsregel
-aus dem Konzept beantworten kann: Schlägt das Haupt-Portfolio oder ein einzelner
-Experte den Small-Cap-ETF, nach Kosten, sofort ausgeführt und mit 1 Stunde
-Verzögerung?
+Ein **Backtest**, der die Entscheidungsregel aus dem Konzept beantwortet:
+Schlägt die Strategie den Small-Cap-ETF nach Kosten? Danach ein **technischer
+Test** von mindestens 10 Handelstagen auf dem Paper-Konto von Interactive
+Brokers, der die Orders, den Abgleich und die Warnungen prüft.
 
-Echtes Geld, eine Broker-Anbindung und kostenpflichtige Daten-APIs gehören
-**nicht** zu dieser Stufe.
+Echtes Geld und kostenpflichtige Daten-APIs gehören **nicht** zu dieser Stufe.
 
-> **Zur Klärung:** [WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md) (PR #24)
-> ersetzt die 6 Monate Paper Trading durch einen Backtest mit zurückgehaltenem
-> Zeitraum und einen kurzen technischen Test auf einem Paper-Konto des Brokers.
-> Die Einwandfrist ist ohne Kommentar abgelaufen, KONZEPT und dieser Plan sind
-> aber noch nicht angepasst. Bis das Team den Beschluss bestätigt, bleibt der
-> Text hier unverändert. Siehe [BEREICH-A.md](BEREICH-A.md), Offen 11.
+> **Beschlossen am 25.12.2026:** Der Backtest mit zurückgehaltenem Zeitraum und
+> der kurze Test auf dem Paper-Konto ersetzen die 6 Monate Paper Trading
+> ([WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md)). Entschieden hat A, der das
+> Projekt vorerst allein führt. Siehe [BEREICH-A.md](BEREICH-A.md), Offen 11
+> und 12.
 
 ## Technische Entscheidungen (Vorschlag, noch änderbar)
 
@@ -181,9 +179,10 @@ nach Kosten geschlagen hätte: [Plan](plans/2026-11-26-insider-backtest.md).
 - [ ] Vor dem Start: OneDrive-Backup einmal zurückspielen, offene Punkte aus [BEREICH-A.md](BEREICH-A.md) klären
 - [x] Technischer Test auf dem Paper-Konto vorbereitet, gegen einen
       Schein-Broker geprüft ([PILOT.md](PILOT.md))
-- [ ] Broker wählen, Adapter bauen, technischen Test bestehen
-- [ ] 6 Monate Paper Trading im Dauerbetrieb (steht zur Klärung, siehe oben)
-- [ ] Auswertung nach der Entscheidungsregel aus dem Konzept
+- [x] Broker gewählt (Interactive Brokers), Adapter gebaut, noch nicht am echten Gateway
+      gelaufen ([BROKER.md](BROKER.md))
+- [ ] Technischen Test bestehen
+- [ ] Backtest nach der Entscheidungsregel aus dem Konzept auswerten
 
 ## Zusammenarbeit
 

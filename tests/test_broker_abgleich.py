@@ -86,7 +86,7 @@ def test_nicht_klaerbare_order_haelt_den_abgleich_auf(conn, broker):
         def __getattr__(self, name):
             return getattr(broker, name)
 
-        def order_status(self, client_order_id):
+        def order_status(self, client_order_id, **kw):
             raise BrokerError("nicht erreichbar")
 
     result = reconcile_journal(OrderJournal(conn, StatusOffline(), "paper"), LATER)

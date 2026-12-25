@@ -29,7 +29,7 @@ from types import SimpleNamespace
 
 from finance_ai.betrieb import list_operation_runs
 from finance_ai.boersenzeiten import boerse_offen, kalender_bis, kaufschluss
-from finance_ai.broker import Broker
+from finance_ai.broker import Broker, NotSent
 from finance_ai.broker.abgleich import Reconciliation, reconcile_journal
 from finance_ai.broker.abschaltung import check_shutdown, shutdown_state
 from finance_ai.broker.api import ZERO, OrderStatus
@@ -297,6 +297,9 @@ class _Schritt:
         except sqlite3.IntegrityError:
             # Ein zweiter Lauf zur selben Zeit hat sie gerade eingetragen.
             self.hinweise.append(f"{order.ticker}: Order läuft schon in einem anderen Lauf")
+            return False
+        except NotSent as error:
+            self.fehler.append(f"{order.ticker}: nicht gesendet, {error}")
             return False
         if entry.status is OrderStatus.PENDING:
             self.hinweise.append(f"{order.ticker}: Ausgang der Order unklar")

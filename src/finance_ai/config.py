@@ -101,6 +101,27 @@ def mail_settings() -> MailSettings | None:
                         values["SMTP_PASSWORD"], sender, values["MAIL_TO"])
 
 
+@dataclass(frozen=True, slots=True)
+class IbkrZugang:
+    konto: str = field(repr=False)
+    port: int
+
+
+def ibkr_zugang() -> IbkrZugang:
+    """Paper-Konto und Port des IB Gateways auf diesem Rechner.
+
+    Fehlermeldungen nennen nur den Namen der Variablen, nie ihren Wert.
+    """
+    konto = os.environ.get("FINANCE_AI_IBKR_ACCOUNT", "").strip()
+    if not konto.isalnum():
+        raise MissingSetting("FINANCE_AI_IBKR_ACCOUNT fehlt oder ist nicht brauchbar.")
+    port = os.environ.get("FINANCE_AI_IBKR_PORT", "").strip() or "4002"
+    if port not in ("4002", "7497"):
+        raise MissingSetting("FINANCE_AI_IBKR_PORT muss 4002 (Gateway) oder 7497 (TWS) sein, "
+                             "die Paper-Ports.")
+    return IbkrZugang(konto, int(port))
+
+
 def push_url() -> str | None:
     """Geheime Adresse des Push-Diensts. None: kein Push eingerichtet."""
     value = os.environ.get("FINANCE_AI_PUSH_URL", "").strip()
