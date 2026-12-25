@@ -367,6 +367,7 @@ CREATE TABLE pilot_laeufe (
     cash      TEXT,
     abgleich  TEXT,
     gesendet  INTEGER NOT NULL,
+    hinweise  TEXT,
     fehler    TEXT,
     PRIMARY KEY (account, at)
 );

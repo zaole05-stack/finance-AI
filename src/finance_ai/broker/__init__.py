@@ -1,6 +1,6 @@
 """Broker-neutrale Schicht: Schnittstelle, Order-Journal, Abgleich, Abschaltung.
 
-Noch nicht in den stündlichen Lauf eingehängt. Es gibt nur den Schein-Broker.
+In den stündlichen Lauf hängt sie `finance_ai.pilot` ein. Es gibt nur den Schein-Broker.
 
 - `api`: Schnittstelle `Broker` und ihre Typen
 - `fake`: Schein-Broker für Tests

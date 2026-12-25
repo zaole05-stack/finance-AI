@@ -773,21 +773,25 @@ def next_year_gaps(conn: sqlite3.Connection, run: TestRun, now: datetime) -> str
             f"{day_ranges(gaps)}.")
 
 
-def _run(conn: sqlite3.Connection, args, backup_dir: Path) -> int:
+def _run(conn: sqlite3.Connection, args, backup_dir: Path, clock: Clock) -> int:
     from finance_ai.config import sec_user_agent
     from finance_ai.data.sec_edgar import EdgarClient
     from finance_ai.decision.agent import yahoo_market_cap
+    from finance_ai.pilot.lauf import nach_dem_lauf
 
     run = _require_run(conn, args.testlauf)
+    prices = CachedPriceSource(conn, adjust=True)
     result = run_once(
         conn, run,
         history_checked(conn, run, edgar_scan(
             EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
         )),
-        CachedPriceSource(conn, adjust=True),
-        yahoo_market_cap, backup_dir,
+        prices, yahoo_market_cap, backup_dir,
     )
     print(_line(result, run))
+    pilot = nach_dem_lauf(conn, run, prices, clock())
+    if pilot:
+        print(pilot)
     _heartbeat()
     if run.is_ended:
         print(f"Testlauf {run.id} ist seit {run.ended_at:%Y-%m-%d %H:%M} UTC beendet: nur noch "
@@ -1076,7 +1080,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
         if args.command == "testlauf-anlegen":
             return _create(conn, args, clock())
         if args.command == "lauf":
-            return _run(conn, args, backup_dir)
+            return _run(conn, args, backup_dir, clock)
         if args.command == "kurse-faktor":
             return _set_price_factor(conn, args, clock())
         if args.command == "bugfix":
