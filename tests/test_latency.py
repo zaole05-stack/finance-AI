@@ -27,6 +27,7 @@ from finance_ai.latency.analysis import (
     outcome,
     render_report,
     verdict,
+    weekly_counts,
 )
 from finance_ai.latency.minute_prices import (
     MINUTE,
@@ -337,6 +338,10 @@ def test_run_keeps_polling_while_other_feed_request_hangs():
 # --- Aufgabe 3: Minutenkurse --------------------------------------------------------
 
 
+NOV24 = {"start": date(2026, 11, 24), "end": date(2026, 11, 24)}
+DEC7_11 = {"start": date(2026, 12, 7), "end": date(2026, 12, 11)}
+
+
 def et(*args) -> datetime:
     return datetime(*args, tzinfo=EASTERN)
 
@@ -522,7 +527,7 @@ def test_backlog_is_the_first_poll_of_each_run():
 
 
 def test_report_counts_every_group():
-    text = render_report(conn_with_mixed_sightings())
+    text = render_report(conn_with_mixed_sightings(), **NOV24)
     for label in ("Messgruppe", "ohne Kurs", "außerhalb der Handelszeit", "Rückstand beim Start",
                   "Lücken im Feed", "Abruffehler", "seen_at − accepted_at", "Uhr", "Urteil"):
         assert label in text, label
@@ -533,22 +538,23 @@ def test_report_counts_every_group():
     assert "OFFEN" in text  # n = 1 < 30
 
 
-def test_report_shows_polls_failures_and_longest_pause_within_a_run():
+def test_report_counts_polls_only_in_the_measuring_window():
     conn = connect()
-    day1, day2 = datetime(2026, 12, 7, 14, 30, tzinfo=UTC), datetime(2026, 12, 8, 14, 30, tzinfo=UTC)
+    day1, day2 = datetime(2026, 12, 7, 15, 0, tzinfo=UTC), datetime(2026, 12, 8, 15, 0, tzinfo=UTC)  # 10:00 ET
+    before, after = datetime(2026, 12, 4, 15, 0, tzinfo=UTC), datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
     with conn:
-        conn.executemany("INSERT INTO runs VALUES (?, ?)", [(to_db_time(day1), 0.1), (to_db_time(day2), 0.2)])
         conn.executemany("INSERT INTO polls VALUES (?, ?, ?, ?)", [
             (to_db_time(day1 + timedelta(seconds=1)), 0.1, "ok", 0),
             (to_db_time(day1 + timedelta(seconds=2)), 0.1, "ok", 0),
             (to_db_time(day1 + timedelta(seconds=3)), 2.0, "TimeoutError: timed out", 0),
-            (to_db_time(day1 + timedelta(seconds=6)), 0.1, "ok", 0),  # Pause 4,0 s
-            (to_db_time(day2 + timedelta(seconds=1)), 0.3, "ok", 0),  # neuer Lauf: keine Pause über Nacht
+            (to_db_time(day1 + timedelta(seconds=6)), 0.1, "ok", 0),
+            (to_db_time(day2 + timedelta(seconds=1)), 0.3, "ok", 0),
+            (to_db_time(before), 9.0, "HTTPError: 503", 0),  # vor dem Messzeitraum
+            (to_db_time(after), 9.0, "HTTPError: 503", 0),  # nach dem Messzeitraum
         ])
-    text = render_report(conn)
+    text = render_report(conn, start=date(2026, 12, 7), end=date(2026, 12, 8))
     assert "| Abrufe | 5 |" in text
     assert "| fehlgeschlagen | 1 (TimeoutError 1) |" in text
-    assert "| längste Pause zwischen erfolgreichen Abrufen | 4.0 s |" in text
     assert "| Dauer | 0.1 s | 0.3 s | 2.0 s |" in text
 
 
@@ -561,66 +567,125 @@ def insert_polls(conn, run_start: datetime, offsets_status: list[tuple[float, st
         ])
 
 
-def test_poll_days_flags_failure_rate_and_blind_time():
-    """Gestört: mehr als 5 % Fehler oder mehr als 5 min blind (Pausen über 10 s)."""
+def session_polls(conn, day: date, every: float = 5, first: float = 0, last: float = 23400,
+                  holes: tuple[tuple[float, float], ...] = (), run_start: datetime | None = None) -> None:
+    """Ein Lauf am Handelstag `day`: Abrufe alle `every` s von 09:30 + `first` bis 09:30 + `last`.
+
+    In `holes` (Sekunden nach 09:30, von, bis) scheitern die Abrufe.
+    """
+    open_ = et(day.year, day.month, day.day, 9, 30)
+    offsets, t = [], first
+    while t <= last:
+        failed = any(lo <= t < hi for lo, hi in holes)
+        offsets.append((t, "TimeoutError: timed out" if failed else "ok"))
+        t += every
+    start = run_start or open_ + timedelta(seconds=first)
+    insert_polls(conn, start, [(o - (start - open_).total_seconds(), st) for o, st in offsets])
+
+
+def test_poll_days_flag_only_blind_time():
+    """Gestört: mehr als 5 min blind (Pausen über 10 s). Die Fehlerquote zählt nicht (Nachtrag 10.12.)."""
     from finance_ai.latency.analysis import poll_days
 
     conn = connect()
-    ok = "ok"
-    timeout = "TimeoutError: timed out"
-    # 07.12.: 1 Fehler von 21 (4,8 %), aber eine Pause von 302 s (Ende zu Ende) -> gestört
-    insert_polls(conn, et(2026, 12, 7, 9, 25),
-                 [(t, ok) for t in range(19)] + [(19, timeout), (19 + 301, ok)])
-    # 08.12.: 2 Fehler von 20 (10 %), keine lange Pause -> gestört
-    insert_polls(conn, et(2026, 12, 8, 9, 25),
-                 [(t, ok) for t in range(18)] + [(18, timeout), (19, timeout)])
-    # 09.12.: kein Fehler, Pausen von 9,9 s zählen noch nicht als blind -> ungestört
-    insert_polls(conn, et(2026, 12, 9, 9, 25), [(t * 9.9, ok) for t in range(40)])
+    # 07.12.: eine Lücke von 305 s (Ende zu Ende) -> gestört
+    session_polls(conn, date(2026, 12, 7), holes=((1000, 1300),))
+    # 08.12.: jeder zweite Abruf scheitert (50 %), keine Pause über 10 s -> ungestört
+    session_polls(conn, date(2026, 12, 8), every=2.5, holes=tuple((t + 2.5, t + 5) for t in range(0, 23400, 5)))
+    # 09.12.: Pausen von 9,9 s zählen noch nicht als blind -> ungestört
+    session_polls(conn, date(2026, 12, 9), every=9.9)
 
     days = {d.day: d for d in poll_days(conn)}
     d7, d8, d9 = days[date(2026, 12, 7)], days[date(2026, 12, 8)], days[date(2026, 12, 9)]
-    assert (d7.polls, d7.failed, d7.blind_s, d7.disturbed) == (21, 1, pytest.approx(302), True)
-    assert (d8.polls, d8.failed, d8.blind_s, d8.disturbed) == (20, 2, 0, True)
+    assert (d7.failed, d7.blind_s, d7.disturbed) == (60, pytest.approx(305), True)
+    assert d8.failed / d8.polls == pytest.approx(0.5, abs=0.01)
+    assert (d8.blind_s, d8.disturbed) == (0, False)
     assert (d9.failed, d9.blind_s, d9.disturbed) == (0, 0, False)
     assert d9.longest_pause_s == pytest.approx(9.9)
 
 
-def test_poll_days_count_no_pause_overnight_between_runs():
+def test_poll_days_count_only_trading_hours():
+    """Blind ist nur Zeit von 09:30 bis Börsenschluss ohne erfolgreichen Abruf (Nachtrag 13.12.)."""
     from finance_ai.latency.analysis import poll_days
 
     conn = connect()
-    insert_polls(conn, et(2026, 12, 7, 9, 25), [(0, "ok"), (1, "ok")])
-    insert_polls(conn, et(2026, 12, 8, 9, 25), [(0, "ok"), (1, "ok")])
-    assert [d.blind_s for d in poll_days(conn)] == [0, 0]
+    # 07.12.: Lauf ab 09:25, bis 09:31 nur Fehler -> blind nur 09:30 bis 09:31:00,1, nicht ab 09:25
+    session_polls(conn, date(2026, 12, 7), first=-300, holes=((-300, 60),))
+    # 08.12.: später Start um 12:13 -> der Vormittag ist blind
+    session_polls(conn, date(2026, 12, 8), first=9780)
+    # 09.12.: Absturz um 10:00, kein neuer Lauf -> Rest bis 16:00 blind
+    session_polls(conn, date(2026, 12, 9), last=1800)
+    # 10.12.: Absturz um 10:00, neuer Lauf ab 10:01:30 -> die Lücke zwischen den Läufen ist blind
+    session_polls(conn, date(2026, 12, 10), last=1800)
+    session_polls(conn, date(2026, 12, 10), first=1890)
+    # 11.12.: Abrufe nach Börsenschluss bis 16:05 ändern nichts
+    session_polls(conn, date(2026, 12, 11), last=23700)
+
+    days = {d.day: d for d in poll_days(conn)}
+    assert days[date(2026, 12, 7)].blind_s == pytest.approx(60.1)
+    assert days[date(2026, 12, 8)].blind_s == pytest.approx(9780.1)
+    assert days[date(2026, 12, 9)].blind_s == pytest.approx(23400 - 1800.1)
+    assert days[date(2026, 12, 10)].blind_s == pytest.approx(90)
+    assert days[date(2026, 12, 11)].blind_s == 0
+    assert days[date(2026, 12, 11)].longest_pause_s == pytest.approx(5)
 
 
-def test_poll_days_measure_pause_from_last_completion_with_overlapping_threads():
-    """Zwei Threads: Ein früh gestarteter, langsamer Abruf endet nach einem späteren."""
+def test_poll_days_end_the_session_early_on_short_days():
+    """24.12.2026: Schluss um 13:00, danach ist nichts blind."""
     from finance_ai.latency.analysis import poll_days
 
     conn = connect()
-    start = et(2026, 12, 7, 9, 25)
-    with conn:
-        conn.execute("INSERT INTO runs VALUES (?, ?)", (to_db_time(start), 0.1))
-        conn.executemany("INSERT INTO polls VALUES (?, ?, ?, ?)", [
-            (to_db_time(start + timedelta(seconds=t)), d, "ok", 0)
-            for t, d in [(0, 1.9), (0.5, 0.1), (11.7, 0.1)]  # Enden 1,9 / 0,6 / 11,8
-        ])
+    session_polls(conn, date(2026, 12, 24), last=3.5 * 3600)
     (day,) = poll_days(conn)
-    assert day.longest_pause_s == pytest.approx(9.9)  # 11,8 − 1,9, nicht 11,8 − 0,6
-    assert day.blind_s == 0
+    assert (day.blind_s, day.longest_pause_s) == (0, pytest.approx(5))
+
+
+def test_poll_days_measure_pauses_from_the_end_of_overlapping_polls():
+    """Ein langsamer Abruf zählt ab seinem Ende, nicht ab seinem Start."""
+    from finance_ai.latency.analysis import poll_days
+
+    conn = connect()
+    session_polls(conn, date(2026, 12, 7), holes=((1000, 1015),))  # Erfolge enden 995,1 und 1015,1
+    slow = et(2026, 12, 7, 9, 30) + timedelta(seconds=999)
+    with conn:
+        conn.execute("INSERT INTO polls VALUES (?, ?, ?, ?)", (to_db_time(slow), 9.0, "ok", 1))  # endet 1008
+    (day,) = poll_days(conn)
+    assert day.blind_s == pytest.approx(12.9)  # 995,1 bis 1008; ab Start wären es 16,1 s (999 bis 1015,1)
+
+
+def test_poll_days_ignore_polls_on_days_without_trading():
+    from finance_ai.latency.analysis import poll_days
+
+    conn = connect()
+    insert_polls(conn, et(2026, 12, 12, 10, 0), [(0, "ok"), (100, "ok")])  # Samstag
+    insert_polls(conn, et(2026, 12, 25, 10, 0), [(0, "ok"), (100, "ok")])  # Weihnachten
+    assert [(d.polls, d.blind_s, d.longest_pause_s) for d in poll_days(conn)] == [(2, 0, 0), (2, 0, 0)]
+
+
+def test_session_pauses_measure_from_last_completion_with_overlapping_threads():
+    """Zwei Threads: Ein früh gestarteter, langsamer Abruf endet nach einem späteren."""
+    from finance_ai.latency.analysis import session_pauses
+
+    open_ = et(2026, 12, 7, 9, 30)
+    ends = [open_ + timedelta(seconds=s) for s in (1.9, 0.6, 11.8)]
+    before = open_ - timedelta(seconds=30)  # vor der Öffnung, zählt nicht
+    assert session_pauses([before, *ends], open_, open_ + timedelta(seconds=11.8)) == pytest.approx(
+        [0.6, 1.3, 9.9])  # 11,8 − 1,9, nicht 11,8 − 0,6; das Ende bei 11,8 ist der Schluss
 
 
 def test_report_lists_poll_days_and_side_verdict_without_disturbed_days():
     """Das Haupturteil zählt alle Tage; ohne gestörte Tage nur als Nebenangabe."""
-    conn = conn_with_mixed_sightings()  # GOOD am 24.11. in der Messgruppe
+    conn = conn_with_mixed_sightings()  # GOOD am 24.11. in der Messgruppe, Lauf ab 09:25
+    start = et(2026, 11, 24, 9, 25)
     with conn:
         conn.executemany("INSERT INTO polls VALUES (?, ?, ?, ?)", [
-            (to_db_time(et(2026, 11, 24, 9, 30, s)), 0.1, "ok" if s % 2 else "TimeoutError: x", 0)
-            for s in range(10)
+            (to_db_time(start + timedelta(seconds=t)), 0.1, status, 0)
+            for t, status in [(1, "ok"), (2, "TimeoutError: x"), (3, "ok"), (403, "ok")]  # Pause 400 s
         ])
-    text = render_report(conn)
-    assert "| 2026-11-24 | 10 | 5 (50.0 %) | 0 s | 2.0 s | ja |" in text
+    text = render_report(conn, **NOV24)
+    # Erfolge vor 09:30 zählen nicht: blind 09:30 bis 09:31:43,1 und von dort bis 16:00
+    assert "| 2026-11-24 | 4 | 1 (25.0 %) | 23400 s | 23296.9 s | ja |" in text
+    assert "| längste Pause ohne erfolgreichen Abruf (Handelszeit) | 23296.9 s |" in text
     assert "**OFFEN**: n = 1" in text  # Haupturteil unverändert
     assert "Ohne gestörte Tage (1 von 1 Tagen gestört, ändert das Urteil nicht): **OFFEN**, n = 0" in text
 
@@ -687,7 +752,7 @@ def conn_with_typed_sightings(counts: dict[str, int], after: dict[str, str | lis
 
 def test_report_insider_type_section():
     text = render_report(conn_with_typed_sightings({"routine": 1, "opp": 1, "none": 1},
-                                                   {"routine": "1.01", "opp": "1.05", "none": "1.00"}))
+                                                   {"routine": "1.01", "opp": "1.05", "none": "1.00"}), **DEC7_11)
     assert "## Insider-Typ (Nebenauswertung)" in text
     assert "| Routine | 1 |" in text
     assert "| opportunistisch | 1 | +0.00 % | +0.00 % | +5.00 % | +5.00 % |" in text
@@ -707,7 +772,7 @@ def test_side_verdict_uses_only_opportunistic():
     """Über fünf Handelstage gestreut, damit der Tages-Bootstrap ein echtes Intervall liefert."""
     text = render_report(conn_with_typed_sightings(
         {"routine": 30, "opp": 30},
-        {"routine": ["0.96", "0.97", "0.98"], "opp": ["1.02", "1.03", "1.05"]}))
+        {"routine": ["0.96", "0.97", "0.98"], "opp": ["1.02", "1.03", "1.05"]}), **DEC7_11)
     assert "**WEITER** für opportunistische Käufe: n = 30" in text
     assert "**VERWORFEN**: n = 60" in text
     side = _intervals(text.split("## Insider-Typ")[1])[0]
@@ -719,11 +784,11 @@ def test_main_verdict_unchanged_by_types():
     conn = conn_with_typed_sightings(
         {"opp": 30, "routine": 15},
         {"opp": ["1.02", "1.03", "1.04"], "routine": ["0.90", "0.92", "0.94"]})
-    with_types = render_report(conn)
+    with_types = render_report(conn, **DEC7_11)
     with conn:
         conn.execute("DELETE FROM sighting_owners")
         conn.execute("DELETE FROM owner_lookups")
-    without = render_report(conn)
+    without = render_report(conn, **DEC7_11)
     head = lambda t: t.split("## Zählungen")[0]
     assert "**VERWORFEN**: n = 45" in head(with_types)
     assert "**WEITER** für opportunistische Käufe: n = 30" in with_types
@@ -742,3 +807,63 @@ def test_poll_stops_at_until_time_et():
     now[0] = et(2026, 12, 7, 16, 5)
     assert stop()
     assert stop_at(None, lambda: now[0])() is False  # ohne --until: läuft bis Strg+C
+
+
+def test_weekly_counts_group_measured_outcomes_by_week_and_day():
+    def o(day: int, hour: int) -> Outcome:
+        return Outcome(sighting(f"T{day}{hour}", accepted=et(2026, 12, day, hour, 0)),
+                       Decimal("0"), Decimal("0"))
+
+    # 07.12. (Mo) und 11.12. (Fr) liegen in einer Woche, 14.12. (Mo) in der nächsten.
+    outcomes = [o(7, 10), o(11, 10), o(11, 11), o(14, 10)]
+    assert weekly_counts(outcomes) == [(date(2026, 12, 7), 2, 3), (date(2026, 12, 14), 1, 1)]
+    assert weekly_counts([]) == []
+
+
+def test_report_shows_measured_group_per_week():
+    text = render_report(conn_with_mixed_sightings(), **NOV24)
+    assert "Messgruppe je Woche" in text
+    assert "| Woche ab | Handelstage mit Messfällen | Messfälle mit Kurs |" in text
+
+
+def test_report_counts_only_sightings_in_the_measuring_window():
+    """Nachtrag 13.12.: Messgruppe nur aus dem festgelegten Zeitraum, späteres Pollen zählt nicht."""
+    conn = conn_with_mixed_sightings()
+    save_sighting(conn, sighting("NEXT", accepted=et(2026, 11, 25, 10, 0)))
+    save_bars(conn, [bar("NEXT", et(2026, 11, 25, 9, 59), "1.00", "1.00"),
+                     bar("NEXT", et(2026, 11, 25, 10, 1), "1.00", "1.00"),
+                     bar("NEXT", et(2026, 11, 25, 10, 30), "1.00", "1.00")])
+    inside = render_report(conn, **NOV24)
+    assert "Messzeitraum 2026-11-24 bis 2026-11-24" in inside
+    assert "| Messgruppe mit Kurs | 1 |" in inside
+    longer = render_report(conn, start=date(2026, 11, 24), end=date(2026, 11, 25))
+    assert "| Messgruppe mit Kurs | 2 |" in longer
+
+
+def test_report_lists_trading_days_without_any_run_as_blind():
+    """Ein Handelstag im Zeitraum ohne Lauf ist ganz blind (6,5 h) und gestört."""
+    conn = conn_with_mixed_sightings()  # Lauf nur am 24.11.
+    text = render_report(conn, start=date(2026, 11, 24), end=date(2026, 11, 25))
+    assert "| 2026-11-25 | 0 | – | 23400 s | 23400.0 s | ja |" in text
+
+
+def test_report_cli_refuses_before_the_measurement_ends(tmp_path, monkeypatch):
+    """Kein früher Blick: report erst nach dem letzten Messtag (05.01.2027, verlängert 03.02.2027)."""
+    from finance_ai.latency import __main__ as cli
+
+    db, out = tmp_path / "l.sqlite", tmp_path / "bericht.md"
+    connect(db).close()
+    monkeypatch.setattr(cli, "today_et", lambda: date(2027, 1, 5))
+    with pytest.raises(SystemExit, match="2027-01-05"):
+        cli.main(["report", "--db", str(db), "--out", str(out)])
+    assert not out.exists()
+
+    monkeypatch.setattr(cli, "today_et", lambda: date(2027, 1, 6))
+    cli.main(["report", "--db", str(db), "--out", str(out)])
+    assert "Messzeitraum 2026-12-07 bis 2027-01-05" in out.read_text(encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="2027-02-03"):
+        cli.main(["report", "--verlaengert", "--db", str(db), "--out", str(out)])
+    monkeypatch.setattr(cli, "today_et", lambda: date(2027, 2, 4))
+    cli.main(["report", "--verlaengert", "--db", str(db), "--out", str(out)])
+    assert "Messzeitraum 2026-12-07 bis 2027-02-03" in out.read_text(encoding="utf-8")

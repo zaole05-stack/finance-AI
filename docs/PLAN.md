@@ -177,8 +177,11 @@ nach Kosten geschlagen hätte: [Plan](plans/2026-11-26-insider-backtest.md).
 
 - [x] Dauerbetrieb technisch bereit: Testlauf mit eingefrorenen Regeln,
       stündlicher Lauf, Protokoll, Bug-Fixes, Backup ([BETRIEB.md](BETRIEB.md))
-- [ ] Vor dem Start: Routine-Filter wirksam machen, OneDrive-Backup einmal
-      zurückspielen, offene Punkte aus [BEREICH-A.md](BEREICH-A.md) klären
+- [x] Routine-Filter wirksam im Lauf (Historie laden: [BETRIEB.md](BETRIEB.md))
+- [ ] Vor dem Start: OneDrive-Backup einmal zurückspielen, offene Punkte aus [BEREICH-A.md](BEREICH-A.md) klären
+- [x] Technischer Test auf dem Paper-Konto vorbereitet, gegen einen
+      Schein-Broker geprüft ([PILOT.md](PILOT.md))
+- [ ] Broker wählen, Adapter bauen, technischen Test bestehen
 - [ ] 6 Monate Paper Trading im Dauerbetrieb (steht zur Klärung, siehe oben)
 - [ ] Auswertung nach der Entscheidungsregel aus dem Konzept
 

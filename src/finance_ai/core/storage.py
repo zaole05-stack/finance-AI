@@ -269,9 +269,157 @@ BEGIN
 END;
 """
 
+# Welche Quartalsdatensätze der SEC in `insider_trades` vollständig geladen sind
+# (core/insider_history.py, Beschluss 14). Fehlt ein Quartal, ist die Einstufung
+# als Routine oder opportunistisch nicht verlässlich.
+_INSIDER_HISTORY_QUARTERS_V8 = """
+CREATE TABLE insider_history_quarters (
+    quarter   TEXT PRIMARY KEY CHECK (quarter GLOB '[0-9][0-9][0-9][0-9]q[1-4]'),
+    loaded_at TEXT NOT NULL,
+    trades    INTEGER NOT NULL CHECK (trades >= 0)
+);
+"""
+
+# Welche Tage aus den Tagesindizes der SEC vollständig in `insider_trades`
+# stehen (`betrieb historie-nachladen`). Sie schließen die Lücke zwischen dem
+# letzten Quartalsdatensatz und dem Teststart. `filings = 0`: kein Tagesindex,
+# obwohl ein späterer Tag einen hat (Feiertag).
+_INSIDER_HISTORY_DAYS_V9 = """
+CREATE TABLE insider_history_days (
+    day       TEXT PRIMARY KEY
+              CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    loaded_at TEXT NOT NULL,
+    filings   INTEGER NOT NULL CHECK (filings >= 0),
+    trades    INTEGER NOT NULL CHECK (trades >= 0)  -- neu gespeicherte Trades
+);
+"""
+
+# Erkannte Anpassungen der Kursreihe, vor allem Splits
+# (paper_trading/market_data.py, Lückenanalyse Befund 4). `factor` ist neuer
+# durch alter Kurs. Ab `effective_from` sah ein Lauf Kurse in neuer Größe,
+# Orders von davor rechnen in alten Stück.
+_PRICE_ADJUSTMENTS_V10 = """
+CREATE TABLE price_adjustments (
+    ticker      TEXT NOT NULL,
+    effective_from TEXT NOT NULL,
+    factor         TEXT NOT NULL CHECK (CAST(factor AS REAL) > 0),
+    PRIMARY KEY (ticker, effective_from)
+);
+"""
+
+# Order-Journal der Broker-Schicht (broker/journal.py). Die Absicht steht hier,
+# bevor die Order zum Broker geht. So schickt ein Wiederholungslauf nichts
+# doppelt. `client_order_id` ist die ID der Order und gilt über alle Konten.
+# `broker_shutdown`: Abschaltung je Konto (broker/abschaltung.py). Die Zeile
+# bleibt, bis der Kontoinhaber sie von Hand aufhebt.
+_BROKER_ORDERS_V11 = """
+CREATE TABLE broker_orders (
+    client_order_id TEXT PRIMARY KEY,
+    account         TEXT NOT NULL,
+    ticker          TEXT NOT NULL,
+    side            TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+    quantity        TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN (
+        'pending', 'lost', 'open', 'partially_filled', 'filled', 'rejected', 'cancelled'
+    )),
+    filled_quantity TEXT NOT NULL DEFAULT '0',
+    avg_price       TEXT,
+    reason          TEXT NOT NULL DEFAULT '',
+    broker_order_id TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX broker_orders_account ON broker_orders (account, created_at);
+
+CREATE TABLE broker_shutdown (
+    account       TEXT PRIMARY KEY,
+    triggered_at  TEXT NOT NULL,
+    account_value TEXT NOT NULL,
+    deposit       TEXT NOT NULL
+);
+"""
+
+# Test auf dem Paper-Konto (finance_ai/pilot/, docs/PILOT.md).
+# `pilot_konten`: Konto beim Broker und der Testlauf, dessen Hauptportfolio dort
+# gehandelt wird. `hoechststand` ist der höchste gemeldete Kontowert,
+# `warnstufe` die letzte gemeldete Stufe (0, 10 oder 20 %). `halted_at`: nach
+# einer Abweichung im Bestand angehalten, bis jemand sie von Hand klärt.
+# `pilot_laeufe`: was der Pilot je Lauf gesehen und getan hat.
+# `pilot_orders`: Orders, die nie zum Broker gehen.
+# `meldungen`: Postausgang für Mail und Push (meldungen.py).
+_PILOT_V12 = """
+CREATE TABLE pilot_konten (
+    account      TEXT PRIMARY KEY,
+    test_run     TEXT NOT NULL UNIQUE REFERENCES test_runs(id),
+    adapter      TEXT NOT NULL,
+    deposit      TEXT NOT NULL,
+    max_loss     TEXT NOT NULL,
+    started_at   TEXT NOT NULL,
+    hoechststand TEXT NOT NULL,
+    warnstufe    INTEGER NOT NULL DEFAULT 0,
+    halted_at    TEXT,
+    halt_reason  TEXT
+);
+CREATE TABLE pilot_laeufe (
+    account   TEXT NOT NULL REFERENCES pilot_konten(account),
+    at        TEXT NOT NULL,
+    wert      TEXT,
+    cash      TEXT,
+    abgleich  TEXT,
+    gesendet  INTEGER NOT NULL,
+    hinweise  TEXT,
+    fehler    TEXT,
+    PRIMARY KEY (account, at)
+);
+CREATE TABLE pilot_orders (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+    account  TEXT NOT NULL REFERENCES pilot_konten(account),
+    ergebnis TEXT NOT NULL CHECK (ergebnis IN ('verfallen', 'entfaellt')),
+    grund    TEXT NOT NULL,
+    at       TEXT NOT NULL
+);
+CREATE TABLE meldungen (
+    id         INTEGER PRIMARY KEY,
+    account    TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    kanal      TEXT NOT NULL CHECK (kanal IN ('mail', 'push')),
+    betreff    TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    sent_at    TEXT,
+    versuche   INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    UNIQUE (account, key, kanal)
+);
+"""
+
+# Einordnung der Marktlage je Berechnung (regime/check.py). Rein beobachtend,
+# keine Order hängt daran. `werte` hält Decimal als Text, `basisraten` nur die
+# Klassennamen der Fixture, `plan` die Präregistrierung, nach der gerechnet wurde.
+# `historisch` = 1: Rückblick von Hand (`check --at`), keine Beobachtung des Laufs.
+_REGIME_SNAPSHOTS_V13 = """
+CREATE TABLE regime_snapshots (
+    id                  INTEGER PRIMARY KEY,
+    at                  TEXT NOT NULL,
+    regime              TEXT NOT NULL CHECK (regime IN
+                        ('rezessionsrisiko', 'inflation', 'straffung', 'normal', 'unbekannt')),
+    gruende             TEXT NOT NULL,
+    werte               TEXT NOT NULL,
+    verstaerker_aktiv   INTEGER NOT NULL,
+    verstaerker_messbar INTEGER NOT NULL,
+    basisraten          TEXT NOT NULL,
+    quellen             TEXT NOT NULL,
+    plan                TEXT NOT NULL,
+    historisch          INTEGER NOT NULL DEFAULT 0 CHECK (historisch IN (0, 1))
+);
+CREATE INDEX regime_snapshots_at ON regime_snapshots (historisch, at);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
-    _OPERATION_RUNS_V6, _BUG_FIXES_V7,
+    _OPERATION_RUNS_V6, _BUG_FIXES_V7, _INSIDER_HISTORY_QUARTERS_V8,
+    _INSIDER_HISTORY_DAYS_V9, _PRICE_ADJUSTMENTS_V10,
+    _BROKER_ORDERS_V11, _PILOT_V12, _REGIME_SNAPSHOTS_V13,
 )
 
 

@@ -16,6 +16,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"finance_ai.regime" = ["*.csv"]
+
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 

@@ -23,10 +23,10 @@ sie nachträglich anzusehen. Was dabei auffällt, kommt als eigener PR.
 | 8 Backups | ja, OneDrive-Probelauf fehlt | `core/backup.py`, `betrieb.py backup-pruefen` |
 | 9–10 Notenschlüssel `confidence`, 0,5 als Standard | nein, Abstimmung offen | `experts/insider.py` setzt weiter 0,6 für die oberste Führung (B) |
 | 11 Oberste Führung als eigene Regel | nein | siehe Beschluss 11 |
-| 12 `tags` am `Signal` | ja in `core/`, nein im Experten | `core/models.py`. `experts/insider.py` setzt noch keine Tags (B) |
+| 12 `tags` am `Signal` | ja | `core/models.py`, gesetzt in `experts/insider.py` |
 | 13 Tabelle der Insider-Historie | ja | `insider_trades` (Migration 4), `core/insider_history.py` |
-| 14 Historie vor dem Start laden | **nein** | kein Ladebefehl für `insider_trades` in `finance_ai.sqlite` |
-| 15 Einstufung routine/opportunistic/unclassified | ja als Funktion, nicht im Lauf | `core/insider_history.classify_owner`, wird nirgends aufgerufen |
+| 14 Historie vor dem Start laden | Befehle da, Laden gehört vor jeden Start | `betrieb.py historie-laden`, `historie-nachladen`, Prüfung mit `startklar` |
+| 15 Einstufung routine/opportunistic/unclassified | ja | `core/insider_history.classify_owner`, im Lauf über `betrieb.history_classifier` |
 | 16–17 Tag-Filter und Portfolios | ja | `core/testrun.default_portfolios`, `decision/run.py` |
 
 Folge: Der Routine-Ausschluss ist gebaut, **wirkt aber noch nicht**. Kein Signal
@@ -266,7 +266,15 @@ Zehntel übrig bliebe, wären es etwa 8 pro Woche. Bei 10 Plätzen und 91 Tagen
 Haltedauer werden im Mittel weniger als 1 Platz pro Woche frei.
 
 Der Backtest-Plan von B schlägt vor, dass der Datencheck die Zählung im
-Nachlauf ersetzt (Schritt 0). A übernimmt das. Ein eigener Nachlauf entfällt.
+Nachlauf ersetzt (Schritt 0). A übernimmt das.
+
+**Nachtrag 14.12.2026:** Der eigene Nachlauf bleibt trotzdem im Projekt
+(`python -m finance_ai.nachlauf`, Entscheidung A). Er war schon gebaut und
+liefert, was oben noch nicht abgezogen ist: die Aufteilung in Routine,
+opportunistisch und nicht einstufbar, für April bis September 2026. Ergebnis
+und Grenzen: [Nachlauf Signalmenge](plans/2026-12-11-nachlauf-signalmenge.md).
+Er zählt nur und rechnet keine Rendite. Der Datencheck von B bleibt die
+Grundlage für die Frage, ob sich die Plätze füllen.
 
 **Daraus folgt eine neue Frage:** Es gibt viel mehr Kandidaten als freie
 Plätze. Welche gekauft werden, entscheidet heute die Reihenfolge in `decide()`:
@@ -347,8 +355,8 @@ eingefrorenen Regelwerk des Testlaufs und müssen daher vor dem Start feststehen
 
 Die Umsetzung aus dem Stand vom 2026-11-26 ist bis zum Einstiegsbefehl
 erledigt (Migrationen und Backup, Testlauf mit Portfolio-Filtern, `tags`,
-Tabelle der Insider-Historie, `betrieb lauf`). Die Zählung im Nachlauf entfällt
-(Offen 4). Es bleibt:
+Tabelle der Insider-Historie, `betrieb lauf`). Die Zählung im Nachlauf ist
+ergänzend gebaut (Offen 4, Nachtrag 14.12.). Es bleibt:
 
 1. **Historie vor dem Start laden (Beschluss 14):** ein Befehl, der die
    Quartalsdatensätze mit Owner-CIK in `insider_trades` von
