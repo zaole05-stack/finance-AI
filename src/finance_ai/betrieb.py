@@ -21,7 +21,10 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 
 1. tägliches Backup, falls fällig (Beschluss 8);
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Gespeicherte
-   Signale werden nicht doppelt angelegt. Jedes Signal bekommt dabei aus der
+   Signale werden nicht doppelt angelegt. Reicht der Feed der SEC nicht so weit
+   zurück, füllen die Tagesindizes die Lücke. Fehlt ein Index noch, steht das
+   als Fehler im Protokoll, und der nächste Lauf scannt ab dem offenen Tag
+   wieder. Jedes Signal bekommt dabei aus der
    Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
    oder `unclassified` (Beschluss 15). Die Käufe und Verkäufe jeder gescannten
    Meldung kommen in diese Tabelle (Beschluss 14). Fehlen der Tabelle Werktage,
@@ -92,6 +95,23 @@ if TYPE_CHECKING:
 
 # Liefert die Signale aus Meldungen zwischen `since` und `now`.
 Scan = Callable[[datetime, datetime], list[Signal]]
+
+
+class IncompleteScan(Exception):
+    """Ein `Scan` wirft das, wenn er nicht den ganzen Zeitraum sehen konnte.
+
+    Der Lauf speichert `signals`. Der Scan-Zeitraum rückt nur bis
+    `complete_until` vor, ohne Angabe gar nicht: Ab dort scannt der nächste Lauf.
+    """
+
+    def __init__(
+        self, signals: list[Signal], reason: str, complete_until: datetime | None = None
+    ) -> None:
+        super().__init__(reason)
+        self.signals = signals
+        self.complete_until = complete_until
+
+
 Clock = Callable[[], datetime]
 
 # Lädt die gewünschten Quartalsdatensätze und gibt die vorhandenen zurück.
@@ -198,8 +218,13 @@ def run_once(
     since, until, new = scan_start(conn, run), None, 0
     if not run.is_ended:
         try:
-            new = storage.save_new_signals(conn, scan(since, now))
-            until = now
+            try:
+                signals, done = scan(since, now), now
+            except IncompleteScan as gap:
+                signals, done = gap.signals, max(since, gap.complete_until or since)
+                errors.append(f"Scan: {gap}")
+            new = storage.save_new_signals(conn, signals)
+            until = done
         except Exception as error:  # noqa: BLE001
             errors.append(f"Scan: {error}")
 
@@ -343,11 +368,23 @@ def history_recorder(conn: sqlite3.Connection) -> OnFiling:
 def edgar_scan(
     client, classify: Classify | None = None, on_filing: OnFiling | None = None
 ) -> Scan:
-    """Atom-Feed für die letzten Stunden, Tagesindizes für längere Lücken.
+    """Atom-Feed für die letzten Stunden, Tagesindizes für alles, was davor fehlt.
 
-    Der Feed reicht nur einige hundert Meldungen zurück. War der Laptop länger
-    aus, holen die Tagesindizes die Tage seit `since` nach. Doppelte Signale
+    Der Feed zeigt höchstens 3.000 Einträge, an vollen Tagen weniger als einen
+    Tag. Zeigt er keinen Eintrag vor `since`, fehlen Meldungen: Dann kommen die
+    Tagesindizes der Tage von `since` bis zum ältesten Eintrag des Feeds dazu.
+    Die Tage sind Tage in New York, so heißen die Indizes. Doppelte Signale
     sind unschädlich.
+
+    Den Index eines Tages baut die SEC in der Nacht danach, ab etwa 22 Uhr New
+    York über einige Stunden (sec.gov, „Accessing EDGAR Data“). Braucht der
+    Scan den laufenden Tag, oder fehlt der Index von gestern oder enthält keine
+    Form-4-Meldung, bleibt die Lücke offen: `IncompleteScan` mit den Signalen,
+    die es schon gibt. Die Tage vor dem offenen Tag gelten als erledigt, der
+    nächste Lauf lädt sie nicht noch einmal. Gewartet wird höchstens einen Tag.
+    Ein älterer Tag ohne Index gilt als Feiertag, ein älterer Index ohne
+    Form-4-Meldung bleibt mit einer Warnung aus. Sonst stünde der Scan-Zeitraum
+    für immer.
 
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
@@ -360,18 +397,64 @@ def edgar_scan(
     Pause über den Jahreswechsel soll ein Signal vom Januar die Meldungen vom
     Dezember schon kennen.
     """
-    from finance_ai.experts.insider import scan_day, scan_recent
+    from finance_ai.data import sec_edgar
+    from finance_ai.experts.insider import scan_filings
+
+    def check(refs) -> list[Signal]:
+        return scan_filings(client, refs, classify=classify, on_filing=on_filing)
 
     def scan(since: datetime, now: datetime) -> list[Signal]:
+        feed = sec_edgar.read_form4_feed(client, since)
         signals: list[Signal] = []
-        if now - since > timedelta(days=1):
-            day = since.date()
-            while day < now.date():
-                signals += scan_day(client, day, classify=classify, on_filing=on_filing)
+        open_gap, done = None, None
+        if not feed.reached:
+            missing_before = (feed.oldest or now).astimezone(insider_history.NEW_YORK)
+            today = now.astimezone(insider_history.NEW_YORK).date()
+            day = since.astimezone(insider_history.NEW_YORK).date()
+            while day <= missing_before.date() and open_gap is None:
+                open_gap = _fill_from_index(client, day, today, check, signals)
+                if open_gap:
+                    done = datetime(
+                        day.year, day.month, day.day, tzinfo=insider_history.NEW_YORK
+                    ).astimezone(UTC)
                 day += timedelta(days=1)
-        return signals + scan_recent(client, since, classify=classify, on_filing=on_filing)
+        signals += check(feed.refs)
+        if open_gap:
+            raise IncompleteScan(
+                signals,
+                f"Meldungen vor {missing_before:%d.%m.%Y %H:%M} Uhr New York fehlen: Der Feed "
+                f"der SEC reicht nicht bis zum letzten Scan zurück, und {open_gap}. Der "
+                "nächste Lauf versucht es wieder.",
+                complete_until=done,
+            )
+        return signals
 
     return scan
+
+
+def _fill_from_index(client, day, today, check, signals: list[Signal]) -> str | None:
+    """Hängt die Signale aus dem Tagesindex von `day` an. Sagt, warum der Tag offen bleibt."""
+    from finance_ai.data import sec_edgar
+
+    name = f"der Tagesindex vom {day:%d.%m.%Y}"
+    if day >= today:
+        return f"{name} erscheint erst nach Tagesende"
+    workday = day.weekday() < 5
+    may_still_come = workday and day == today - timedelta(days=1)
+    text = client.get(sec_edgar.daily_index_url(day))
+    refs = sec_edgar.parse_form4_index(text) if text is not None else []
+    if refs:
+        signals += check(refs)
+    elif text is None:
+        return f"{name} ist noch nicht da" if may_still_come else None
+    elif may_still_come:
+        return f"{name} enthält keine Form-4-Meldung"
+    elif workday:
+        _log.warning(
+            "Der Tagesindex vom %s enthält keine Form-4-Meldung, der Tag bleibt aus",
+            f"{day:%d.%m.%Y}",
+        )
+    return None
 
 
 # --- Befehlszeile ------------------------------------------------------------------
@@ -913,6 +996,8 @@ def _ready(conn: sqlite3.Connection, args, db: Path, backup_dir: Path, now: date
 def _line(r: OperationRun, run: TestRun) -> str:
     if r.scan_until is not None:
         scan = f"{r.new_signals} neue Signale"
+        if r.scan_until < r.started_at:
+            scan = f"Scan unvollständig, {scan}"
     elif run.ended_at is not None and r.started_at >= run.ended_at:
         scan = "kein Scan (Testlauf beendet)"
     else:
