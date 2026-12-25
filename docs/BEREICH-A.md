@@ -23,10 +23,10 @@ sie nachträglich anzusehen. Was dabei auffällt, kommt als eigener PR.
 | 8 Backups | ja, OneDrive-Probelauf fehlt | `core/backup.py`, `betrieb.py backup-pruefen` |
 | 9–10 Notenschlüssel `confidence`, 0,5 als Standard | nein, Abstimmung offen | `experts/insider.py` setzt weiter 0,6 für die oberste Führung (B) |
 | 11 Oberste Führung als eigene Regel | nein | siehe Beschluss 11 |
-| 12 `tags` am `Signal` | ja in `core/`, nein im Experten | `core/models.py`. `experts/insider.py` setzt noch keine Tags (B) |
+| 12 `tags` am `Signal` | ja | `core/models.py`, gesetzt in `experts/insider.py` |
 | 13 Tabelle der Insider-Historie | ja | `insider_trades` (Migration 4), `core/insider_history.py` |
-| 14 Historie vor dem Start laden | **nein** | kein Ladebefehl für `insider_trades` in `finance_ai.sqlite` |
-| 15 Einstufung routine/opportunistic/unclassified | ja als Funktion, nicht im Lauf | `core/insider_history.classify_owner`, wird nirgends aufgerufen |
+| 14 Historie vor dem Start laden | Befehle da, Laden gehört vor jeden Start | `betrieb.py historie-laden`, `historie-nachladen`, Prüfung mit `startklar` |
+| 15 Einstufung routine/opportunistic/unclassified | ja | `core/insider_history.classify_owner`, im Lauf über `betrieb.history_classifier` |
 | 16–17 Tag-Filter und Portfolios | ja | `core/testrun.default_portfolios`, `decision/run.py` |
 
 Folge: Der Routine-Ausschluss ist gebaut, **wirkt aber noch nicht**. Kein Signal
@@ -238,10 +238,13 @@ Vorschlag: Plätze so wählen, dass ein Portfolio in 6 Monaten mindestens etwa
 50 Käufe erreichen kann, und das Startkapital so, dass die feste Gebühr unter
 0,1 % je Order bleibt. An Signalen mangelt es dafür nicht (Offen 4).
 
-Hängt außerdem an Offen 11: Entfällt der Papiertest über 6 Monate, ist die
-Zahl der Trades im Papiertest keine Messgröße mehr.
+Seit dem Beschluss zu Offen 11 ist die Zahl der Trades im Papiertest keine
+Messgröße mehr. Plätze und Startkapital gelten jetzt für den Backtest.
 
 ### 3. Welche Testläufe es geben soll
+
+**Entfallen** mit dem Beschluss zu Offen 11 vom 2026-12-25. Der Text bleibt zum
+Nachlesen stehen.
 
 Das Datenmodell trägt mehrere Testläufe (siehe oben). Offen ist, **was** sich
 zwischen ihnen unterscheiden soll. Achtung: Mehrere Regelwerke nebeneinander
@@ -266,7 +269,15 @@ Zehntel übrig bliebe, wären es etwa 8 pro Woche. Bei 10 Plätzen und 91 Tagen
 Haltedauer werden im Mittel weniger als 1 Platz pro Woche frei.
 
 Der Backtest-Plan von B schlägt vor, dass der Datencheck die Zählung im
-Nachlauf ersetzt (Schritt 0). A übernimmt das. Ein eigener Nachlauf entfällt.
+Nachlauf ersetzt (Schritt 0). A übernimmt das.
+
+**Nachtrag 14.12.2026:** Der eigene Nachlauf bleibt trotzdem im Projekt
+(`python -m finance_ai.nachlauf`, Entscheidung A). Er war schon gebaut und
+liefert, was oben noch nicht abgezogen ist: die Aufteilung in Routine,
+opportunistisch und nicht einstufbar, für April bis September 2026. Ergebnis
+und Grenzen: [Nachlauf Signalmenge](plans/2026-12-11-nachlauf-signalmenge.md).
+Er zählt nur und rechnet keine Rendite. Der Datencheck von B bleibt die
+Grundlage für die Frage, ob sich die Plätze füllen.
 
 **Daraus folgt eine neue Frage:** Es gibt viel mehr Kandidaten als freie
 Plätze. Welche gekauft werden, entscheidet heute die Reihenfolge in `decide()`:
@@ -327,15 +338,24 @@ Offen: einmal vor dem Teststart ein echter Probelauf mit der OneDrive-Kopie
 [WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md) (PR #24) schlägt vor, den
 Papiertest über 6 Monate durch den Backtest mit zurückgehaltenem Zeitraum und
 einen kurzen technischen Test auf einem Paper-Konto des Brokers zu ersetzen.
-Die Einwandfrist lief bis 2026-12-05. Im PR gibt es keinen Kommentar und kein
-Review. Nach der Regel im Dokument gilt der Vorschlag damit als beschlossen.
-[KONZEPT.md](KONZEPT.md) und [PLAN.md](PLAN.md) sind aber noch nicht angepasst
-und nennen weiter 6 Monate.
+Die Einwandfrist lief bis 2026-12-05 ohne Kommentar ab.
 
-Bitte an das Team: den Beschluss ausdrücklich bestätigen oder ablehnen. Danach
-passt A das KONZEPT in einem eigenen PR an. Davon hängen ab: Offen 2 und 3, die
-Entscheidungsregel nach 6 Monaten in `evaluation/report.py` und der Zweck des
-Testlaufs (Rendite messen oder Technik prüfen). **Abstimmung nötig.**
+**Beschlossen am 2026-12-25 von A.** A führt das Projekt vorerst allein. Der
+Backtest misst die Rendite, der Testlauf auf dem Paper-Konto prüft die Technik.
+KONZEPT.md und PLAN.md sind angepasst. Folgen:
+
+- Offen 3 entfällt. Es gibt einen Testlauf für den technischen Test und danach
+  einen neuen für das echte Geld.
+- Offen 2 richtet sich nicht mehr nach der Zahl der Trades im Papiertest.
+- `evaluation/report.py` enthält noch die Entscheidungsregel nach 6 Monaten.
+  Sie ist überholt, der Code ist noch nicht angepasst.
+
+### 12. Broker
+
+**Beschlossen am 2026-12-25 von A:** Interactive Brokers über die TWS API. Der
+Vergleich mit Trading 212 steht in der Entscheidungsvorlage, Punkt E2
+([PR 60](https://github.com/zaole05-stack/finance-AI/pull/60)). Ausschlag gab die eigene Kennung je Order, die unser Journal
+braucht und die Trading 212 nicht annimmt.
 
 ### Offen auf Konzept-Ebene (Regel 5, gemeinsam)
 
@@ -347,8 +367,8 @@ eingefrorenen Regelwerk des Testlaufs und müssen daher vor dem Start feststehen
 
 Die Umsetzung aus dem Stand vom 2026-11-26 ist bis zum Einstiegsbefehl
 erledigt (Migrationen und Backup, Testlauf mit Portfolio-Filtern, `tags`,
-Tabelle der Insider-Historie, `betrieb lauf`). Die Zählung im Nachlauf entfällt
-(Offen 4). Es bleibt:
+Tabelle der Insider-Historie, `betrieb lauf`). Die Zählung im Nachlauf ist
+ergänzend gebaut (Offen 4, Nachtrag 14.12.). Es bleibt:
 
 1. **Historie vor dem Start laden (Beschluss 14):** ein Befehl, der die
    Quartalsdatensätze mit Owner-CIK in `insider_trades` von
@@ -361,6 +381,6 @@ Tabelle der Insider-Historie, `betrieb lauf`). Die Zählung im Nachlauf entfäll
    nachträgliche Review der PRs #14–#17, #22, #23 und #26.
 3. **Einstufung im Lauf:** je nach Ergebnis von Schritt 2 in `betrieb lauf`
    oder im Experten.
-4. **Team:** Beschluss aus Offen 11 bestätigen lassen, danach KONZEPT.md und
-   PLAN.md anpassen. Dann Haltedauer, Plätze und Testläufe festlegen (Offen 1–3).
+4. **Regelwerk:** Haltedauer und Plätze festlegen (Offen 1 und 2). Offen 11 und
+   der Broker (Offen 12) sind seit dem 25.12.2026 beschlossen.
 5. **Vor dem Start:** Probelauf mit der OneDrive-Kopie (Offen 8).

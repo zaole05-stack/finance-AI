@@ -1,0 +1,116 @@
+# Broker-Schicht
+
+Paket `finance_ai.broker`. Es bereitet den technischen Test auf dem
+Paper-Konto vor ([WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md),
+Abschnitte 5 bis 7). In den stündlichen Lauf hängt es das Paket `pilot` ein
+([PILOT.md](PILOT.md)). Der echte Anbieter ist Interactive Brokers, vorerst nur mit
+dem Paper-Konto.
+
+## Teile
+
+| Modul | Aufgabe |
+|---|---|
+| `api.py` | Schnittstelle `Broker`: Kontowert, Bargeld, Bestände, Market-Order aufgeben, Status über die Client-Order-ID abfragen |
+| `fake.py` | `FakeBroker` für Tests. Kann ablehnen, nicht senden, die Antwort verlieren, die Order verlieren und teilweise ausführen |
+| `ibkr.py` | `IbkrBroker`: Interactive Brokers über IB Gateway oder TWS |
+| `journal.py` | `OrderJournal`: jede Order höchstens einmal zum Broker |
+| `abgleich.py` | Bestände beim Broker gegen die aus dem Journal |
+| `abschaltung.py` | Kaufsperre ab −25 % zur Einzahlung |
+
+Die Tabellen `broker_orders` und `broker_shutdown` legt Migration 11 in
+`core/storage.py` an.
+
+## Order-Journal
+
+Die Client-Order-ID ist `Order.id`. `send` arbeitet in drei Schritten:
+
+1. Die Absicht mit dem Status `pending` speichern und abschließen.
+2. Die Order senden.
+3. Die Antwort des Brokers speichern.
+
+Bricht Schritt 2 oder 3 ab, bleibt `pending` stehen. Der nächste Lauf sendet
+dann nicht neu, sondern fragt den Status über die ID ab. Das ist nötig, weil
+ein Broker eine wiederholte Order ein zweites Mal ausführen kann.
+
+Eine Ablehnung ist ein Status (`rejected`), kein Fehler, und endgültig. Eine
+Exception gibt es in zwei Fällen:
+
+- `OutcomeUnknown`: Der Ausgang ist unklar, `pending` bleibt stehen.
+- `NotSent`: Die Order ging sicher nicht hinaus, etwa bei einer Störung vor dem
+  Senden oder kurz vor Börsenschluss. Das Journal löscht die Absicht wieder, der
+  Lauf sendet nichts mehr, und der nächste versucht es erneut.
+
+Kennt der Broker die ID nicht, wartet das Journal die Karenzzeit
+`OrderJournal.LOST_AFTER` ab, gerechnet ab dem Speichern (vorläufig
+30 Minuten). Danach gilt die Order als `lost` und wird unter dieser ID nie
+nachgesendet. Soll trotzdem gehandelt werden, braucht es eine neue Order mit
+neuer ID.
+
+## Bestandsabgleich
+
+`reconcile_journal` klärt erst die offenen Orders beim Broker und vergleicht
+dann die Stückzahlen je Ticker, ohne Toleranz. Der erwartete Bestand kommt aus
+allen Ausführungen im Journal, auch aus teilweisen. Das Ergebnis ist nur dann
+`ok`, wenn es keine Abweichung und keine Order mit unbekanntem Ausgang gibt.
+Anhalten und Push übernimmt der Pilot-Schritt, nicht der Abgleich.
+
+## Abschaltung
+
+`check_shutdown` vergleicht den Kontowert, den der Broker meldet, mit der
+Einzahlung. Liegt er `max_loss` oder mehr darunter (Standard 25 %), wird die
+Abschaltung gespeichert. Ab dann lehnt `OrderJournal.send` jeden neuen Kauf
+mit `TradingHalted` ab. Verkäufe stoppt der Pilot-Schritt, damit der
+Notfall-Verkauf von Hand möglich bleibt. Die Abschaltung bleibt bestehen, auch wenn sich das
+Konto erholt. Aufheben kann sie nur der Kontoinhaber mit `release_shutdown`.
+
+## Interactive Brokers
+
+**Am echten Gateway ist der Adapter noch nie gelaufen.** Getestet ist er gegen
+ein Schein-Gateway mit den Datentypen von `ib_async`. Einrichten:
+[PILOT.md](PILOT.md).
+
+- **Nur Paper.** Das Konto muss mit `DU` beginnen, das einzige am Gateway sein
+  und in der `.env` stehen. Die Ports 4001 und 7496 sind gesperrt. Dass
+  Paper-Konten mit `DU` beginnen, stammt nicht aus einer offiziellen Seite. Stimmt
+  es nicht, lehnt der Adapter ab, statt zu handeln.
+- **Order.** Market, nur für den Tag, nur ganze Stück, `Order.id` steht im Feld
+  `orderRef`. Vor dem Senden prüft der Adapter mit der Uhr von IBKR, ob die Börse
+  offen ist. Sonst läge die Order bis zur nächsten Eröffnung.
+- **Kein Leerverkauf, kein Kredit.** Ein Verkauf geht nur bis zum freien Bestand.
+  Eigene Käufe zieht der Adapter sofort vom Bargeld ab, zu Beginn eines Laufs auch
+  alle Käufe der letzten 15 Minuten. IBKR meldet neues Bargeld erst verzögert. Ist
+  es schon da, wartet ein Kauf höchstens bis zum nächsten Lauf.
+- **Aktiengattungen** stehen in der Schreibweise von Yahoo, also `BRK-B`. `BRK.B`
+  lehnt der Adapter ab, dafür gibt es ohnehin keinen Kurs.
+- **Ausgeführt** ist, was in den Ausführungen steht. Eine Korrektur ersetzt das
+  Original. Ein Status zählt nur als endgültig, wenn er dazu passt.
+- **Unklar bleibt unklar.** Ohne Beleg vom Server gilt eine Order als `pending`.
+  Nach Mitternacht (New York oder Ortszeit) zeigt das Gateway womöglich keine
+  früheren Ausführungen mehr. Dann gilt nur noch die volle Ausführung, alles
+  andere ist ein Fehler (`NotProvable`). Solche Orders klärt `order-klaeren` von
+  Hand. Die tägliche Meldung „läuft seit über einem Tag“ nennt den Befehl mit der
+  ID. Ist das Gateway nicht erreichbar, bricht `order-klaeren` ab.
+- **Nur Dollar.** Bei anderer Basiswährung oder Bargeld in fremder Währung bricht
+  der Adapter ab.
+- **Andere Wertpapiere** im Konto meldet er als `FREMD:…`. Das hält das Konto an,
+  bis sie beim Broker aufgelöst sind. `fortsetzen --bestand-uebernehmen` lehnt
+  sie ab.
+
+## Noch offen
+
+Auf dem Paper-Konto zu messen:
+
+- Welche Fehlernummern eine Ablehnung trägt, und ob `Inactive` je vorübergehend ist.
+- Ob offene Orders und Ausführungen einen Neustart des Gateways überstehen, und
+  ob `lastNDays` dort mehr als den heutigen Tag liefert.
+- Wie lange nach dem Senden `reqAllOpenOrders` die Order zeigt (Karenzzeit).
+- Nach wie vielen Minuten Kontowert und Bargeld nachziehen.
+- Welche Basiswährung das Konto hat, und ob sie sich auf USD stellen lässt.
+
+Außerdem:
+
+- Die Karenzzeit von 30 Minuten ist geschätzt. Sie muss auf dem Paper-Konto
+  gemessen werden.
+- Splits beim Broker sind im Abgleich nicht berücksichtigt. Ein Split ergibt
+  heute eine Abweichung, die von Hand geklärt werden muss
+  (`fortsetzen --bestand-uebernehmen`).

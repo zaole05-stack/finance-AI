@@ -16,8 +16,13 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"finance_ai.regime" = ["*.csv"]
+
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+# Genau diese Fassung: Der Adapter (broker/ibkr.py) ist gegen ihren Quelltext geprüft.
+ibkr = ["ib_async==3.1.0"]
+dev = ["pytest>=8", "finance-ai[ibkr]"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

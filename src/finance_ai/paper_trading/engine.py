@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from enum import StrEnum
 
-from finance_ai.core.models import Order
+from finance_ai.core.models import Order, Side
 from finance_ai.paper_trading.account import Account
 from finance_ai.paper_trading.costs import CostModel
 from finance_ai.paper_trading.prices import NoPriceError, PriceSource
@@ -78,8 +78,13 @@ def simulate(
         ):
             account = Account(f"{portfolio}/{mode}", start_cash, costs)
             # Verzögerte Orders können sich gegenseitig überholen, deshalb
-            # nach Ausführungszeit sortieren, nicht nach Erzeugungszeit.
-            schedule = sorted(portfolio_orders, key=lambda o: (o.created_at + shift, o.created_at, o.id))
+            # nach Ausführungszeit sortieren, nicht nach Erzeugungszeit. Bei
+            # gleicher Zeit Verkäufe zuerst: Ihr Erlös bezahlt die Käufe.
+            # Sonst bleibt die Reihenfolge der Entscheidung (Käufe nach Rang).
+            schedule = sorted(
+                portfolio_orders,
+                key=lambda o: (o.created_at + shift, o.created_at, o.side is Side.BUY),
+            )
             waiting = []
             for order in schedule:
                 if until is not None and not has_quote(prices, order.ticker, order.created_at + shift, until):

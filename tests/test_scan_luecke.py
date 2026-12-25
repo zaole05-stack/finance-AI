@@ -426,7 +426,7 @@ def test_save_error_after_a_complete_scan_does_not_move_the_period(db, monkeypat
 def test_log_line_shows_the_signals_of_an_incomplete_scan(db):
     conn, run, backups = db
 
-    line = betrieb._line(once(conn, run, backups, incomplete))
+    line = betrieb._line(once(conn, run, backups, incomplete), run)
 
     assert "Scan unvollständig, 1 neue Signale" in line and "Scan fehlgeschlagen" not in line
 
@@ -436,7 +436,7 @@ def test_log_line_calls_an_incomplete_scan_without_new_signals_incomplete_too(db
     conn, run, backups = db
     once(conn, run, backups, incomplete)
 
-    line = betrieb._line(once(conn, run, backups, incomplete, at=T0 + HOUR))
+    line = betrieb._line(once(conn, run, backups, incomplete, at=T0 + HOUR), run)
 
     assert "Scan unvollständig, 0 neue Signale" in line and "Scan fehlgeschlagen" not in line
 
@@ -444,7 +444,7 @@ def test_log_line_calls_an_incomplete_scan_without_new_signals_incomplete_too(db
 def test_log_line_of_a_complete_scan_just_counts_the_signals(db):
     conn, run, backups = db
 
-    line = betrieb._line(once(conn, run, backups, lambda since, now: [sig("AAA")]))
+    line = betrieb._line(once(conn, run, backups, lambda since, now: [sig("AAA")]), run)
 
     assert "1 neue Signale" in line and "unvollständig" not in line
 
@@ -455,7 +455,7 @@ def test_log_line_still_calls_a_scan_without_signals_failed(db):
     def broken(since, now):
         raise OSError("SEC nicht erreichbar")
 
-    assert "Scan fehlgeschlagen" in betrieb._line(once(conn, run, backups, broken))
+    assert "Scan fehlgeschlagen" in betrieb._line(once(conn, run, backups, broken), run)
 
 
 
