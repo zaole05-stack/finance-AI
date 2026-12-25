@@ -1,8 +1,7 @@
 """Schnittstelle zu einem Broker, unabhängig vom Anbieter.
 
-Welcher Broker es wird (Trading 212 oder Interactive Brokers), ist offen
-(docs/WEG-ZUM-ECHTEN-GELD.md, Abschnitt 7). Der Rest des Systems kennt nur
-diese Schnittstelle. Ein Anbieter kommt als eigene Klasse dazu.
+Der Rest des Systems kennt nur diese Schnittstelle, jeder Anbieter ist eine
+eigene Klasse. Gewählt ist Interactive Brokers (`ibkr.py`).
 
 Jede Order trägt eine eigene Client-Order-ID. Über sie fragt das System später
 den Status ab, auch wenn die Antwort auf das Senden nie ankam.
@@ -11,6 +10,7 @@ den Status ab, auch wenn die Antwort auf das Senden nie ankam.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
@@ -89,5 +89,13 @@ class Broker(Protocol):
         `OutcomeUnknown`, wenn unklar bleibt, ob die Order ankam.
         """
 
-    def order_status(self, client_order_id: str) -> BrokerOrder | None:
-        """Stand der Order. None: Der Broker kennt die ID nicht."""
+    def order_status(
+        self, client_order_id: str, *, seit: datetime | None = None,
+        stueck: Decimal | None = None,
+    ) -> BrokerOrder | None:
+        """Stand der Order. None: Der Broker kennt die ID nicht.
+
+        None ist eine Zusage, das Journal gibt die Order daraufhin auf. Reicht die
+        Auskunft des Brokers nicht bis `seit` (Zeitpunkt des Sendens) zurück, muss
+        er stattdessen `BrokerError` werfen. `stueck` ist die bestellte Menge.
+        """

@@ -1,5 +1,8 @@
 """Tests für Eingriffe von Hand, Befehle und die Anbindung an den stündlichen Lauf."""
 
+import subprocess
+import sys
+from dataclasses import replace
 from decimal import Decimal as D
 
 import pytest
@@ -7,7 +10,7 @@ from pilot_welt import HOUR, Welt
 from test_decision import DAY, T0
 
 from finance_ai import betrieb
-from finance_ai.broker import FakeBroker
+from finance_ai.broker import FakeBroker, OrderStatus
 from finance_ai.broker.abschaltung import shutdown_state
 from finance_ai.core import storage
 from finance_ai.core.testrun import get_test_run
@@ -353,3 +356,119 @@ def test_settled_states_are_not_reported_afterwards(tmp_path, monkeypatch, ueber
     befehl(path, "freigeben", "--konto", "paper", "--bestaetigen")
     assert w.meldungen(ohne=("warnung",)) == [] and w.meldungen("mail", ohne=("warnung",)) == []
     w.conn.close()
+
+
+# --- IBKR-Adapter ----------------------------------------------------------------------
+
+
+def test_status_works_without_gateway_and_settings(w, tmp_path, monkeypatch, capsys):
+    from finance_ai.broker import ibkr
+
+    def verboten():
+        raise AssertionError("status darf sich nicht verbinden")
+
+    monkeypatch.setattr(ibkr, "_neues_ib", verboten)
+    monkeypatch.delenv("FINANCE_AI_IBKR_ACCOUNT", raising=False)
+    w.conn.execute("UPDATE pilot_konten SET adapter = 'ibkr-paper'")
+    w.conn.commit()
+    assert befehl(tmp_path / "test.sqlite", "status", "--konto", "paper") == 0
+    assert "Adapter: vorhanden" in capsys.readouterr().out
+
+
+def test_pilot_loads_without_the_ibkr_library():
+    """ib_async ist ein Extra. Erst das Verbinden braucht es."""
+    code = "import sys, finance_ai.pilot.__main__; sys.exit('ib_async' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_missing_settings_are_a_broker_error(w, monkeypatch):
+    from finance_ai.broker import BrokerError
+    from finance_ai.pilot.adapter import broker_fuer
+
+    monkeypatch.delenv("FINANCE_AI_IBKR_ACCOUNT", raising=False)
+    with pytest.raises(BrokerError, match="FINANCE_AI_IBKR_ACCOUNT"):
+        broker_fuer(replace(w.konto, adapter="ibkr-paper")).account_value()
+
+
+@pytest.mark.parametrize("name, adapter", [("paper-x", "ibkr"), ("live", "ibkr-paper")])
+def test_new_account_refuses_unknown_adapter_and_paper_adapter_for_real_money(
+    tmp_path, name, adapter
+):
+    with pytest.raises(SystemExit):
+        befehl(tmp_path / "neu.sqlite", "konto-anlegen", "--konto", name, "--testlauf", "t",
+               "--name", "T", "--owner", "a", "--adapter", adapter, "--einzahlung", "5000")
+
+
+def test_run_and_commands_close_the_connection(w, tmp_path, monkeypatch):
+    zu = []
+    w.broker.close = lambda: zu.append(1)
+    monkeypatch.setattr(lauf, "broker_fuer", lambda konto: w.broker)
+    monkeypatch.setattr(cli, "broker_fuer", lambda konto: w.broker)
+    lauf.nach_dem_lauf(w.conn, w.run, w.prices, T0)
+    assert zu == [1]
+    with pytest.raises(SystemExit):  # ohne --bestaetigen
+        befehl(tmp_path / "test.sqlite", "einzahlung", "--konto", "paper", "--summe", "1")
+    assert zu == [1, 1]
+
+
+# --- Unklare Order von Hand klären -----------------------------------------------------
+
+
+def _unklar(w):
+    w.broker.drop_next()
+    order = w.kauf("AAA")
+    w.schritt()
+    assert w.journal.get(order.id).status is OrderStatus.PENDING
+    return order
+
+
+def test_status_names_the_id_of_a_running_order(w, tmp_path, capsys):
+    order = _unklar(w)
+    befehl(tmp_path / "test.sqlite", "status", "--konto", "paper")
+    assert order.id in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("angaben, status, bestand", [
+    (["--nicht-angekommen"], OrderStatus.LOST, {}),
+    (["--ausgefuehrt", "100", "--kurs", "10"], OrderStatus.FILLED, {"AAA": D(100)}),
+    (["--ausgefuehrt", "40", "--kurs", "10"], OrderStatus.CANCELLED, {"AAA": D(40)}),
+])
+def test_settle_an_unclear_order_by_hand(w, tmp_path, angaben, status, bestand):
+    order = _unklar(w)
+    args = ["order-klaeren", "--konto", "paper", "--id", order.id, *angaben]
+    with pytest.raises(SystemExit, match="bestaetigen"):
+        befehl(tmp_path / "test.sqlite", *args)
+    assert w.journal.get(order.id).status is OrderStatus.PENDING
+    assert befehl(tmp_path / "test.sqlite", *args, "--bestaetigen") == 0
+    assert w.journal.get(order.id).status is status
+    assert w.journal.expected_positions() == bestand
+
+
+@pytest.mark.parametrize("angaben", [
+    ["--ausgefuehrt", "101", "--kurs", "10"], ["--ausgefuehrt", "0", "--kurs", "10"],
+    ["--ausgefuehrt", "NaN", "--kurs", "10"], ["--ausgefuehrt", "10", "--kurs", "0"],
+    ["--ausgefuehrt", "10"],
+])
+def test_settling_refuses_impossible_numbers(w, tmp_path, angaben):
+    order = _unklar(w)
+    with pytest.raises(SystemExit):
+        befehl(tmp_path / "test.sqlite", "order-klaeren", "--konto", "paper", "--id", order.id,
+               *angaben, "--bestaetigen")
+    assert w.journal.get(order.id).status is OrderStatus.PENDING
+
+
+def test_settling_asks_the_broker_first(w, tmp_path, monkeypatch):
+    """Was der Broker selbst belegt, trägt niemand von Hand anders ein."""
+    monkeypatch.setattr(cli, "broker_fuer", lambda konto: w.broker)
+    w.broker.fill_next_partially(D(40))
+    offen = w.kauf("AAA")
+    w.schritt()
+    args = ["order-klaeren", "--konto", "paper", "--nicht-angekommen", "--bestaetigen", "--id"]
+    with pytest.raises(SystemExit, match="noch beim Broker"):
+        befehl(tmp_path / "test.sqlite", *args, offen.id)
+    w.broker.fill_rest(offen.id)
+    with pytest.raises(SystemExit, match="filled"):
+        befehl(tmp_path / "test.sqlite", *args, offen.id)
+    assert w.journal.expected_positions() == {"AAA": D(100)}
+    with pytest.raises(SystemExit, match="gibt es nicht"):
+        befehl(tmp_path / "test.sqlite", *args, "x")

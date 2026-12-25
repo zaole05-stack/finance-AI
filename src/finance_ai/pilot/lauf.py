@@ -12,7 +12,7 @@ from finance_ai.meldungen import geld, kanaele_aus_env, zustellen
 from finance_ai.paper_trading.prices import PriceSource
 from finance_ai.pilot import konto as konten
 from finance_ai.pilot import tagesmail
-from finance_ai.pilot.adapter import broker_fuer
+from finance_ai.pilot.adapter import broker_fuer, verbunden
 from finance_ai.pilot.konto import PilotKonto
 from finance_ai.pilot.schritt import pilot_step
 
@@ -47,7 +47,8 @@ def nach_dem_lauf(
 
 
 def _handeln(conn, run, konto: PilotKonto, prices, now) -> str:
-    ergebnis = pilot_step(conn, run, broker_fuer(konto), konto, prices, now)
+    with verbunden(broker_fuer(konto)) as broker:
+        ergebnis = pilot_step(conn, run, broker, konto, prices, now)
     wert = "unbekannt" if ergebnis.wert is None else geld(ergebnis.wert)
     teile = [f"Kontowert {wert}", f"{ergebnis.gesendet} Orders gesendet", *ergebnis.hinweise]
     teile += [f"FEHLER {f}" for f in ergebnis.fehler]

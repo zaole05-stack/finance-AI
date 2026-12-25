@@ -5,9 +5,10 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from finance_ai.boersenzeiten import boerse_offen
-from finance_ai.broker import Broker
+from finance_ai.broker import Broker, BrokerError
 from finance_ai.broker.api import ZERO, OrderStatus
 from finance_ai.broker.journal import JournalEntry, OrderJournal
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side
@@ -49,6 +50,53 @@ def notverkauf(
         ("notverkauf",), "Notverkauf von Hand",
     )
     return journal.send(order, now)
+
+
+def order_klaeren(
+    conn: sqlite3.Connection, broker: Broker | None, konto: PilotKonto, order_id: str,
+    ausgefuehrt: Decimal, kurs: Decimal | None, now: datetime,
+) -> JournalEntry:
+    """Trägt ein, was die Oberfläche des Brokers über eine unklare Order zeigt.
+
+    Der letzte Ausweg, wenn der Broker sie über die Schnittstelle nicht mehr
+    belegen kann. Kann er es doch, gilt seine Auskunft. `ausgefuehrt` 0: Die
+    Order kam nie an.
+    """
+    journal = OrderJournal(conn, broker, konto.account)
+    entry = _ungeklaert(journal, order_id)
+    if broker is not None:
+        journal.sync(now)
+        entry = _ungeklaert(journal, order_id)
+        try:
+            stand = broker.order_status(order_id, seit=entry.created_at, stueck=entry.quantity)
+        except BrokerError:
+            stand = None  # genau dafür ist der Befehl da
+        if stand is not None:
+            raise NichtMoeglich(f"Die Order läuft noch beim Broker ({stand.status.value})")
+    pruefen_klaerbar(journal, order_id, ausgefuehrt, kurs)
+    return journal.settle(order_id, ausgefuehrt, kurs, now)
+
+
+def _ungeklaert(journal: OrderJournal, order_id: str) -> JournalEntry:
+    entry = journal.get(order_id)
+    if entry is None:
+        raise NichtMoeglich(f"Eine Order {order_id} gibt es nicht")
+    if entry.status.is_final:
+        raise NichtMoeglich(f"Die Order ist schon geklärt ({entry.status.value}, "
+                            f"{entry.filled_quantity} Stück)")
+    return entry
+
+
+def pruefen_klaerbar(
+    journal: OrderJournal, order_id: str, ausgefuehrt: Decimal, kurs: Decimal | None
+) -> JournalEntry:
+    entry = _ungeklaert(journal, order_id)
+    if not ausgefuehrt.is_finite() or not entry.filled_quantity <= ausgefuehrt <= entry.quantity:
+        raise NichtMoeglich(f"Ausgeführt sein können {entry.filled_quantity} bis "
+                            f"{entry.quantity} Stück")
+    if ausgefuehrt and (kurs is None or not kurs.is_finite() or kurs <= 0):
+        raise NichtMoeglich("Zu einer Ausführung gehört ihr Kurs")
+    return entry
 
 
 def bestand_uebernehmen(

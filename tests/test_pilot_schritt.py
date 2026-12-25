@@ -183,7 +183,7 @@ def test_unknown_outcome_does_not_halt_when_only_that_ticker_differs(w):
     w.kauf("AAA")
     w.schritt()
 
-    def kaputt(_):
+    def kaputt(_, **kw):
         raise BrokerError("aus")
 
     w.broker.order_status = kaputt
@@ -395,7 +395,7 @@ def test_running_order_with_unreadable_status_does_not_halt(w, zuerst):
     w.broker.fill_rest(kauf.id)
     status = w.broker.order_status
 
-    def kaputt(_):
+    def kaputt(_, **kw):
         raise BrokerError("429")
 
     w.broker.order_status = kaputt

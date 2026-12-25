@@ -178,7 +178,7 @@ def test_spaet_gemeldete_order_wird_noch_erkannt(conn):
     class Slow(FakeBroker):
         hidden = True
 
-        def order_status(self, client_order_id):
+        def order_status(self, client_order_id, **kw):
             if self.hidden:
                 self.hidden = False
                 return None
@@ -217,7 +217,7 @@ def test_sync_bei_gestoertem_broker_laesst_die_order_ungeklaert(conn, broker):
     OrderJournal(conn, broker, "paper").send(order, T0)
 
     class Offline(FakeBroker):
-        def order_status(self, client_order_id):
+        def order_status(self, client_order_id, **kw):
             raise BrokerError("nicht erreichbar")
 
     journal = OrderJournal(conn, Offline(Decimal(1), {}), "paper")

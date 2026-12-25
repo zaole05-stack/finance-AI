@@ -179,7 +179,9 @@ nach Kosten geschlagen hätte: [Plan](plans/2026-11-26-insider-backtest.md).
 - [ ] Vor dem Start: OneDrive-Backup einmal zurückspielen, offene Punkte aus [BEREICH-A.md](BEREICH-A.md) klären
 - [x] Technischer Test auf dem Paper-Konto vorbereitet, gegen einen
       Schein-Broker geprüft ([PILOT.md](PILOT.md))
-- [ ] Broker wählen, Adapter bauen, technischen Test bestehen
+- [x] Broker gewählt (Interactive Brokers), Adapter gebaut, noch nicht am echten Gateway
+      gelaufen ([BROKER.md](BROKER.md))
+- [ ] Technischen Test bestehen
 - [ ] Backtest nach der Entscheidungsregel aus dem Konzept auswerten
 
 ## Zusammenarbeit

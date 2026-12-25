@@ -1,7 +1,7 @@
 """Schein-Broker im Speicher, nur für Tests.
 
 Führt Market-Orders sofort zum hinterlegten Kurs aus, ohne Gebühren. Kein
-Kredit, keine Leerverkäufe. Wie Trading 212 erkennt er Wiederholungen nicht:
+Kredit, keine Leerverkäufe. Wie ein echter Broker erkennt er Wiederholungen nicht:
 Dieselbe Client-Order-ID zweimal gesendet wird zweimal ausgeführt.
 """
 
@@ -80,7 +80,7 @@ class FakeBroker:
             raise OutcomeUnknown("Zeitüberschreitung nach dem Senden")
         return order
 
-    def order_status(self, client_order_id: str) -> BrokerOrder | None:
+    def order_status(self, client_order_id: str, **_: object) -> BrokerOrder | None:
         return self._orders.get(client_order_id)
 
     def _execute(

@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -31,7 +32,7 @@ from finance_ai.meldungen import (
 )
 from finance_ai.pilot import hand
 from finance_ai.pilot import konto as konten
-from finance_ai.pilot.adapter import broker_fuer
+from finance_ai.pilot.adapter import IBKR_PAPER, NAMEN, OFFEN, broker_fuer, verbunden
 from finance_ai.pilot.konto import PilotKonto
 
 SPIELGELD = "paper"  # Anfang des Namens. Nur diese Konten dürfen abkürzen.
@@ -62,7 +63,7 @@ def _parser() -> argparse.ArgumentParser:
     neu.add_argument("--testlauf", required=True, help="ID des neuen Testlaufs")
     neu.add_argument("--name", required=True)
     neu.add_argument("--owner", required=True)
-    neu.add_argument("--adapter", default="offen", help="Name des Broker-Adapters")
+    neu.add_argument("--adapter", default=OFFEN, choices=NAMEN, help="Broker-Adapter")
     neu.add_argument("--einzahlung", required=True, type=_zahl, help="zugleich Startkapital")
     neu.add_argument("--haltedauer-tage", type=int, help="verkürzt, nur für den technischen Test")
     neu.add_argument("--abschaltgrenze", type=_zahl, default=GRENZE,
@@ -75,6 +76,13 @@ def _parser() -> argparse.ArgumentParser:
     weiter.add_argument("--bestand-uebernehmen", action="store_true",
                         help="Bestand des Brokers ins Journal eintragen (Split, Trade von Hand)")
     weiter.add_argument("--bestaetigen", action="store_true")
+    klaeren = befehl("order-klaeren", "Ausgang einer unklaren Order von Hand eintragen")
+    klaeren.add_argument("--id", required=True, help="aus dem Befehl status")
+    ausgang = klaeren.add_mutually_exclusive_group(required=True)
+    ausgang.add_argument("--nicht-angekommen", action="store_true")
+    ausgang.add_argument("--ausgefuehrt", type=_zahl, help="Stück laut Broker")
+    klaeren.add_argument("--kurs", type=_zahl, help="Durchschnittskurs der Ausführung")
+    klaeren.add_argument("--bestaetigen", action="store_true")
     frei = befehl("freigeben", "Abschaltung aufheben")
     frei.add_argument("--bestaetigen", action="store_true")
     einzahlung = befehl("einzahlung", "Summe aller Einzahlungen neu setzen, nach der Buchung")
@@ -133,6 +141,8 @@ def _anlegen(conn: sqlite3.Connection, args, now: datetime) -> int:
     ):
         raise SystemExit("Kurze Haltedauer und andere Abschaltgrenze gibt es nur für Konten, "
                          "deren Name mit paper beginnt")
+    if args.adapter == IBKR_PAPER and not args.konto.lower().startswith(SPIELGELD):
+        raise SystemExit("ibkr-paper gibt es nur für Konten, deren Name mit paper beginnt")
     run = create_test_run(
         conn, args.testlauf, args.name, args.owner, now, replace(settings, rules=rules),
         default_portfolios([EXPERT]), code_rules=code_rules(),
@@ -168,7 +178,8 @@ def _status(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) ->
         print(f"Bestand laut Journal: {ticker} {stueck}")
     for e in journal.entries():
         if not e.status.is_final:
-            print(f"Laufende Order: {e.side.value} {e.ticker} {e.quantity} ({e.status.value})")
+            print(f"Laufende Order: {e.side.value} {e.ticker} {e.quantity} ({e.status.value}), "
+                  f"ID {e.client_order_id}")
     print("Adapter: vorhanden" if broker_fuer(konto) else f"Kein Adapter für {konto.adapter!r}")
     for name, kanal in (("Mail", MAIL), ("Push", PUSH)):
         print(f"{name}: {'eingerichtet' if kanal in kanaele else 'nicht eingerichtet'}")
@@ -183,19 +194,22 @@ def _status(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) ->
     return 0
 
 
-def _broker(konto: PilotKonto) -> Broker:
-    broker = broker_fuer(konto)
-    if broker is None:
-        raise SystemExit(f"Kein Adapter für {konto.adapter!r}. Solange direkt beim Broker handeln.")
-    return broker
+@contextmanager
+def _broker(konto: PilotKonto) -> Iterator[Broker]:
+    with verbunden(broker_fuer(konto)) as broker:
+        if broker is None:
+            raise SystemExit(
+                f"Kein Adapter für {konto.adapter!r}. Solange direkt beim Broker handeln."
+            )
+        yield broker
 
 
 def _notverkauf(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) -> int:
-    broker = _broker(konto)
-    if not args.bestaetigen:
-        raise SystemExit(f"Verkauft den ganzen Bestand {args.ticker.upper()} auf {konto.account}. "
-                         "Zum Ausführen --bestaetigen anhängen.")
-    e = hand.notverkauf(conn, broker, konto, args.ticker, now)
+    with _broker(konto) as broker:
+        if not args.bestaetigen:
+            raise SystemExit(f"Verkauft den ganzen Bestand {args.ticker.upper()} auf "
+                             f"{konto.account}. Zum Ausführen --bestaetigen anhängen.")
+        e = hand.notverkauf(conn, broker, konto, args.ticker, now)
     print(f"Verkauf {e.ticker}: {e.filled_quantity} von {e.quantity} Stück, {e.status.value} "
           f"{e.reason}".strip())
     return 0
@@ -203,18 +217,36 @@ def _notverkauf(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime
 
 def _fortsetzen(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) -> int:
     if args.bestand_uebernehmen:
-        broker = _broker(konto)
-        if not args.bestaetigen:
-            raise SystemExit(f"Trägt den Bestand des Brokers ins Journal ein "
-                             f"({konto.halt_reason or 'kein Halt'}). "
-                             "Zum Ausführen --bestaetigen anhängen.")
-        for zeile in hand.bestand_uebernehmen(conn, broker, konto, now):
-            print(zeile)
+        with _broker(konto) as broker:
+            if not args.bestaetigen:
+                raise SystemExit(f"Trägt den Bestand des Brokers ins Journal ein "
+                                 f"({konto.halt_reason or 'kein Halt'}). "
+                                 "Zum Ausführen --bestaetigen anhängen.")
+            for zeile in hand.bestand_uebernehmen(conn, broker, konto, now):
+                print(zeile)
     else:
         konten.fortsetzen(conn, konto.account)
     print("Halt aufgehoben. Weicht der Bestand noch ab, hält der nächste Lauf wieder an.")
     if shutdown_state(conn, konto.account):
         print("Das Konto ist noch abgeschaltet und sendet nichts (`freigeben`).")
+    return 0
+
+
+def _order_klaeren(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) -> int:
+    stueck = Decimal(0) if args.nicht_angekommen else args.ausgefuehrt
+    if args.ausgefuehrt == 0:
+        raise SystemExit("Nichts ausgeführt heißt --nicht-angekommen")
+    if not args.bestaetigen:
+        journal = OrderJournal(conn, None, konto.account)
+        e = hand.pruefen_klaerbar(journal, args.id, stueck, args.kurs)
+        ausgang = f"{stueck} von {e.quantity} Stück ausgeführt" if stueck else "nie angekommen"
+        raise SystemExit(f"Trägt ein: {e.side.value} {e.ticker}, {ausgang}. Vorher in der "
+                         "Oberfläche des Brokers nachsehen. Zum Ausführen --bestaetigen anhängen.")
+    with verbunden(broker_fuer(konto)) as broker:
+        e = hand.order_klaeren(conn, broker, konto, args.id, stueck, args.kurs, now)
+    print(f"{e.side.value} {e.ticker}: {e.filled_quantity} von {e.quantity} Stück, "
+          f"{e.status.value}")
+    print("Der nächste Lauf vergleicht den Bestand und hält an, wenn das nicht stimmt.")
     return 0
 
 
@@ -230,7 +262,8 @@ def _freigeben(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime)
 
 
 def _einzahlung(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime) -> int:
-    wert = _broker(konto).account_value()
+    with _broker(konto) as broker:
+        wert = broker.account_value()
     if not args.bestaetigen:
         raise SystemExit(
             f"Setzt die Einzahlung von {geld(konto.deposit)} auf {geld(args.summe)} und den "
@@ -262,6 +295,7 @@ def _meldung_testen() -> int:
 
 BEFEHLE = {
     "status": _status, "notverkauf": _notverkauf, "fortsetzen": _fortsetzen,
+    "order-klaeren": _order_klaeren,
     "freigeben": _freigeben, "einzahlung": _einzahlung,
 }
 

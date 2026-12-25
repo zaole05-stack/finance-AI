@@ -7,7 +7,7 @@ Ablauf von `send`:
 
 Scheitert Schritt 2 oder 3 (Zeitüberschreitung, Absturz), bleibt `pending`
 stehen. Der nächste Lauf sendet dann nicht erneut, sondern fragt den Status
-über die ID ab. Das ist nötig, weil Trading 212 eine wiederholte Order ein
+über die ID ab. Das ist nötig, weil ein Broker eine wiederholte Order ein
 zweites Mal ausführt.
 
 Kennt der Broker die ID nicht, gilt die Order als verloren (`lost`), aber erst
@@ -62,7 +62,7 @@ class OrderJournal:
     """Journal eines Broker-Kontos, z. B. `paper` oder `live`."""
 
     # Karenzzeit, bevor eine unbekannte Order als verloren gilt. Der Wert ist
-    # vorläufig: Wie schnell Trading 212 eine neue Order listet, ist ungeprüft.
+    # vorläufig: Wie schnell IBKR eine neue Order listet, ist ungeprüft.
     LOST_AFTER = timedelta(minutes=30)
     # Danach kommt für eine bestätigte Order, die der Broker nicht mehr kennt,
     # nichts mehr. Er führt sie wohl nur nicht mehr in seiner Liste.
@@ -146,7 +146,7 @@ class OrderJournal:
             if entry.status is OrderStatus.PENDING or now - entry.updated_at < self.FORGOTTEN_AFTER:
                 continue
             try:
-                if self.broker.order_status(entry.client_order_id) is not None:
+                if self._ask(entry) is not None:
                     continue
             except BrokerError:
                 continue
@@ -156,6 +156,23 @@ class OrderJournal:
                 avg_price=entry.avg_price, reason="Der Broker führt die Order nicht mehr",
                 broker_order_id=entry.broker_order_id,
             ), now)
+
+    def settle(
+        self, client_order_id: str, filled: Decimal, avg_price: Decimal | None, now: datetime
+    ) -> JournalEntry:
+        """Trägt den Ausgang einer Order von Hand ein. `filled` 0: Sie kam nie an."""
+        entry = self.get(client_order_id)
+        if filled == 0:
+            status = OrderStatus.LOST
+        elif filled == entry.quantity:
+            status = OrderStatus.FILLED
+        else:
+            status = OrderStatus.CANCELLED
+        return self._store(BrokerOrder(
+            entry.client_order_id, entry.ticker, entry.side, entry.quantity, status,
+            filled_quantity=filled, avg_price=avg_price, reason="Von Hand geklärt",
+            broker_order_id=entry.broker_order_id,
+        ), now)
 
     def expected_positions(self) -> dict[str, Decimal]:
         """Bestand je Ticker aus allen Ausführungen im Journal, auch teilweisen."""
@@ -170,7 +187,7 @@ class OrderJournal:
         if entry.status.is_final:
             return None
         try:
-            result = self.broker.order_status(entry.client_order_id)
+            result = self._ask(entry)
         except BrokerError:
             return None
         if result is None:
@@ -187,6 +204,11 @@ class OrderJournal:
         if (result.status, result.filled_quantity) == (entry.status, entry.filled_quantity):
             return None
         return self._store(result, now)
+
+    def _ask(self, entry: JournalEntry) -> BrokerOrder | None:
+        return self.broker.order_status(
+            entry.client_order_id, seit=entry.created_at, stueck=entry.quantity
+        )
 
     def _store(self, result: BrokerOrder, now: datetime) -> JournalEntry:
         with self.conn:
