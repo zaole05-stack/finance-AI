@@ -97,6 +97,8 @@ def test_push_redirect_is_an_error(service):  # noqa: F811
 
     class Umleitung(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
+            # Sonst bricht Windows die Verbindung manchmal ab, bevor die Antwort ankommt.
+            self.rfile.read(int(self.headers["Content-Length"]))
             self.send_response(302)
             self.send_header("Location", ziel)
             self.end_headers()
