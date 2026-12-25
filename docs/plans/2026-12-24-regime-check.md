@@ -592,13 +592,21 @@ def test_bankenkrise_nicht_messbar():          # verstaerker_messbar == 2
     - `gruende TEXT NOT NULL` (JSON)
     - `werte TEXT NOT NULL` (JSON, Decimal als String)
     - `verstaerker_aktiv INTEGER NOT NULL`
+    - `verstaerker_messbar INTEGER NOT NULL`
     - `basisraten TEXT NOT NULL` (JSON, nur Klassennamen)
+    - `quellen TEXT NOT NULL` (JSON, je vorhandenem Wert Quelle und Datenstand)
     - `plan TEXT NOT NULL` (immer `"2026-12-24-regime-check"`)
-  - `save_snapshot(conn, s: RegimeSnapshot) -> None`; `list_snapshots(conn, limit: int = 30) -> list[RegimeSnapshot]`
+    - `historisch INTEGER NOT NULL DEFAULT 0` mit `CHECK` auf 0 und 1. 1 heißt:
+      Rückblick von Hand mit `check --at`, keine Beobachtung des Laufs.
+    - Index `regime_snapshots_at` auf `(historisch, at)`
+  - `save_snapshot(conn, s: RegimeSnapshot, *, historisch: bool = False) -> None`
+  - `list_snapshots(conn, limit: int = 30, *, historisch: bool | None = False) -> list[RegimeSnapshot]`:
+    ohne Angabe nur die Snapshots des Laufs, `True` nur Rückblicke, `None` alle.
   - `briefing_zeile(s: RegimeSnapshot) -> str`
-  - `run_check(conn, at: datetime, bars: BarLookup | None, macro: MacroStore | None) -> RegimeSnapshot` (berechnen und speichern)
+  - `run_check(conn, at: datetime, bars: BarLookup | None, macro: MacroStore | None, *, historisch: bool = False) -> RegimeSnapshot` (berechnen und speichern)
   - CLI: `python -m finance_ai.regime check [--at ISO-ZEIT]`. Ohne
     `FRED_API_KEY` läuft sie mit `macro=None` und meldet das in einer Zeile.
+    Mit `--at` speichert sie mit `historisch=True`.
 
 - [ ] **Schritt 1: Fehlschlagende Tests schreiben**
 
