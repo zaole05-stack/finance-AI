@@ -140,6 +140,48 @@ def test_unbrauchbare_antwort_behaelt_den_speicher(tmp_path, answer):
         assert macro.last_known("T10Y3M", datetime(2011, 8, 1, tzinfo=ET)).value == Decimal("3.11")
 
 
+@pytest.mark.parametrize("answer", ['{"observations": []}', "<html>Wartung</html>", "fehler"])
+def test_erfolgloser_refresh_wartet_vor_dem_naechsten_versuch(tmp_path, monkeypatch, answer):
+    """Nach einer leeren oder kaputten Antwort nicht bei jedem Lauf neu laden."""
+    from finance_ai.data import fred
+
+    jetzt = [datetime(2026, 12, 18, 18, tzinfo=ET)]
+
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return jetzt[0].astimezone(tz)
+
+    monkeypatch.setattr(fred, "datetime", Uhr)
+    calls = []
+
+    def fetcher(series):
+        calls.append(series)
+        if len(calls) == 1:
+            return fixture_fetcher(series)
+        if answer == "fehler":
+            raise FredError("FRED T10Y3M: HTTP 502")
+        return answer
+
+    def versuch(stunden):
+        jetzt[0] += timedelta(hours=stunden)
+        try:
+            macro.ensure("T10Y3M", refresh_after=timedelta(hours=12))
+        except FredError:
+            pass
+
+    with MacroStore(tmp_path / "macro.sqlite", fetcher) as macro:
+        macro.ensure("T10Y3M")
+        versuch(13)
+        versuch(1)
+        versuch(1)
+        assert len(calls) == 2
+        versuch(1)
+        assert len(calls) == 3
+        assert fred.RETRY_AFTER == timedelta(hours=3)
+        assert macro.last_known("T10Y3M", datetime(2011, 8, 1, tzinfo=ET)).value == Decimal("3.11")
+
+
 @pytest.mark.parametrize(
     ("series", "realtime"),
     [("CPIAUCNS", True), ("UNRATE", True), ("SAHMREALTIME", True), ("T10Y3M", False), ("BAA10Y", False)],

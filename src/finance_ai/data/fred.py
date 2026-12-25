@@ -77,6 +77,11 @@ def fetch_alfred(series: str) -> str:
     raise FredError(f"FRED {series}: {reason}")
 
 
+# Nach einem Nachladen ohne neue Werte (leer, unlesbar, Fehler) frühestens so
+# spät wieder versuchen, höchstens aber nach `refresh_after`.
+RETRY_AFTER = timedelta(hours=3)
+
+
 class MacroStore:
     """Zwischenspeicher der Makroreihen mit einer Zeile je Vintage."""
 
@@ -91,6 +96,9 @@ class MacroStore:
                 PRIMARY KEY (series, day, valid_from));
             CREATE TABLE IF NOT EXISTS fetched (
                 series TEXT PRIMARY KEY, fetched_at TEXT NOT NULL);
+            -- Letzter Abrufversuch, auch ohne Ergebnis.
+            CREATE TABLE IF NOT EXISTS attempted (
+                series TEXT PRIMARY KEY, attempted_at TEXT NOT NULL);
             """
         )
         self._fetcher = fetcher
@@ -107,7 +115,8 @@ class MacroStore:
     def ensure(self, series: str, *, refresh_after: timedelta | None = None) -> bool:
         """Lädt die Reihe beim ersten Mal oder wenn sie älter als `refresh_after` ist.
 
-        True, wenn es Werte gibt. Eine leere Antwort ersetzt nichts.
+        True, wenn es Werte gibt. Eine leere Antwort ersetzt nichts. Nach einem
+        Versuch ohne neue Werte wartet der nächste `RETRY_AFTER`.
         """
         _check_series(series)
         # SAHMREALTIME braucht UNRATE als Datumsquelle.
@@ -115,14 +124,26 @@ class MacroStore:
         row = self._conn.execute(
             "SELECT fetched_at FROM fetched WHERE series = ?", (series,)
         ).fetchone()
-        if row is None or (
-            refresh_after is not None and datetime.now(UTC) - from_db_time(row[0]) >= refresh_after
-        ):
+        if row is None or (refresh_after is not None and not self._fresh(series, row[0], refresh_after)):
+            with self._conn:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO attempted VALUES (?, ?)",
+                    (series, to_db_time(datetime.now(UTC))),
+                )
             self._load(series)
         stored = self._conn.execute(
             "SELECT 1 FROM observations WHERE series = ? LIMIT 1", (series,)
         ).fetchone()
         return dated and stored is not None
+
+    def _fresh(self, series: str, fetched_at: str, refresh_after: timedelta) -> bool:
+        now = datetime.now(UTC)
+        if now - from_db_time(fetched_at) < refresh_after:
+            return True
+        tried = self._conn.execute(
+            "SELECT attempted_at FROM attempted WHERE series = ?", (series,)
+        ).fetchone()
+        return tried is not None and now - from_db_time(tried[0]) < min(refresh_after, RETRY_AFTER)
 
     def last_known(self, series: str, at: datetime) -> Observation | None:
         """Die jüngste Beobachtung, die zu `at` bekannt war, im damaligen Stand."""
