@@ -114,7 +114,7 @@ def test_speichern_und_laden_gleich(regime):
 def test_neueste_zuerst_und_limit():
     conn = storage.connect()
     for tage in (1, 3, 2):
-        save_snapshot(conn, schnappschuss(Regime.NORMAL, at=AT + timedelta(days=tage)))
+        save_snapshot(conn, schnappschuss(Regime.NORMAL, at=AT + timedelta(days=tage), kurve_20=D(tage)))
     assert [s.at for s in list_snapshots(conn, 2)] == [AT + timedelta(days=3), AT + timedelta(days=2)]
 
 
@@ -138,6 +138,68 @@ def test_historische_snapshots_getrennt_vom_lauf():
     assert list_snapshots(conn) == [lauf]
     assert list_snapshots(conn, historisch=True) == [rueckblick]
     assert list_snapshots(conn, historisch=None) == [rueckblick, lauf]
+
+
+def test_gleicher_inhalt_im_lauf_nur_einmal():
+    """Der stündliche Lauf speichert nur Änderungen, keine Wiederholungen."""
+    conn = storage.connect()
+    erster = schnappschuss(Regime.NORMAL)
+    save_snapshot(conn, erster)
+    save_snapshot(conn, schnappschuss(Regime.NORMAL, at=AT + timedelta(hours=1)))
+    assert list_snapshots(conn) == [erster]
+
+
+@pytest.mark.parametrize(
+    "geaendert",
+    [
+        {"regime": Regime.STRAFFUNG},
+        {"kurve_20": D("-0.12")},
+        {"quellen": ("FRED T10Y3M bis 2026-12-19",)},
+    ],
+    ids=["regime", "wert", "datenstand"],
+)
+def test_aenderung_im_lauf_wird_gespeichert(geaendert):
+    conn = storage.connect()
+    save_snapshot(conn, schnappschuss(Regime.NORMAL))
+    regime = geaendert.pop("regime", Regime.NORMAL)
+    quellen = geaendert.pop("quellen", None)
+    neu = schnappschuss(regime, at=AT + timedelta(hours=1), **geaendert)
+    if quellen:
+        neu = replace(neu, quellen=quellen)
+    save_snapshot(conn, neu)
+    assert list_snapshots(conn)[0] == neu and len(list_snapshots(conn)) == 2
+
+
+def test_rueckkehr_zum_alten_stand_wird_gespeichert():
+    conn = storage.connect()
+    save_snapshot(conn, schnappschuss(Regime.NORMAL))
+    save_snapshot(conn, schnappschuss(Regime.STRAFFUNG, at=AT + timedelta(hours=1)))
+    save_snapshot(conn, schnappschuss(Regime.NORMAL, at=AT + timedelta(hours=2)))
+    assert len(list_snapshots(conn)) == 3
+
+
+def test_rueckblick_speichert_immer_und_zaehlt_nicht_als_vorgaenger():
+    conn = storage.connect()
+    save_snapshot(conn, schnappschuss(Regime.NORMAL), historisch=True)
+    save_snapshot(conn, schnappschuss(Regime.NORMAL), historisch=True)
+    save_snapshot(conn, schnappschuss(Regime.NORMAL))
+    assert len(list_snapshots(conn, historisch=True)) == 2
+    assert len(list_snapshots(conn)) == 1
+
+
+def test_aelterer_zeitpunkt_wird_gespeichert():
+    conn = storage.connect()
+    save_snapshot(conn, schnappschuss(Regime.NORMAL, at=AT + timedelta(hours=1)))
+    save_snapshot(conn, schnappschuss(Regime.NORMAL))
+    assert len(list_snapshots(conn)) == 2
+
+
+def test_run_check_gibt_auch_ungespeicherten_snapshot_zurueck():
+    conn = storage.connect()
+    run_check(conn, AT, None, None)
+    zweiter = run_check(conn, AT + timedelta(hours=1), None, None)
+    assert zweiter.at == AT + timedelta(hours=1)
+    assert [s.at for s in list_snapshots(conn)] == [AT]
 
 
 def test_run_check_speichert_historisch_auf_wunsch():

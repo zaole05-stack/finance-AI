@@ -94,7 +94,7 @@ def run_check(
     *,
     historisch: bool = False,
 ) -> RegimeSnapshot:
-    """Berechnet die Einordnung zum Zeitpunkt `at` und speichert sie."""
+    """Berechnet die Einordnung zum Zeitpunkt `at` und speichert sie (siehe `save_snapshot`)."""
     snapshot = compute_regime(at, bars, macro, raten=lade_basisraten())
     save_snapshot(conn, snapshot, historisch=historisch)
     return snapshot
@@ -151,25 +151,48 @@ def check_im_lauf(
     return check
 
 
+_INHALT = (
+    "regime", "gruende", "werte", "verstaerker_aktiv", "verstaerker_messbar",
+    "basisraten", "quellen", "plan",
+)
+
+
 def save_snapshot(conn: sqlite3.Connection, s: RegimeSnapshot, *, historisch: bool = False) -> None:
-    """`historisch=True` für einen Rückblick von Hand (`check --at`)."""
+    """Speichert die Einordnung. `historisch=True` für einen Rückblick von Hand (`check --at`).
+
+    Im Lauf entfällt die Zeile, wenn sie inhaltlich dem letzten Snapshot des Laufs
+    gleicht (alles außer `at`) und nicht älter ist. Die Tabelle hält so die
+    Änderungen fest, nicht jede stündliche Wiederholung. Ein neuer Datenstand ändert
+    `quellen` und gilt als Änderung. Rückblicke werden immer gespeichert.
+    """
+    zeile = {
+        "at": to_db_time(s.at),
+        "regime": s.regime.value,
+        "gruende": json.dumps(list(s.gruende), ensure_ascii=False),
+        "werte": json.dumps({k: None if v is None else str(v) for k, v in s.werte.items()}),
+        "verstaerker_aktiv": s.verstaerker_aktiv,
+        "verstaerker_messbar": s.verstaerker_messbar,
+        "basisraten": json.dumps([r.klasse for r in s.basisraten]),
+        "quellen": json.dumps(list(s.quellen), ensure_ascii=False),
+        "plan": PLAN,
+        "historisch": int(historisch),
+    }
     with conn:
+        if not historisch:
+            letzter = conn.execute(
+                "SELECT at, " + ", ".join(_INHALT) + " FROM regime_snapshots "
+                "WHERE historisch = 0 ORDER BY at DESC, id DESC LIMIT 1"
+            ).fetchone()
+            if (
+                letzter is not None
+                and s.at >= from_db_time(letzter["at"])
+                and all(letzter[k] == zeile[k] for k in _INHALT)
+            ):
+                return
         conn.execute(
-            "INSERT INTO regime_snapshots (at, regime, gruende, werte, verstaerker_aktiv, "
-            "verstaerker_messbar, basisraten, quellen, plan, historisch) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                to_db_time(s.at),
-                s.regime.value,
-                json.dumps(list(s.gruende), ensure_ascii=False),
-                json.dumps({k: None if v is None else str(v) for k, v in s.werte.items()}),
-                s.verstaerker_aktiv,
-                s.verstaerker_messbar,
-                json.dumps([r.klasse for r in s.basisraten]),
-                json.dumps(list(s.quellen), ensure_ascii=False),
-                PLAN,
-                int(historisch),
-            ),
+            "INSERT INTO regime_snapshots (" + ", ".join(zeile) + ") "
+            "VALUES (" + ", ".join("?" * len(zeile)) + ")",
+            tuple(zeile.values()),
         )
 
 

@@ -623,6 +623,9 @@ def test_bankenkrise_nicht_messbar():          # verstaerker_messbar == 2
       Rückblick von Hand mit `check --at`, keine Beobachtung des Laufs.
     - Index `regime_snapshots_at` auf `(historisch, at)`
   - `save_snapshot(conn, s: RegimeSnapshot, *, historisch: bool = False) -> None`
+    Im Lauf (`historisch=False`) entfällt die Zeile, wenn `regime`, `gruende`, `werte`,
+    beide Verstärker, `basisraten`, `quellen` und `plan` dem letzten Lauf-Snapshot
+    (`at`, `id` absteigend) gleichen und `at` nicht älter ist. Rückblicke immer.
   - `list_snapshots(conn, limit: int = 30, *, historisch: bool | None = False) -> list[RegimeSnapshot]`:
     ohne Angabe nur die Snapshots des Laufs, `True` nur Rückblicke, `None` alle.
   - `briefing_zeile(s: RegimeSnapshot) -> str`
