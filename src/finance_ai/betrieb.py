@@ -278,10 +278,15 @@ def run_once(
         except Exception as error:  # noqa: BLE001
             errors.append(f"Scan: {error}")
 
+    # Entschieden wird zur Zeit nach dem Scan: über alles, was er gelesen hat,
+    # und mit Orders, die nicht älter sind als das Lesen der Meldung. Mit der
+    # Zeit vom Beginn kaufte die Simulation nach einem langen Scan zu einem
+    # Kurs, den das System nicht hätte bekommen können.
+    at = max(now, clock())
     missing: list[str] = []
     orders = 0
     try:
-        missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now, PRICE_DAYS)
+        missing = download_recent_prices(prices, tracked_tickers(conn, run, at), at, PRICE_DAYS)
         etf = run.settings.benchmark_ticker
         if etf in missing:
             # yfinance meldet Störungen oft als leere Antwort. Ohne diese Prüfung
@@ -292,7 +297,7 @@ def run_once(
     else:
         if not run.is_ended:
             try:
-                decisions = run_test_run(conn, run, now, prices, market_cap)
+                decisions = run_test_run(conn, run, at, prices, market_cap)
                 orders = sum(len(d.orders) for d in decisions)
                 unavailable = sorted({
                     d.signals[sid].ticker
