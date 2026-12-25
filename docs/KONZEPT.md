@@ -39,9 +39,11 @@ Unternehmen und Nischenwerten.
 
 | Phase | Was die Agenten dürfen |
 |---|---|
-| Paper Trading | Sie handeln **automatisch** auf dem Papier. |
-| 1 (echtes Geld) | Sie schlagen Orders vor. Ausgeführt wird erst nach Freigabe im Dashboard. |
-| später (vorgemerkt) | Sie handeln autonom innerhalb fester Regeln und Budgets. |
+| Technischer Test | Sie handeln **automatisch** auf dem Paper-Konto des Brokers. |
+| Echtes Geld | Sie handeln **automatisch** innerhalb fester Regeln, auf einem eigenen Cash-Konto ohne Margin. |
+
+Geändert am 25.12.2026: Eine Phase mit Freigabe jeder Order gibt es nicht mehr
+([WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md), Abschnitt 4).
 
 ### Messung
 
@@ -51,9 +53,8 @@ Unternehmen und Nischenwerten.
   bewertet, als hätte man nur darauf gehandelt. Daran zeigt sich, ob die
   Kombination besser ist als jeder Experte allein und welcher Experte nur
   Rauschen liefert.
-- **Doppelte Bewertung jeder Order:** einmal bei sofortiger Ausführung und
-  einmal mit simulierter Freigabe-Verzögerung (1 Stunde). Daran zeigt sich, ob
-  Phase 1 mit manueller Freigabe überhaupt funktionieren kann.
+- **Doppelte Bewertung jeder Order** (sofort und mit 1 Stunde Verzögerung):
+  zählt nicht mehr fürs Urteil, weil es keine Freigabe mehr gibt.
 - **Vergleichsmaßstab:** ein Small-Cap-ETF.
 - **Rendite:** Ziel ist die Gesamtrendite, also Dividenden so gezählt, als
   wären sie wieder angelegt, für Aktien und ETF gleich. **Stand 23.12.2026
@@ -68,18 +69,25 @@ Unternehmen und Nischenwerten.
 
 ### Regeln
 
-- **Gleiche Regel für jeden Experten und für das Haupt-Portfolio.** Was im Paper
-  Trading keinen Vorteil gegenüber dem ETF bringt, wird abgeschaltet.
-- **Paper Trading über 6 Monate.** Abbruch, wenn ein Agent schlechter
-  abschneidet als der ETF oder mehr als 20 % Verlust macht.
-- **Entscheidungsregel nach 6 Monaten.** Gebühren, Steuern und Slippage werden
-  simuliert eingerechnet.
+Beschlossen am 25.12.2026, ersetzt das Paper Trading über 6 Monate.
+Einzelheiten: [WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md), Abschnitte 1 bis 5.
 
-| Ergebnis gegenüber ETF (nach Kosten) | Konsequenz |
+- **Gleiche Regel für jeden Experten und für das Haupt-Portfolio.** Was im
+  Backtest keinen Vorteil gegenüber dem ETF bringt, wird nicht gehandelt.
+- **Die Leistung misst nur der Backtest,** nach Gebühren und Slippage:
+
+| Prüfung | Konsequenz |
 |---|---|
-| ≥ 5 % besser | Start mit echtem Geld, zunächst nur mit kleinem Betrag |
-| 0–5 % besser | Paper Trading um 6 Monate verlängern |
-| schlechter | Agent einstellen |
+| 2011-07 bis 2022-12 „bestanden“ | weiter zum zurückgehaltenen Zeitraum |
+| 2011-07 bis 2022-12 „knapp“ oder „durchgefallen“ | weiterentwickeln, nicht investieren |
+| 2023–2026, genau einmal ausgewertet, im Mittel vor dem ETF | technischer Test auf dem Paper-Konto |
+| 2023–2026 nicht vor dem ETF | Strategie einstellen, nicht nachbessern |
+
+- **Technischer Test** auf dem Paper-Konto, mindestens 10 Handelstage. Er prüft
+  die Technik, nicht die Rendite.
+- **Abschalten bei 25 % unter der Einzahlung,** gemessen am Kontowert, den der
+  Broker meldet. Das ersetzt die Grenze von 20 %.
+- **Broker:** Interactive Brokers.
 
 ### Nachrichten-Experten (Absprache vom 26.11.2026)
 

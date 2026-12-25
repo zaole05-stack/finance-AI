@@ -238,10 +238,13 @@ Vorschlag: Plätze so wählen, dass ein Portfolio in 6 Monaten mindestens etwa
 50 Käufe erreichen kann, und das Startkapital so, dass die feste Gebühr unter
 0,1 % je Order bleibt. An Signalen mangelt es dafür nicht (Offen 4).
 
-Hängt außerdem an Offen 11: Entfällt der Papiertest über 6 Monate, ist die
-Zahl der Trades im Papiertest keine Messgröße mehr.
+Seit dem Beschluss zu Offen 11 ist die Zahl der Trades im Papiertest keine
+Messgröße mehr. Plätze und Startkapital gelten jetzt für den Backtest.
 
 ### 3. Welche Testläufe es geben soll
+
+**Entfallen** mit dem Beschluss zu Offen 11 vom 2026-12-25. Der Text bleibt zum
+Nachlesen stehen.
 
 Das Datenmodell trägt mehrere Testläufe (siehe oben). Offen ist, **was** sich
 zwischen ihnen unterscheiden soll. Achtung: Mehrere Regelwerke nebeneinander
@@ -335,15 +338,24 @@ Offen: einmal vor dem Teststart ein echter Probelauf mit der OneDrive-Kopie
 [WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md) (PR #24) schlägt vor, den
 Papiertest über 6 Monate durch den Backtest mit zurückgehaltenem Zeitraum und
 einen kurzen technischen Test auf einem Paper-Konto des Brokers zu ersetzen.
-Die Einwandfrist lief bis 2026-12-05. Im PR gibt es keinen Kommentar und kein
-Review. Nach der Regel im Dokument gilt der Vorschlag damit als beschlossen.
-[KONZEPT.md](KONZEPT.md) und [PLAN.md](PLAN.md) sind aber noch nicht angepasst
-und nennen weiter 6 Monate.
+Die Einwandfrist lief bis 2026-12-05 ohne Kommentar ab.
 
-Bitte an das Team: den Beschluss ausdrücklich bestätigen oder ablehnen. Danach
-passt A das KONZEPT in einem eigenen PR an. Davon hängen ab: Offen 2 und 3, die
-Entscheidungsregel nach 6 Monaten in `evaluation/report.py` und der Zweck des
-Testlaufs (Rendite messen oder Technik prüfen). **Abstimmung nötig.**
+**Beschlossen am 2026-12-25 von A.** A führt das Projekt vorerst allein. Der
+Backtest misst die Rendite, der Testlauf auf dem Paper-Konto prüft die Technik.
+KONZEPT.md und PLAN.md sind angepasst. Folgen:
+
+- Offen 3 entfällt. Es gibt einen Testlauf für den technischen Test und danach
+  einen neuen für das echte Geld.
+- Offen 2 richtet sich nicht mehr nach der Zahl der Trades im Papiertest.
+- `evaluation/report.py` enthält noch die Entscheidungsregel nach 6 Monaten.
+  Sie ist überholt, der Code ist noch nicht angepasst.
+
+### 12. Broker
+
+**Beschlossen am 2026-12-25 von A:** Interactive Brokers über die TWS API. Der
+Vergleich mit Trading 212 steht in der Entscheidungsvorlage, Punkt E2
+([PR 60](https://github.com/zaole05-stack/finance-AI/pull/60)). Ausschlag gab die eigene Kennung je Order, die unser Journal
+braucht und die Trading 212 nicht annimmt.
 
 ### Offen auf Konzept-Ebene (Regel 5, gemeinsam)
 
@@ -369,6 +381,6 @@ ergänzend gebaut (Offen 4, Nachtrag 14.12.). Es bleibt:
    nachträgliche Review der PRs #14–#17, #22, #23 und #26.
 3. **Einstufung im Lauf:** je nach Ergebnis von Schritt 2 in `betrieb lauf`
    oder im Experten.
-4. **Team:** Beschluss aus Offen 11 bestätigen lassen, danach KONZEPT.md und
-   PLAN.md anpassen. Dann Haltedauer, Plätze und Testläufe festlegen (Offen 1–3).
+4. **Regelwerk:** Haltedauer und Plätze festlegen (Offen 1 und 2). Offen 11 und
+   der Broker (Offen 12) sind seit dem 25.12.2026 beschlossen.
 5. **Vor dem Start:** Probelauf mit der OneDrive-Kopie (Offen 8).

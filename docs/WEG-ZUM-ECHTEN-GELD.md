@@ -2,10 +2,9 @@
 
 Stand: 2026-11-28 · Ergebnis einer Grill-Session von Bereich A
 
-**An B, C und D:** Das ist ein Vorschlag, der das [KONZEPT](KONZEPT.md) an
-mehreren Stellen ändert. Wer etwas anders haben will, schreibt es bis
-**2026-12-05** als Kommentar in diesen PR. Kommt bis dahin kein Einwand, gilt
-er als beschlossen. Danach wird das KONZEPT angepasst.
+**Beschlossen am 2026-12-25** von A, der das Projekt vorerst allein führt. Die
+Einwandfrist war am 2026-12-05 ohne Kommentar abgelaufen. Das
+[KONZEPT](KONZEPT.md) ist angepasst.
 
 ## Kurzfassung
 
@@ -16,7 +15,7 @@ er als beschlossen. Danach wird das KONZEPT angepasst.
 Die Leistung der Strategie wird **nur im Backtest** gemessen. Der Test auf dem
 Paper-Konto prüft die **Technik**, nicht die Rendite.
 
-## Beschlossen (Vorschlag)
+## Beschlossen
 
 ### 1. Kein Paper Trading über 6 Monate
 
@@ -190,7 +189,12 @@ Geld **nur Market-Orders**, die Liste der Endpunkte führt auch Limit-Orders.
 Für kleine, wenig gehandelte Werte ist das entscheidend. Eine Market-Order
 ohne Preisgrenze kann dort weit vom letzten Kurs ausgeführt werden.
 
-**Stand:** Alpaca fällt weg. Trading 212 wäre der einzige Kandidat, der
+**Beschlossen am 25.12.2026: Interactive Brokers.** Trading 212 nimmt keine
+eigene Kennung je Order an. Ohne sie lässt sich nach einer verlorenen Antwort
+nicht sicher klären, ob eine Order ankam. Die deutsche Steuer erklärt der
+Kontoinhaber damit selbst.
+
+**Stand vom 28.11.:** Alpaca fällt weg. Trading 212 wäre der einzige Kandidat, der
 Steuer und API verbindet, mit drei offenen Punkten: API bei deutschen
 Konten, Limit-Orders im echten Handel, Abdeckung unserer Signale.
 Interactive Brokers bleibt die Alternative mit breiter Abdeckung, kostet aber
@@ -297,9 +301,9 @@ mit eigenem, vorab festgelegtem Urteil.
 
 ### Vor dem Paper-Konto
 
-- [ ] Broker: Trading 212 oder Interactive Brokers (Abschnitt 7). Offen sind
-      die API bei deutschen Konten, Limit-Orders im echten Handel und die
-      Abdeckung unserer Signale.
+- [x] Broker: Interactive Brokers (Abschnitt 7)
+- [ ] Konto bei Interactive Brokers eröffnen und einzahlen. Vorher gibt es kein
+      Paper-Konto. Das macht der Kontoinhaber selbst.
 - [x] Dauer des Tests auf dem Paper-Konto und messbare Bestehenskriterien (Abschnitt 3)
 - [x] Benachrichtigung: Kanal, Stufen, Inhalt des täglichen Updates (Abschnitt 6)
 
