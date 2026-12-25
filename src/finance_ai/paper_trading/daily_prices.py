@@ -59,6 +59,10 @@ class DailyBar:
 Fetcher = Callable[[str], list[DailyBar]]
 
 
+class TruncatedHistory(RuntimeError):
+    """Beim Nachladen begann die Antwort später als die gespeicherten Kurse."""
+
+
 def yahoo_symbol(ticker: str) -> str:
     """Kürzel in Yahoo-Schreibweise: Aktiengattungen mit Bindestrich (BRK.B → BRK-B)."""
     return ticker.strip().upper().replace(".", "-").replace("/", "-")
@@ -194,7 +198,9 @@ class DailyPriceStore:
         """Lädt die Kurse beim ersten Mal. True, wenn es Kurse gibt.
 
         Mit `refresh_after` auch dann neu, wenn der letzte Abruf älter ist.
-        Eine leere Antwort ersetzt dabei keine vorhandenen Kurse.
+        Eine leere Antwort ersetzt dabei keine vorhandenen Kurse. Beginnt die
+        Antwort später als die gespeicherten Kurse, ist sie gekürzt: Die Kurse
+        bleiben, und es kommt `TruncatedHistory`.
         """
         key = yahoo_symbol(ticker)
         row = self._conn.execute(
@@ -208,6 +214,16 @@ class DailyPriceStore:
         bars = self._fetcher(key)
         if not bars and row is not None and row[0] > 0:
             return True
+        if bars and row is not None and row[0] > 0:
+            (first,) = self._conn.execute(
+                "SELECT MIN(day) FROM daily_bars WHERE ticker = ?", (key,)
+            ).fetchone()
+            start = min(b.day for b in bars)
+            if first is not None and start > date.fromisoformat(first):
+                raise TruncatedHistory(
+                    f"Yahoo {key}: Antwort beginnt erst am {start.isoformat()}, "
+                    f"gespeichert ab {first}. Die gespeicherten Kurse bleiben"
+                )
         with self._conn:
             self._conn.execute("DELETE FROM daily_bars WHERE ticker = ?", (key,))
             self._conn.executemany(

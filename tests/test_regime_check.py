@@ -380,3 +380,33 @@ def test_bars_aus_cache_nach_leerer_antwort(tmp_path, monkeypatch):
         assert antworten == []  # zweimal abgerufen
         assert [b.day for b in store.bars("IWM")] == [date(2026, 12, 17), date(2026, 12, 18)]
         assert [b.day for b in bars_aus_cache(store)("IWM")] == [date(2026, 12, 17)]
+
+
+def test_gekuerzte_yahoo_antwort_wird_gemeldet_und_rechnet_mit_dem_speicher(tmp_path, monkeypatch):
+    """Ein gekürzter Verlauf darf den IWM-Trend nicht still auf None setzen."""
+    from finance_ai.regime.check import AbrufError, check_im_lauf
+
+    jetzt = [datetime(2026, 12, 18, 18, tzinfo=ET)]
+
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return jetzt[0].astimezone(tz)
+
+    monkeypatch.setattr(daily_prices, "datetime", Uhr)
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    tage = [date(2026, 12, 18) - timedelta(days=i) for i in range(300, -1, -1)]
+    antworten = {"IWM": [[balken(t) for t in tage], [balken(tage[-1])]],
+                 "^VIX": [[balken(tage[-1])], [balken(tage[-1])]]}
+    check = check_im_lauf(tmp_path, lambda t: antworten[t].pop(0), None,
+                          preise_neu_nach=timedelta(hours=1))
+    conn = storage.connect()
+    at = datetime(2026, 12, 18, 18, tzinfo=ET)
+    vorher = check(conn, at)
+    jetzt[0] += timedelta(hours=2)
+
+    with pytest.raises(AbrufError, match="Kurse IWM") as fehler:
+        check(conn, at)
+
+    assert vorher.werte["iwm_trend"] is not None
+    assert fehler.value.snapshot.werte["iwm_trend"] == vorher.werte["iwm_trend"]

@@ -95,15 +95,32 @@ def test_ensure_refresh_after(store):
     prices.ensure("AAPL", refresh_after=timedelta(hours=1))
     assert yahoo.calls == ["AAPL"]
 
-    yahoo.frames["AAPL"] = frame([("2020-09-02", 130.0, 131.0, 128.0, 0.0)])
+    yahoo.frames["AAPL"] = frame([
+        ("2020-08-27", 127.0, 125.0, 122.0, 0.0),
+        ("2020-09-02", 130.0, 131.0, 128.0, 0.0),
+    ])
     assert prices.ensure("AAPL", refresh_after=timedelta(0)) is True
     assert yahoo.calls == ["AAPL", "AAPL"]
-    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 9, 2)]
+    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 8, 27), date(2020, 9, 2)]
 
     # Eine leere Antwort beim Nachladen ersetzt nichts.
     del yahoo.frames["AAPL"]
     assert prices.ensure("AAPL", refresh_after=timedelta(0)) is True
-    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 9, 2)]
+    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 8, 27), date(2020, 9, 2)]
+
+
+def test_ensure_refresh_behaelt_verlauf_bei_gekuerzter_antwort(store):
+    """Beginnt die neue Antwort später als der Speicher, ist sie gekürzt: nichts ersetzen, melden."""
+    prices, yahoo = store
+    prices.ensure("AAPL")
+    vorher = prices.bars("AAPL")
+    yahoo.frames["AAPL"] = frame([("2020-09-02", 130.0, 131.0, 128.0, 0.0)])
+
+    with pytest.raises(dp.TruncatedHistory, match="2020-09-02.*2020-08-27"):
+        prices.ensure("AAPL", refresh_after=timedelta(0))
+
+    assert prices.bars("AAPL") == vorher
+    assert prices.ensure("AAPL") is True  # Abrufzeit und Anzahl unverändert
 
 
 def test_source_quotes_open_and_close_in_new_york(store):
