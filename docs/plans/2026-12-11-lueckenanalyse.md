@@ -2,6 +2,28 @@
 
 Stand: 2026-12-11 · Bereich A (@zaole05-stack) · geprüft gegen `main` (`b17cfa3`)
 
+**Nachtrag vom 25.12.2026:** Der Text unten ist der Stand vom 11.12. und bleibt
+als Messprotokoll stehen. Die Spalte „Stand“ und die Verweise auf Branches
+sind überholt. Der heutige Stand je Befund, geprüft gegen `main` (`f049e3c`):
+
+| # | Stand 25.12. |
+|---|---|
+| 1 | Entschieden: E1 der [Entscheidungsvorlage](2026-12-16-entscheidungsvorlage.md), das Urteil kommt aus dem Backtest. `verdict()` ist unverändert. |
+| 2 | Offen. Gehört zu E5 und E6 der Entscheidungsvorlage. |
+| 3 | Gebaut und gemergt: Historie laden (#41), vor dem Teststart nachladen (#54), Scan ergänzt die Historie (#53), CIK der meldenden Person (#49), Einstufung (#51), `startklar` prüft alles (#59). Ob nur opportunistische Käufe zählen, ist E3. |
+| 4 | Gemergt (#40). |
+| 5 | Gemergt: Signal ohne Kurs bleibt offen (#47, enthält #43), Kursspeicher trennt Störung und unbekannten Ticker (#44). Offen: Ein alter Kurs gilt weiter als aktuell. |
+| 6 | Gemergt: Lücke vor dem Feed aus den Tagesindizes füllen (#55), gescheiterte Abrufe stehen als Fehler im Protokoll (#58). |
+| 7 | Offen, E8 der Entscheidungsvorlage. |
+| 7a | Offen, E7 der Entscheidungsvorlage. |
+| 8 | Backups gemergt (#39). Die übrigen Punkte sind nicht nachgeprüft. |
+| E1–E3 | Offen. `ensure` lädt weiter `period="max"`, der Kursspeicher läuft nicht mit WAL. |
+| E4 | Gemergt (#39): 7 Tageskopien, davor eine je Woche. |
+| E5 | Gemergt: Workflow mit `pytest` bei jedem Pull Request (#52, #62). `ruff` fehlt weiter. |
+| P1 | Seither ist kein PR mit Review gemergt. Gehört zu E12 der Entscheidungsvorlage. |
+| P2 | Entschieden mit E1. |
+| P3 | Broker entschieden (E2, Interactive Brokers). Broker-Schicht (#71) und Pilot (#73) sind gemergt, der Adapter für Interactive Brokers fehlt. |
+
 Was in `docs/BEREICH-A.md` schon als offen steht, wiederholt dieses Papier
 nicht. Es verweist darauf und ergänzt Belege. Jeder Befund nennt, ob er
 gemessen, im Code nachgelesen oder gerechnet ist. Annahmen sind als solche
