@@ -10,7 +10,17 @@ In den stündlichen Lauf hängt sie `finance_ai.pilot` ein.
 - `abschaltung`: keine Käufe mehr ab −25 % zur Einzahlung
 """
 
-from finance_ai.broker.api import Broker, BrokerError, BrokerOrder, OrderStatus, OutcomeUnknown
+from finance_ai.broker.api import (
+    Broker,
+    BrokerError,
+    BrokerOrder,
+    NotSent,
+    OrderStatus,
+    OutcomeUnknown,
+)
 from finance_ai.broker.fake import FakeBroker
 
-__all__ = ["Broker", "BrokerError", "BrokerOrder", "FakeBroker", "OrderStatus", "OutcomeUnknown"]
+__all__ = [
+    "Broker", "BrokerError", "BrokerOrder", "FakeBroker", "NotSent", "OrderStatus",
+    "OutcomeUnknown",
+]

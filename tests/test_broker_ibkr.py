@@ -21,7 +21,7 @@ from ib_async import (  # noqa: E402
     TradeLogEntry,
 )
 
-from finance_ai.broker import BrokerError, OrderStatus, OutcomeUnknown  # noqa: E402
+from finance_ai.broker import BrokerError, NotSent, OrderStatus, OutcomeUnknown  # noqa: E402
 from finance_ai.broker.ibkr import IbkrBroker  # noqa: E402
 from finance_ai.broker.journal import OrderJournal  # noqa: E402
 from finance_ai.config import IbkrZugang  # noqa: E402
@@ -107,8 +107,12 @@ class Gateway:
 
     def qualifyContracts(self, contract):
         self._abfrage("vertrag")
-        if contract.symbol == "GIBTSNICHT":
+        if contract.symbol == "MEHRDEUTIG":
             return [None]
+        if contract.symbol == "GIBTSNICHT":  # mit `RaiseRequestErrors`
+            raise ib_async.RequestError(7, 200, "No security definition has been found")
+        if "vertrag-code" in self.kaputt:
+            raise ib_async.RequestError(7, 504, "Not connected")
         contract.conId = 1
         return [contract]
 
@@ -126,7 +130,7 @@ class Gateway:
             self.fertig.append(t)
             self.fills.append(fill(order.orderRef, order.totalQuantity, self.kurs,
                                    seite="BOT" if order.action == "BUY" else "SLD",
-                                   symbol=contract.symbol, perm=order.permId))
+                                   symbol=contract.symbol, perm=order.permId, zeit=self.jetzt))
         elif self.antwort == "offen":
             t.orderStatus.status, t.serverOrder = "Submitted", order
             self.offen.append(t)
@@ -144,11 +148,11 @@ def trade(ref, seite="BUY", stueck=100, status="Submitted", symbol="AAA", perm=1
     return Trade(Stock(symbol, "SMART", "USD"), order, IbStatus(status=status), [], [], order)
 
 
-def fill(ref, stueck, kurs=10, exec_id=None, seite="BOT", symbol="AAA", perm=1):
+def fill(ref, stueck, kurs=10, exec_id=None, seite="BOT", symbol="AAA", perm=1, zeit=T0):
     fill.n += 1
     ex = Execution(execId=exec_id or f"0000.{fill.n}.01", acctNumber=KONTO, side=seite,
-                   shares=D(stueck), price=D(kurs), permId=perm, orderRef=ref)
-    return Fill(Stock(symbol, "SMART", "USD"), ex, CommissionReport(), T0)
+                   shares=D(stueck), price=D(kurs), permId=perm, orderRef=ref, time=zeit)
+    return Fill(Stock(symbol, "SMART", "USD"), ex, CommissionReport(), zeit)
 
 
 fill.n = 0
@@ -253,9 +257,26 @@ def test_eigener_kauf_bleibt_nach_verbindungsabbruch_abgezogen(gw, broker):
     assert broker.cash() == 1000
 
 
+def neuer_lauf(gw):
+    """Jeder Lauf hat seinen eigenen Adapter."""
+    return IbkrBroker(lambda: IbkrZugang(KONTO, 4002), lambda: gw, ortszeit=UTC)
+
+
+def test_naechster_lauf_gibt_geld_nicht_noch_einmal_aus(gw, broker):
+    """IBKR meldet nach dem Kauf noch das alte Bargeld."""
+    broker.place_order("k", "AAA", Side.BUY, D(900))
+    gw.jetzt += timedelta(minutes=2)
+    assert neuer_lauf(gw).cash() == 1000
+
+
+def test_aeltere_kaeufe_und_verkaeufe_aendern_das_gemeldete_bargeld_nicht(gw):
+    gw.fills = [fill("alt", 900, zeit=T0 - timedelta(hours=1)), fill("v", 50, seite="SLD")]
+    assert neuer_lauf(gw).cash() == 10000
+
+
 def test_bestand_je_ticker_ohne_nullen(gw, broker):
     gw.bestand = [position("AAA", 5), position("BBB", 0), position("BRK B", 2)]
-    assert broker.positions() == {"AAA": D(5), "BRK.B": D(2)}
+    assert broker.positions() == {"AAA": D(5), "BRK-B": D(2)}
 
 
 def test_fremde_positionen_werden_gemeldet_und_nicht_verschwiegen(gw, broker):
@@ -273,7 +294,8 @@ def test_fremde_positionen_werden_gemeldet_und_nicht_verschwiegen(gw, broker):
 
 
 def test_kauf_geht_als_market_order_fuer_den_tag_hinaus(gw, broker):
-    ergebnis = broker.place_order("c1", "BRK.B", Side.BUY, D(3))
+    """BRK-B ist die Schreibweise von Yahoo: Nur dafür gibt es Kurse und damit Orders."""
+    ergebnis = broker.place_order("c1", "BRK-B", Side.BUY, D(3))
     (contract, order), = gw.gesendet
     assert (contract.symbol, contract.secType, contract.exchange, contract.currency) == (
         "BRK B", "STK", "SMART", "USD")
@@ -281,7 +303,7 @@ def test_kauf_geht_als_market_order_fuer_den_tag_hinaus(gw, broker):
     assert (order.tif, order.outsideRth, order.account, order.orderRef) == ("DAY", False, KONTO, "c1")
     assert (ergebnis.status, ergebnis.filled_quantity, ergebnis.avg_price) == (
         OrderStatus.FILLED, D(3), D(10))
-    assert ergebnis.broker_order_id == "1" and ergebnis.ticker == "BRK.B"
+    assert ergebnis.broker_order_id == "1" and ergebnis.ticker == "BRK-B"
 
 
 def test_angenommene_order_ohne_ausfuehrung_ist_offen(gw, broker):
@@ -325,7 +347,8 @@ def test_schon_bekannte_order_geht_nicht_noch_einmal_hinaus(gw, broker):
 
 
 @pytest.mark.parametrize("ticker, stueck, grund", [
-    ("GIBTSNICHT", D(1), "GIBTSNICHT"), ("AAA", D("1.5"), "ganze"), ("BRK-B", D(1), "Schreibweise"),
+    ("GIBTSNICHT", D(1), "GIBTSNICHT"), ("MEHRDEUTIG", D(1), "MEHRDEUTIG"),
+    ("AAA", D("1.5"), "ganze"), ("BRK.B", D(1), "Schreibweise"),
 ])
 def test_nicht_sendbare_order_wird_lokal_abgelehnt(gw, broker, ticker, stueck, grund):
     ergebnis = broker.place_order("c1", ticker, Side.BUY, stueck)
@@ -336,8 +359,8 @@ def test_nicht_sendbare_order_wird_lokal_abgelehnt(gw, broker, ticker, stueck, g
 def test_nach_schluss_geht_nichts_mehr_hinaus(gw, broker):
     """Eine Market-Order nach Schluss würde erst zur nächsten Eröffnung ausgeführt."""
     gw.jetzt = datetime(2026, 11, 24, 20, 57, tzinfo=UTC)
-    ergebnis = broker.place_order("c1", "AAA", Side.BUY, D(1))
-    assert ergebnis.status is OrderStatus.REJECTED and "Börse" in ergebnis.reason
+    with pytest.raises(NotSent, match="Börse"):
+        broker.place_order("c1", "AAA", Side.BUY, D(1))
     assert gw.gesendet == []
 
 
@@ -351,10 +374,38 @@ def test_kein_leerverkauf(gw, broker):
     assert broker.place_order("c2", "AAA", Side.SELL, D(60)).status is OrderStatus.FILLED
 
 
-def test_ohne_verbindung_geht_nichts_hinaus(gw, broker):
-    gw.kaputt = {"connect"}
-    ergebnis = broker.place_order("c1", "AAA", Side.BUY, D(1))
-    assert ergebnis.status is OrderStatus.REJECTED and "nicht gesendet" in ergebnis.reason
+def test_kein_leerverkauf_wenn_sich_ein_verkauf_waehrend_der_pruefung_fuellt(gw, broker):
+    """Zwischen zwei Abfragen kann der offene Verkauf fertig werden. Er muss einmal zählen."""
+    gw.bestand, gw.offen = [position("AAA", 100)], [trade("tws", "SELL", 100, perm=9)]
+    bestand, offen, gelesen = gw.reqPositions, gw.reqAllOpenOrders, []
+
+    def erst_danach_gefuellt(name, abfrage):
+        antwort = abfrage()
+        gelesen.append(name)
+        # Die erste Abfrage im Bestandscheck sieht den alten Stand, die nächste den neuen.
+        if "vertrag" in gw.abfragen and gw.offen:
+            gw.bestand, gw.offen = [], []
+            gw.fills = [fill("tws", 100, seite="SLD", perm=9)]
+        return antwort
+
+    gw.reqPositions = lambda: erst_danach_gefuellt("bestand", bestand)
+    gw.reqAllOpenOrders = lambda: erst_danach_gefuellt("offen", offen)
+    assert broker.place_order("c1", "AAA", Side.SELL, D(100)).status is OrderStatus.REJECTED
+    assert gelesen and gw.gesendet == []
+
+
+@pytest.mark.parametrize("kaputt", [
+    "connect", "offen", "fertig", "fills", "vertrag", "vertrag-code", "bestand", "werte", "uhr",
+])
+def test_stoerung_vor_dem_senden_ist_keine_ablehnung(gw, broker, kaputt):
+    """Eine Ablehnung wäre endgültig, die Order ginge nie wieder hinaus."""
+    gw.bestand = [position("AAA", 5)]
+    gw.kaputt = {kaputt}
+    with pytest.raises(NotSent):
+        broker.place_order("c1", "AAA", Side.SELL, D(5))
+    assert gw.gesendet == []
+    gw.kaputt = set()
+    assert broker.place_order("c1", "AAA", Side.SELL, D(5)).status is OrderStatus.FILLED
 
 
 # --- Status ----------------------------------------------------------------------------
@@ -457,7 +508,7 @@ def test_am_folgetag_zaehlt_nur_die_volle_ausfuehrung(gw, broker):
 
 def test_stand_nennt_den_ticker_auch_ohne_order(gw, broker):
     gw.fills = [fill("c1", 100, symbol="BRK B")]
-    assert stand(broker).ticker == "BRK.B"
+    assert stand(broker).ticker == "BRK-B"
 
 
 def test_mitternacht_gilt_auch_am_ort_des_gateways(gw):

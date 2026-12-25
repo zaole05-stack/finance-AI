@@ -16,6 +16,9 @@ Order nicht immer sofort. Eine verlorene Order wird unter dieser ID nie
 nachgesendet. Soll trotzdem gehandelt werden, braucht es eine neue Order mit
 neuer ID.
 
+Meldet der Broker `NotSent`, ging die Order sicher nicht hinaus. Dann wird die
+Absicht gelöscht, und der nächste Lauf darf dieselbe Order senden.
+
 Die Client-Order-ID ist `Order.id`.
 
 Ist das Konto abgeschaltet (broker/abschaltung.py), nimmt `send` keine neuen
@@ -35,6 +38,7 @@ from finance_ai.broker.api import (
     Broker,
     BrokerError,
     BrokerOrder,
+    NotSent,
     OrderStatus,
     OutcomeUnknown,
 )
@@ -80,6 +84,8 @@ class OrderJournal:
 
         Steht die Order schon im Journal, wird nur ihr Status abgefragt.
         `TradingHalted` bei einem neuen Kauf, wenn das Konto abgeschaltet ist.
+        `NotSent`, wenn sie nicht hinausging: Sie steht dann nicht im Journal und darf
+        später erneut gesendet werden.
         Status `pending` im Ergebnis: Ausgang unbekannt, `sync` klärt ihn später.
         """
         known = self.get(order.id)
@@ -101,6 +107,14 @@ class OrderJournal:
             )
         try:
             result = self.broker.place_order(order.id, order.ticker, order.side, order.quantity)
+        except NotSent:
+            with self.conn:
+                self.conn.execute(
+                    "DELETE FROM broker_orders"
+                    " WHERE client_order_id = ? AND account = ? AND status = ?",
+                    (order.id, self.account, OrderStatus.PENDING.value),
+                )
+            raise
         except OutcomeUnknown:
             return self.get(order.id)
         return self._store(result, now)

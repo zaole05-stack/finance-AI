@@ -156,6 +156,35 @@ def test_lost_answer_stops_sending_for_this_run_only(w):
     assert w.broker.positions() == {"AAA": D(10), "BBB": D(10)}
 
 
+def test_sell_that_was_not_sent_stops_the_run_and_goes_out_in_the_next(w):
+    w.kauf("AAA")
+    w.schritt()
+    w.verkauf("AAA", at=T0 + HOUR)
+    w.kauf("BBB", at=T0 + HOUR)
+    w.broker.refuse_next("keine Verbindung")
+    ergebnis = w.schritt(T0 + HOUR)
+    assert ergebnis.gesendet == 0 and "AAA: nicht gesendet" in ergebnis.fehler[0]
+    assert w.meldungen() == [] and w.broker.positions() == {"AAA": 100}
+    assert w.schritt(T0 + 2 * HOUR).gesendet == 2
+    assert w.broker.positions() == {"BBB": 100}
+
+
+def test_buy_that_was_not_sent_still_expires(w):
+    order = w.kauf("AAA")
+    w.broker.refuse_next("keine Verbindung")
+    w.schritt()
+    w.schritt(T0 + 2 * DAY)
+    assert w.ergebnis(order) == "verfallen" and w.broker.received == []
+
+
+def test_order_not_sent_three_times_gives_one_push(w):
+    w.kauf("AAA")
+    for i in range(3):
+        w.broker.refuse_next("keine Verbindung")
+        w.schritt(T0 + i * HOUR)
+    assert len(w.meldungen()) == 1 and w.meldungen()[0].startswith("folge:Broker:")
+
+
 def test_any_error_while_sending_counts_as_unknown_outcome(w):
     def kaputt(*a):
         raise RuntimeError("Antwort nicht lesbar")

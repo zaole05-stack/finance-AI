@@ -11,7 +11,7 @@ dem Paper-Konto.
 | Modul | Aufgabe |
 |---|---|
 | `api.py` | Schnittstelle `Broker`: Kontowert, Bargeld, Bestände, Market-Order aufgeben, Status über die Client-Order-ID abfragen |
-| `fake.py` | `FakeBroker` für Tests. Kann ablehnen, die Antwort verlieren, die Order verlieren und teilweise ausführen |
+| `fake.py` | `FakeBroker` für Tests. Kann ablehnen, nicht senden, die Antwort verlieren, die Order verlieren und teilweise ausführen |
 | `ibkr.py` | `IbkrBroker`: Interactive Brokers über IB Gateway oder TWS |
 | `journal.py` | `OrderJournal`: jede Order höchstens einmal zum Broker |
 | `abgleich.py` | Bestände beim Broker gegen die aus dem Journal |
@@ -32,8 +32,13 @@ Bricht Schritt 2 oder 3 ab, bleibt `pending` stehen. Der nächste Lauf sendet
 dann nicht neu, sondern fragt den Status über die ID ab. Das ist nötig, weil
 ein Broker eine wiederholte Order ein zweites Mal ausführen kann.
 
-Eine Ablehnung ist ein Status (`rejected`), kein Fehler. Eine Exception gibt
-es nur, wenn der Ausgang unklar ist (`OutcomeUnknown`).
+Eine Ablehnung ist ein Status (`rejected`), kein Fehler, und endgültig. Eine
+Exception gibt es in zwei Fällen:
+
+- `OutcomeUnknown`: Der Ausgang ist unklar, `pending` bleibt stehen.
+- `NotSent`: Die Order ging sicher nicht hinaus, etwa bei einer Störung vor dem
+  Senden oder kurz vor Börsenschluss. Das Journal löscht die Absicht wieder, der
+  Lauf sendet nichts mehr, und der nächste versucht es erneut.
 
 Kennt der Broker die ID nicht, wartet das Journal die Karenzzeit
 `OrderJournal.LOST_AFTER` ab, gerechnet ab dem Speichern (vorläufig
@@ -72,7 +77,11 @@ ein Schein-Gateway mit den Datentypen von `ib_async`. Einrichten:
   `orderRef`. Vor dem Senden prüft der Adapter mit der Uhr von IBKR, ob die Börse
   offen ist. Sonst läge die Order bis zur nächsten Eröffnung.
 - **Kein Leerverkauf, kein Kredit.** Ein Verkauf geht nur bis zum freien Bestand.
-  Eigene Käufe zieht der Adapter sofort vom Bargeld ab.
+  Eigene Käufe zieht der Adapter sofort vom Bargeld ab, zu Beginn eines Laufs auch
+  alle Käufe der letzten 15 Minuten. IBKR meldet neues Bargeld erst verzögert. Ist
+  es schon da, wartet ein Kauf höchstens bis zum nächsten Lauf.
+- **Aktiengattungen** stehen in der Schreibweise von Yahoo, also `BRK-B`. `BRK.B`
+  lehnt der Adapter ab, dafür gibt es ohnehin keinen Kurs.
 - **Ausgeführt** ist, was in den Ausführungen steht. Eine Korrektur ersetzt das
   Original. Ein Status zählt nur als endgültig, wenn er dazu passt.
 - **Unklar bleibt unklar.** Ohne Beleg vom Server gilt eine Order als `pending`.

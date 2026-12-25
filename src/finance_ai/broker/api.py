@@ -70,6 +70,13 @@ class OutcomeUnknown(BrokerError):
     """
 
 
+class NotSent(BrokerError):
+    """Die Order ging nachweislich nicht hinaus, das Hindernis ist vorübergehend.
+
+    Wer das fängt, darf sie unter derselben Client-Order-ID später noch einmal senden.
+    """
+
+
 @runtime_checkable
 class Broker(Protocol):
     def account_value(self) -> Decimal:
@@ -85,7 +92,8 @@ class Broker(Protocol):
     ) -> BrokerOrder:
         """Gibt eine Market-Order auf.
 
-        Eine Ablehnung kommt als Status `REJECTED` zurück, nicht als Fehler.
+        Eine Ablehnung kommt als Status `REJECTED` zurück, nicht als Fehler. Sie ist
+        endgültig. `NotSent`, wenn gerade nichts hinausgehen konnte (Störung, Börse zu).
         `OutcomeUnknown`, wenn unklar bleibt, ob die Order ankam.
         """
 

@@ -183,6 +183,9 @@ def test_emergency_sell_command_needs_confirmation_and_adapter(w, tmp_path, monk
     monkeypatch.setattr(cli, "broker_fuer", lambda konto: w.broker)
     with pytest.raises(SystemExit, match="bestaetigen"):
         befehl(path, *args)
+    w.broker.refuse_next("keine Verbindung")
+    with pytest.raises(SystemExit, match="Nicht ausgeführt: keine Verbindung"):
+        befehl(path, *args, "--bestaetigen")
     assert w.broker.positions()
     assert befehl(path, *args, "--bestaetigen") == 0
     assert w.broker.positions() == {}

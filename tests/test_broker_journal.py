@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from finance_ai.broker import BrokerError, FakeBroker, OrderStatus
+from finance_ai.broker import BrokerError, FakeBroker, NotSent, OrderStatus
 from finance_ai.broker.journal import OrderJournal
 from finance_ai.core import storage
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side
@@ -76,6 +76,19 @@ def test_ablehnung_wird_mit_grund_festgehalten(journal, broker):
 
     assert (entry.status, entry.reason) == (OrderStatus.REJECTED, "Markt geschlossen")
     assert entry.filled_quantity == 0
+
+
+def test_nicht_gesendete_order_bleibt_frei_und_geht_spaeter_genau_einmal_hinaus(journal, broker):
+    order = make_order()
+    broker.refuse_next("keine Verbindung")
+
+    with pytest.raises(NotSent, match="keine Verbindung"):
+        journal.send(order, T0)
+
+    assert journal.entries() == [] and broker.received == []
+    assert journal.send(order, LATER).status is OrderStatus.FILLED
+    assert journal.send(order, LATER).status is OrderStatus.FILLED
+    assert broker.received == [order.id]
 
 
 def test_zeitueberschreitung_laesst_die_order_ungeklaert(journal, broker):

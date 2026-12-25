@@ -22,11 +22,18 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from decimal import Decimal
 
 from finance_ai.boersenzeiten import boerse_offen
-from finance_ai.broker.api import ZERO, BrokerError, BrokerOrder, OrderStatus, OutcomeUnknown
+from finance_ai.broker.api import (
+    ZERO,
+    BrokerError,
+    BrokerOrder,
+    NotSent,
+    OrderStatus,
+    OutcomeUnknown,
+)
 from finance_ai.config import IbkrZugang
 from finance_ai.core.insider_history import NEW_YORK
 from finance_ai.core.models import Side
@@ -39,6 +46,14 @@ ECHTGELD_PORTS = frozenset({4001, 7496})
 TIMEOUT = 15  # Sekunden je Abfrage
 WARTEN = 20  # Sekunden auf die Ausführung
 CODE_STORNIERT = 202  # „Order cancelled“, keine Ablehnung
+CODE_UNBEKANNT = 200  # „No security definition has been found“
+# So lange kann das gemeldete Bargeld einen Kauf noch nicht kennen. Geschätzt und
+# reichlich: Zu lang lässt einen Kauf nur warten, zu kurz kauft auf Kredit.
+BARGELD_VERZUG = timedelta(minutes=15)
+
+
+class _Abgelehnt(BrokerError):
+    """Die Order kann so nie hinausgehen, auch nicht beim nächsten Versuch."""
 
 
 class IbkrBroker:
@@ -72,7 +87,9 @@ class IbkrBroker:
     def cash(self) -> Decimal:
         with _broker_fehler():
             if self._bar_start is None:
-                self._bar_start = self._dollar("TotalCashBalance")
+                # Käufe danach lesen: Was dazwischen ausgeführt wird, zählt so mit.
+                gemeldet = self._dollar("TotalCashBalance")
+                self._bar_start = gemeldet - self._frisch_gekauft()
             return self._bar_start + self._bar_bewegung
 
     def positions(self) -> dict[str, Decimal]:
@@ -103,9 +120,11 @@ class IbkrBroker:
                 contract = self._pruefen(ticker, side, quantity)
                 order = _market_order(client_order_id, side, quantity, self._konto)
                 self.cash()  # Stand vor der Order merken
-        except BrokerError as error:
+        except _Abgelehnt as error:
             return BrokerOrder(client_order_id, ticker, side, quantity, OrderStatus.REJECTED,
                                reason=f"nicht gesendet: {error}")
+        except BrokerError as error:
+            raise NotSent(str(error)) from error
         try:
             with _broker_fehler():
                 trade = ib.placeOrder(contract, order)
@@ -171,26 +190,45 @@ class IbkrBroker:
                               "). Das Konto braucht USD als Basiswährung und nur Dollar")
         return betraege["USD"]
 
+    def _frisch_gekauft(self) -> Decimal:
+        """Preis der Käufe, die im gemeldeten Bargeld noch fehlen können.
+
+        Verkäufe bleiben außen vor: Ihr Geld kommt dann eben einen Lauf später an.
+        """
+        ab = self._verbindung().reqCurrentTime() - BARGELD_VERZUG
+        return sum((
+            f.execution.shares * f.execution.price for f in self._ausfuehrungen()
+            if f.execution.side == "BOT" and f.execution.time >= ab
+        ), ZERO)
+
     # --- Vor dem Senden -----------------------------------------------------------------
 
     def _pruefen(self, ticker: str, side: Side, quantity: Decimal):
-        """Der Vertrag zur Order. `BrokerError`, wenn sie nicht hinausgehen darf."""
-        from ib_async import Stock
+        """Der Vertrag zur Order. `_Abgelehnt`, wenn sie so nie hinausgehen darf."""
+        from ib_async import RequestError, Stock
 
         if quantity <= 0 or quantity != quantity.to_integral_value():
-            raise BrokerError("Es gehen nur ganze Stück")
+            raise _Abgelehnt("Es gehen nur ganze Stück")
         symbol = _symbol(ticker)
         if _ticker(symbol) != ticker:
             # Der Bestand käme unter einem anderen Namen zurück und hielte das Konto an.
-            raise BrokerError(f"Schreibweise von {ticker}, erwartet {_ticker(symbol)}")
+            raise _Abgelehnt(f"Schreibweise von {ticker}, erwartet {_ticker(symbol)}")
         ib = self._verbindung()
-        contract = ib.qualifyContracts(Stock(symbol, "SMART", "USD"))[0]
+        try:
+            contract = ib.qualifyContracts(Stock(symbol, "SMART", "USD"))[0]
+        except RequestError as error:
+            if error.code != CODE_UNBEKANNT:
+                raise
+            contract = None
         if contract is None:
-            raise BrokerError(f"{ticker} ist bei IBKR unbekannt oder nicht eindeutig")
+            raise _Abgelehnt(f"{ticker} ist bei IBKR unbekannt oder nicht eindeutig")
         if side is Side.SELL:
-            frei = self.positions().get(ticker, ZERO) - self._offene_verkaeufe(symbol)
+            # Erst die offenen Verkäufe: Füllt sich einer zwischen den Abfragen, zählt
+            # er doppelt. Umgekehrt fehlte er ganz, und das wäre ein Leerverkauf.
+            offen = self._offene_verkaeufe(symbol)
+            frei = self.positions().get(ticker, ZERO) - offen
             if quantity > frei:
-                raise BrokerError(f"Nur {frei} Stück {ticker} sind frei, kein Leerverkauf")
+                raise _Abgelehnt(f"Nur {frei} Stück {ticker} sind frei, kein Leerverkauf")
         # Zuletzt, mit der Uhr von IBKR: Die Abfragen davor können gedauert haben.
         if not boerse_offen(ib.reqCurrentTime()):
             raise BrokerError("Die Börse ist geschlossen oder schließt gleich")
@@ -305,12 +343,13 @@ def _ablehnung(trade) -> str | None:
 
 
 def _symbol(ticker: str) -> str:
-    """IBKR trennt Aktiengattungen mit Leerzeichen: BRK.B heißt dort BRK B."""
+    """IBKR trennt Aktiengattungen mit Leerzeichen: BRK-B heißt dort BRK B."""
     return ticker.replace(".", " ").replace("-", " ").replace("/", " ")
 
 
 def _ticker(symbol: str) -> str:
-    return symbol.replace(" ", ".")
+    """Schreibweise von Yahoo. Nur unter ihr gibt es Kurse und damit Orders."""
+    return symbol.replace(" ", "-")
 
 
 def _neues_ib():
