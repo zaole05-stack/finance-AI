@@ -266,7 +266,15 @@ Zehntel übrig bliebe, wären es etwa 8 pro Woche. Bei 10 Plätzen und 91 Tagen
 Haltedauer werden im Mittel weniger als 1 Platz pro Woche frei.
 
 Der Backtest-Plan von B schlägt vor, dass der Datencheck die Zählung im
-Nachlauf ersetzt (Schritt 0). A übernimmt das. Ein eigener Nachlauf entfällt.
+Nachlauf ersetzt (Schritt 0). A übernimmt das.
+
+**Nachtrag 14.12.2026:** Der eigene Nachlauf bleibt trotzdem im Projekt
+(`python -m finance_ai.nachlauf`, Entscheidung A). Er war schon gebaut und
+liefert, was oben noch nicht abgezogen ist: die Aufteilung in Routine,
+opportunistisch und nicht einstufbar, für April bis September 2026. Ergebnis
+und Grenzen: [Nachlauf Signalmenge](plans/2026-12-11-nachlauf-signalmenge.md).
+Er zählt nur und rechnet keine Rendite. Der Datencheck von B bleibt die
+Grundlage für die Frage, ob sich die Plätze füllen.
 
 **Daraus folgt eine neue Frage:** Es gibt viel mehr Kandidaten als freie
 Plätze. Welche gekauft werden, entscheidet heute die Reihenfolge in `decide()`:
@@ -347,8 +355,8 @@ eingefrorenen Regelwerk des Testlaufs und müssen daher vor dem Start feststehen
 
 Die Umsetzung aus dem Stand vom 2026-11-26 ist bis zum Einstiegsbefehl
 erledigt (Migrationen und Backup, Testlauf mit Portfolio-Filtern, `tags`,
-Tabelle der Insider-Historie, `betrieb lauf`). Die Zählung im Nachlauf entfällt
-(Offen 4). Es bleibt:
+Tabelle der Insider-Historie, `betrieb lauf`). Die Zählung im Nachlauf ist
+ergänzend gebaut (Offen 4, Nachtrag 14.12.). Es bleibt:
 
 1. **Historie vor dem Start laden (Beschluss 14):** ein Befehl, der die
    Quartalsdatensätze mit Owner-CIK in `insider_trades` von
