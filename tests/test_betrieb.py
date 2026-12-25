@@ -1,8 +1,15 @@
 """Tests für den Einstiegsbefehl (betrieb.py). Kein Netz: Scan und Kurse sind ausgedacht."""
 
+import ast
+import json
+import os
 import sqlite3
+import subprocess
+import sys
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
+from pathlib import Path
 
 import pytest
 from test_decision import RULES, T0, sig
@@ -13,6 +20,7 @@ from finance_ai.core import storage
 from datetime import date
 
 from finance_ai.core.insider_history import loaded_quarters, mark_day_loaded, mark_quarter_loaded
+from finance_ai.core.models import Side
 from finance_ai.core.settings import Settings, save_settings
 from finance_ai.core.testrun import (
     create_test_run,
@@ -20,9 +28,15 @@ from finance_ai.core.testrun import (
     end_test_run,
     get_test_run,
 )
+from finance_ai.decision import run as run_module
+from finance_ai.decision.agent import DecisionRules, MarketCapUnavailable
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
+from finance_ai.data.fred import FredError
+from finance_ai.paper_trading.daily_prices import DailyBar
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
+from finance_ai.regime import check as regime
+from finance_ai.regime.indicators import Regime, RegimeSnapshot
 
 START = T0 - timedelta(hours=2)
 HOUR = timedelta(hours=1)
@@ -36,20 +50,26 @@ def fetcher(ticker, start, end):
     return bars
 
 
-@pytest.fixture
-def db(tmp_path):
-    conn = storage.connect(tmp_path / "finance_ai.sqlite")
+def fresh(path):
+    conn = storage.connect(path)
     run = create_test_run(
         conn, "insider-91d", "Insider", "a", START, Settings(rules=RULES),
         default_portfolios([insider.EXPERT]), code_rules=code_rules(),
     )
+    return conn, run
+
+
+@pytest.fixture
+def db(tmp_path):
+    conn, run = fresh(tmp_path / "finance_ai.sqlite")
     yield conn, run, tmp_path / "backups"
     conn.close()
 
 
-def once(conn, run, backups, scan, at=T0, fetch=fetcher):
+def once(conn, run, backups, scan, at=T0, fetch=fetcher, regime_check=None):
     prices = CachedPriceSource(conn, fetch, clock=lambda: at, adjust=True)
-    return betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at)
+    return betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at,
+                            regime_check=regime_check)
 
 
 def test_run_scans_downloads_decides_and_logs(db):
@@ -85,6 +105,77 @@ def test_second_run_continues_scan_and_creates_nothing_twice(db):
     assert len(storage.list_orders(conn)) == orders == first.orders
 
 
+@pytest.mark.parametrize("ended", [False, True])
+def test_sold_ticker_still_gets_the_price_that_executes_the_sale(db, ended):
+    """Nach dem Verkauf ist der Bestand weg, der Balken zur Ausführung kommt aber erst danach."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    sold = once(conn, run, backups, lambda s, n: [], at=sold_at)
+    if ended:
+        run = end_test_run(conn, run.id, sold_at + timedelta(minutes=1))
+
+    once(conn, run, backups, lambda s, n: [], at=sold_at + 2 * HOUR)
+
+    assert sold.orders >= 1
+    portfolio = run.portfolio(run.portfolios[0])
+    sale = storage.list_orders(conn, portfolio)[-1]
+    assert sale.side is Side.SELL
+    executed, _ = CachedPriceSource(conn, fetcher).first_at_or_after("AAA", sale.created_at)
+    assert executed >= sale.created_at
+
+
+def test_sold_ticker_is_tracked_until_a_price_executes_the_sale(db):
+    """Auch nach einer Pause von mehr als einer Woche. Danach braucht es keine Kurse mehr."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    once(conn, run, backups, lambda s, n: [], at=sold_at)
+    later = sold_at + timedelta(days=10)
+
+    assert "AAA" in betrieb.tracked_tickers(conn, run, later)
+    once(conn, run, backups, lambda s, n: [], at=later)
+    assert "AAA" not in betrieb.tracked_tickers(conn, run, later + HOUR)
+
+
+def test_sold_ticker_stays_tracked_for_a_week_after_its_price_came(db):
+    """Yahoo rechnet ältere Balken nach einem Split oft erst später um. Das muss ein Lauf sehen."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    once(conn, run, backups, lambda s, n: [], at=sold_at)
+    once(conn, run, backups, lambda s, n: [], at=sold_at + 5 * HOUR)
+
+    assert "AAA" in betrieb.tracked_tickers(conn, run, sold_at + 6 * HOUR)
+    assert "AAA" not in betrieb.tracked_tickers(conn, run, sold_at + timedelta(days=8))
+
+
+def test_two_runs_at_once_do_not_sell_twice(db, monkeypatch):
+    """Ein Lauf von Hand neben dem geplanten: Der zweite verkauft, während der erste noch rechnet."""
+    conn, run, backups = db
+    once(conn, run, backups, lambda s, n: [sig("AAA")])
+    sold_at = T0 + run.settings.rules.holding_period
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    decide, others = run_module.decide, []
+
+    def slow(*args):
+        decision = decide(*args)
+        if not others:
+            others.append(None)  # nur einmal, der zweite Lauf ruft decide auch auf
+            other = storage.connect(path)
+            others.append(once(other, run, backups, lambda s, n: [], at=sold_at))
+            other.close()
+        return decision
+
+    monkeypatch.setattr(run_module, "decide", slow)
+    first = once(conn, run, backups, lambda s, n: [], at=sold_at)
+
+    assert others[1].ok and "anderer Lauf" in first.error
+    for spec in run.portfolios:
+        sides = [o.side for o in storage.list_orders(conn, run.portfolio(spec))]
+        assert sides.count(Side.SELL) == sides.count(Side.BUY)
+
+
 def test_failed_scan_is_logged_and_retried_from_the_same_point(db):
     conn, run, backups = db
     seen = []
@@ -112,6 +203,58 @@ def test_failed_price_download_skips_the_decision(db):
     assert "Keine Entscheidung" in result.error
     assert storage.list_orders(conn) == []
     # Das Signal bleibt offen und wird im nächsten Lauf entschieden.
+    assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
+
+
+def test_no_decision_when_even_the_benchmark_has_no_prices(db):
+    """yfinance meldet eine Störung oft als leere Antwort statt als Fehler."""
+    conn, run, backups = db
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=lambda t, s, e: [])
+
+    assert "Keine Entscheidung" in result.error
+    assert run.settings.benchmark_ticker in result.error
+    portfolio = run.portfolio(run.portfolios[0])
+    assert storage.list_decisions(conn, portfolio) == []
+    assert storage.pending_signals(conn, portfolio, T0)
+
+
+def test_signal_without_a_price_waits_for_the_next_run(db):
+    """Ein einzelner Ticker ohne Kurse ist keine Ablehnung und kein Fehler des Laufs."""
+    conn, run, backups = db
+    portfolio = run.portfolio(run.portfolios[0])
+
+    def without_aaa(ticker, start, end):
+        return [] if ticker == "AAA" else fetcher(ticker, start, end)
+
+    first = once(conn, run, backups, lambda s, n: [sig("AAA")], fetch=without_aaa)
+
+    assert first.ok and first.orders == 0 and first.missing_prices == ("AAA",)
+    assert [s.ticker for s in storage.pending_signals(conn, portfolio, T0)] == ["AAA"]
+
+    second = once(conn, run, backups, lambda s, n: [], at=T0 + HOUR)
+
+    assert second.ok and second.orders >= 1
+    assert storage.pending_signals(conn, portfolio, T0 + HOUR) == []
+
+
+def test_failed_market_cap_lookup_is_logged_and_the_signal_stays_open(db):
+    conn, _, backups = db
+    run = create_test_run(
+        conn, "mit-grenze", "Insider", "a", START, Settings(rules=DecisionRules(max_positions=2)),
+        default_portfolios([insider.EXPERT]), code_rules=code_rules(),
+    )
+
+    def down(ticker):
+        raise MarketCapUnavailable("ConnectionError")
+
+    prices = CachedPriceSource(conn, fetcher, clock=lambda: T0)
+    result = betrieb.run_once(
+        conn, run, lambda s, n: [sig("AAA")], prices, down, backups, clock=lambda: T0
+    )
+
+    assert result.error == "Börsenwert: Abruf gescheitert für AAA. Die Signale bleiben offen."
+    assert result.orders == 0
     assert storage.pending_signals(conn, run.portfolio(run.portfolios[0]), T0)
 
 
@@ -174,18 +317,6 @@ def test_tickers_cover_pending_signals_holdings_and_benchmark(db):
     storage.save_signal(conn, sig("BBB", n=1))
     tickers = betrieb.tracked_tickers(conn, run, T0 + HOUR)
     assert {"AAA", "BBB", run.settings.benchmark_ticker} <= tickers
-
-
-def test_edgar_scan_fills_gaps_with_daily_indexes(monkeypatch):
-    days = []
-    monkeypatch.setattr(insider, "scan_recent", lambda client, since, **_: [])
-    monkeypatch.setattr(insider, "scan_day", lambda client, day, **_: days.append(day) or [])
-    scan = betrieb.edgar_scan(client=None)
-
-    scan(T0 - timedelta(hours=3), T0)
-    assert days == []
-    scan(T0 - timedelta(days=3), T0)
-    assert days == [(T0 - timedelta(days=d)).date() for d in (3, 2, 1)]
 
 
 def test_cli_creates_run_with_current_settings_and_shows_log(tmp_path, capsys):
@@ -432,3 +563,225 @@ def test_run_says_in_december_what_to_load_before_new_year(db):
     assert "2026-10-01 bis 2026-11-24" in note
     mark_quarter_loaded(conn, "2026q4", trades=1, at=START)
     assert betrieb.next_year_gaps(conn, run, T0.replace(day=26)) is None
+
+
+# --- Regime-Check (beobachtender Schritt) ----------------------------------------
+
+
+def festes_regime(conn, at):
+    snapshot = RegimeSnapshot(
+        at=at, regime=Regime.REZESSIONSRISIKO, gruende=("Test",), werte={},
+        verstaerker_aktiv=1, verstaerker_messbar=2, basisraten=(), quellen=(),
+    )
+    regime.save_snapshot(conn, snapshot)
+    return snapshot
+
+
+def kaputtes_regime(conn, at):
+    raise RuntimeError("FRED down")
+
+
+def snapshot_count(conn):
+    return conn.execute("SELECT COUNT(*) FROM regime_snapshots").fetchone()[0]
+
+
+def ohne_id(conn):
+    """Orderliste ohne die zufällige Kennung."""
+    return [replace(o, id="") for o in storage.list_orders(conn)]
+
+
+@pytest.mark.parametrize("check", [festes_regime, kaputtes_regime])
+def test_orders_gleich_mit_und_ohne_check(db, tmp_path, check):
+    conn, run, backups = db
+    other, other_run = fresh(tmp_path / "ohne.sqlite")
+    scan = lambda since, now: [sig("AAA"), sig("BBB", n=1)]
+
+    mit = once(conn, run, backups, scan, regime_check=check)
+    ohne = once(other, other_run, tmp_path / "backups-ohne", scan)
+
+    assert ohne_id(conn) == ohne_id(other) != []
+    assert (mit.new_signals, mit.orders, mit.scan_until) == (
+        ohne.new_signals, ohne.orders, ohne.scan_until)
+    other.close()
+
+
+def test_regime_fehler_blockiert_nicht(db):
+    conn, run, backups = db
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], regime_check=kaputtes_regime)
+
+    assert result.error == "Regime: FRED down"
+    assert result.orders >= 1 and result.scan_until == T0
+    assert betrieb.list_operation_runs(conn, run.id) == [result]
+
+
+def test_snapshot_gespeichert_nach_der_entscheidung(db):
+    conn, run, backups = db
+    orders_beim_check = []
+
+    def check(conn, at):
+        orders_beim_check.append(len(storage.list_orders(conn)))
+        return festes_regime(conn, at)
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], regime_check=check)
+
+    assert result.ok and snapshot_count(conn) == 1
+    assert orders_beim_check == [result.orders] != [0]
+    assert regime.list_snapshots(conn)[0].at == T0
+
+
+def test_regime_laeuft_auch_ohne_kurse(db):
+    conn, run, backups = db
+
+    def offline(ticker, start, end):
+        raise ConnectionError("Yahoo nicht erreichbar")
+
+    result = once(conn, run, backups, lambda s, n: [], fetch=offline, regime_check=festes_regime)
+
+    assert "Keine Entscheidung" in result.error and snapshot_count(conn) == 1
+
+
+def test_kein_regime_check_nach_dem_ende(db):
+    conn, run, backups = db
+    ended = end_test_run(conn, run.id, T0)
+
+    result = once(conn, ended, backups, lambda s, n: [], at=T0 + HOUR, regime_check=kaputtes_regime)
+
+    assert result.ok
+
+
+def test_fingerabdruck_unveraendert():
+    assert "regime" not in json.dumps(code_rules(), default=str).lower()
+
+
+def test_entscheidung_und_auswertung_importieren_regime_nicht():
+    paket = Path(betrieb.__file__).parent
+    treffer = []
+    for ordner in ("decision", "evaluation", "core"):
+        module = sorted((paket / ordner).rglob("*.py"))
+        assert module, ordner
+        for modul in module:
+            for knoten in ast.walk(ast.parse(modul.read_text(encoding="utf-8"))):
+                if isinstance(knoten, ast.Import):
+                    namen = [a.name for a in knoten.names]
+                elif isinstance(knoten, ast.ImportFrom):
+                    namen = [f"{knoten.module}.{a.name}" for a in knoten.names]
+                else:
+                    continue
+                treffer += [
+                    f"{modul.name}: {n}" for n in namen
+                    if f"{n}.".startswith(("finance_ai.regime.", "regime."))
+                ]
+    assert treffer == []
+
+
+def test_fingerabdruck_gleich_nach_import_von_regime():
+    """In einem frischen Prozess, denn hier ist `regime.check` längst importiert."""
+    code = (
+        "import sys\n"
+        "from finance_ai.decision.regelwerk import code_rules, fingerprint\n"
+        "assert not any(m.startswith('finance_ai.regime') for m in sys.modules)\n"
+        "vorher = fingerprint(code_rules())\n"
+        "import finance_ai.regime.check\n"
+        "assert fingerprint(code_rules()) == vorher\n"
+    )
+    quelle = str(Path(betrieb.__file__).parents[1])
+    lauf = subprocess.run(
+        [sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": quelle},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert lauf.returncode == 0, lauf.stderr
+
+
+def tagesbalken(ticker):
+    return [DailyBar((T0 - timedelta(days=2)).date(), D("1"), D("1"), D("1"), D("0"))]
+
+
+def alfred(serie):
+    return json.dumps({"observations": [
+        {"date": "2026-11-01", "realtime_start": "2026-11-05",
+         "realtime_end": "9999-12-31", "value": "1.0"}]})
+
+
+@pytest.fixture
+def ohne_schluessel(monkeypatch):
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+
+
+def test_check_im_lauf_ohne_schluessel_ist_kein_fehler(db, tmp_path, ohne_schluessel):
+    conn, run, backups = db
+    abrufe = []
+
+    def yahoo(ticker):
+        abrufe.append(ticker)
+        return tagesbalken(ticker)
+
+    check = regime.check_im_lauf(tmp_path / "data", yahoo, abrufe.append)
+    result = once(conn, run, backups, lambda s, n: [], regime_check=check)
+
+    assert result.ok and abrufe == ["IWM", "^VIX"]
+    (snapshot,) = regime.list_snapshots(conn)
+    assert snapshot.regime is Regime.UNBEKANNT and snapshot.werte["vix"] == 1
+    assert (tmp_path / "data" / "regime_prices.sqlite").exists()
+    assert not (tmp_path / "data" / "macro.sqlite").exists()
+
+
+def test_check_im_lauf_laedt_makrodaten(db, tmp_path, monkeypatch):
+    conn, run, backups = db
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+    abrufe = []
+
+    def fred(serie):
+        abrufe.append(serie)
+        return alfred(serie)
+
+    check = regime.check_im_lauf(tmp_path / "data", tagesbalken, fred)
+    result = once(conn, run, backups, lambda s, n: [], regime_check=check)
+
+    assert result.ok
+    assert sorted(abrufe) == ["BAA10Y", "CPIAUCNS", "SAHMREALTIME", "T10Y3M", "UNRATE"]
+    assert regime.list_snapshots(conn)[0].werte["sahm"] == D("1.0")
+    assert (tmp_path / "data" / "macro.sqlite").exists()
+
+
+def test_check_im_lauf_meldet_abruffehler_und_speichert_trotzdem(db, tmp_path, monkeypatch):
+    conn, run, backups = db
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+
+    def yahoo(ticker):
+        raise OSError("keine Verbindung")
+
+    def fred(serie):
+        raise FredError(f"FRED {serie}: HTTP 500")
+
+    check = regime.check_im_lauf(tmp_path / "data", yahoo, fred)
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], regime_check=check)
+
+    assert result.error.startswith("Regime: ") and result.orders >= 1
+    assert "Kurse IWM: keine Verbindung" in result.error
+    assert "FRED T10Y3M: HTTP 500" in result.error
+    assert "testwert" not in result.error
+    assert regime.list_snapshots(conn)[0].regime is Regime.UNBEKANNT
+
+
+def test_cli_lauf_baut_den_check_neben_der_datenbank(tmp_path, monkeypatch, ohne_schluessel):
+    db = tmp_path / "data" / "finance_ai.sqlite"
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+    monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.com")
+    monkeypatch.delenv("FINANCE_AI_HEARTBEAT_URL", raising=False)
+    monkeypatch.setattr(regime, "fetch_yahoo_daily", tagesbalken)
+
+    def lauf(conn, *args, regime_check):
+        regime_check(conn, T0)
+        return betrieb.OperationRun("t1", T0, T0, START, T0, 0, 0, (), None, None)
+
+    monkeypatch.setattr(betrieb, "run_once", lauf)
+
+    assert betrieb.main([*base, "lauf", "--testlauf", "t1"]) == 0
+
+    conn = storage.connect(db)
+    assert snapshot_count(conn) == 1
+    conn.close()
+    assert (tmp_path / "data" / "regime_prices.sqlite").exists()

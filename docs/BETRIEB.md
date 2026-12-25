@@ -59,16 +59,29 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
 
 ## Was ein Lauf tut
 
-1. Tägliches Backup, falls fällig.
+1. Tägliches Backup, falls fällig. Danach werden alte Tageskopien gelöscht:
+   Die letzten 7 Tage bleiben vollständig, davor bleibt je Kalenderwoche die
+   jüngste Kopie. Kopien `vor_migration` werden nie gelöscht.
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Für Lücken über
    einen Tag kommen die Tagesindizes der SEC dazu. Fehlen Tage in der
    Insider-Historie, wartet der Scan, und das Protokoll nennt die Tage und den
    Befehl zum Nachladen. Im Dezember sagt der Lauf, was vor dem 01.01. noch
    nachzuladen ist.
-3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände und den ETF.
+3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände, den ETF,
+   Orders der letzten 7 Tage und ältere, die noch auf ihren Ausführungskurs warten.
 4. Entscheidung mit den eingefrorenen Regeln, zum Zeitpunkt „jetzt“.
-5. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
-6. Ein Lebenszeichen an den Wächter, falls eingerichtet.
+5. Regime-Check: ordnet die Marktlage ein und speichert sie. Er beobachtet nur
+   und wirkt auf keine Order. Die Zwischenspeicher `regime_prices.sqlite` und
+   `macro.sqlite` liegen neben der Datenbank. Ohne `FRED_API_KEY` in `.env`
+   rechnet er ohne Makrodaten. Scheitert ein Abruf, steht „Regime: …“ im
+   Protokoll, die anderen Schritte bleiben unberührt.
+6. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
+7. Ein Lebenszeichen an den Wächter, falls eingerichtet.
+
+Zum Regime-Check: Fällt Yahoo oder FRED dabei aus, steht im Protokoll
+„FEHLER Regime: …“ und der Lauf endet mit Exit-Code 1, obwohl die Orders nicht
+betroffen sind: Die Entscheidung ist zu dem Zeitpunkt schon gefallen. Ohne
+`FRED_API_KEY` läuft der Check ohne Makrowerte, das ist kein Fehler.
 
 Scheitert der Kursabruf, wird nicht entschieden. Sonst würden Signale wegen
 eines Netzfehlers dauerhaft abgelehnt. Weichen die Regeln im Code vom Stand
@@ -124,7 +137,7 @@ Gut zu wissen:
 
 - Das Lebenszeichen heißt nur, dass der Lauf bis zum Ende kam. Scheitern Scan
   oder Kurse, kommt es trotzdem, der Fehler steht im Protokoll. Einen Push bei
-  mehreren Fehlern in Folge gibt es noch nicht.
+  mehreren Fehlern in Folge gibt es nur mit Pilot-Konto ([PILOT.md](PILOT.md)).
 - Der Dienst kann nicht unterscheiden, ob der Laptop aus ist oder das Programm
   hängt. Ist der Laptop länger als 3 Stunden aus, kommt also auch ein Push.
 - Es werden keine Daten über den Lauf gesendet, nur der Aufruf selbst.

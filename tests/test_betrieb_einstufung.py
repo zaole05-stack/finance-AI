@@ -22,6 +22,18 @@ from finance_ai.core.testrun import create_test_run, default_portfolios
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
 
+# Ein Eintrag vor dem letzten Scan (START ist 08:00 Uhr New York): Erst er zeigt,
+# dass der Feed weit genug zurückreicht. Abgerufen wird er nicht.
+EARLIER = ("0001368469-26-000010", "0001341235", "Issuer", "2026-11-24T07:00:00-05:00")
+# Nach einer Pause reicht der Feed nur bis Dienstag 20 Uhr. Davor hilft der Tagesindex.
+AFTER_A_BREAK = ("0001368469-26-000010", "0001341235", "Issuer", "2026-11-24T20:00:00-05:00")
+BREAK_START = datetime(2026, 11, 24, 10, tzinfo=UTC)  # Dienstag 05:00 Uhr New York
+BREAK_END = datetime(2026, 11, 25, 7, tzinfo=UTC)  # Mittwoch 02:00 Uhr New York
+
+
+def reaching_feed(*entries):
+    return constructed_feed(*entries, EARLIER)
+
 
 @pytest.fixture
 def db(tmp_path):
@@ -62,7 +74,7 @@ def test_scan_tags_a_signal_with_the_trade_pattern_from_the_history(db, months, 
     conn, run, _ = db
     earlier_trades(conn, months)
     scan = betrieb.edgar_scan(
-        FeedClient(constructed_feed(ALDX_FEED)), betrieb.history_classifier(conn)
+        FeedClient(reaching_feed(ALDX_FEED)), betrieb.history_classifier(conn)
     )
 
     storage.save_new_signals(conn, scan(START, T0))
@@ -71,27 +83,25 @@ def test_scan_tags_a_signal_with_the_trade_pattern_from_the_history(db, months, 
 
 
 def test_scan_without_classification_leaves_the_signal_untagged():
-    scan = betrieb.edgar_scan(FeedClient(constructed_feed(ALDX_FEED)))
+    scan = betrieb.edgar_scan(FeedClient(reaching_feed(ALDX_FEED)))
 
     assert [s.tags for s in scan(START, T0)] == [frozenset()]
 
 
-def test_gap_days_are_classified_too(db, monkeypatch):
+def test_gap_days_are_classified_too(db):
+    """Die ALDX-Meldung steht nur im Tagesindex vom Dienstag, nicht im Feed."""
     conn, _, _ = db
-    seen = []
-    monkeypatch.setattr(insider, "scan_recent", lambda client, since, **_: [])
-    monkeypatch.setattr(insider, "scan_day",
-                        lambda client, day, classify, **_: seen.append(classify) or [])
-    classify = betrieb.history_classifier(conn)
+    earlier_trades(conn, (11, 11, 11))
+    client = FeedClient(constructed_feed(AFTER_A_BREAK))
 
-    betrieb.edgar_scan(None, classify)(T0 - timedelta(days=2), T0)
+    signals = betrieb.edgar_scan(client, betrieb.history_classifier(conn))(BREAK_START, BREAK_END)
 
-    assert seen == [classify, classify]
+    assert {s.id: s.tags for s in signals}[f"insider:{ALDX}"] == {ROUTINE}
 
 
 def test_failed_classification_is_a_scan_error_and_the_next_run_catches_up(db):
     conn, run, backups = db
-    client = FeedClient(constructed_feed(ALDX_FEED), constructed_feed(ALDX_FEED))
+    client = FeedClient(reaching_feed(ALDX_FEED), reaching_feed(ALDX_FEED))
 
     def broken(owner_cik, issuer_cik, at):
         raise sqlite3.OperationalError("database is locked")
@@ -134,7 +144,7 @@ def test_cli_run_classifies_with_the_history_of_its_database(db, tmp_path, monke
         seen["classify"] = classify
         return lambda since, now: []
 
-    def fake_run_once(conn, run, scan, prices, market_cap, backup_dir):
+    def fake_run_once(conn, run, scan, prices, market_cap, backup_dir, regime_check):
         seen["tag"] = seen["classify"](ALDX_OWNER, ALDX_ISSUER, T0)
         return betrieb.OperationRun(
             test_run=run.id, started_at=T0, finished_at=T0, scan_since=START, scan_until=T0,
