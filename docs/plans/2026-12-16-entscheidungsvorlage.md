@@ -1,6 +1,6 @@
 # Entscheidungsvorlage bis zum Piloten
 
-Stand: 2026-12-16, E2 geändert am 25.12. · von A (@zaole05-stack) · an B (@Jumikage), C (@elouanhsg), D (@flooo13)
+Stand: 2026-12-16, E2 und E12 geändert am 25.12. · von A (@zaole05-stack) · an B (@Jumikage), C (@elouanhsg), D (@flooo13)
 
 **Pilot** heißt hier: der kurze Test auf dem Paper-Konto des Brokers aus
 [WEG-ZUM-ECHTEN-GELD.md](../WEG-ZUM-ECHTEN-GELD.md), Abschnitt 3. Dort gibt das
@@ -15,7 +15,8 @@ unten ist der Stand vor dieser Entscheidung.
 Seit dem 29.11. kommen alle Commits von A. Im Dezember gab es keinen Review und
 einen einzigen Kommentar in einem PR, ebenfalls von A. Am Code liegt es nicht, dass der Pilot
 noch nicht starten kann. Es fehlen Entscheidungen, und es fehlen Reviews: Regel 3
-verlangt eine zweite Person, und 11 PRs warten (Stand 18.12.).
+verlangt eine zweite Person. Am 18.12. warteten deshalb 11 PRs. Bis zum 25.12.
+hat A sie und alle späteren ohne Review gemergt (E12).
 
 Alle offenen Fragen stehen hier an einer Stelle. Zu jeder gibt es einen Vorschlag
 und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
@@ -48,7 +49,7 @@ und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
 | **E9** | Fenster-Regel im Backtest-Urteil | `vor-etf` | B | 15.01. |
 | **E10** | Abrechnung wenig gehandelter Werte im Backtest | B macht einen Vorschlag mit Quelle | B | 15.01. |
 | **E11** | Vergleichs-ETF | IWM | alle | 15.01. |
-| **E12** | Reviews der offenen PRs | B prüft #44, #55, #58 und #45, bestätigt Entscheidung 6 aus #54 | B | 15.01. |
+| **E12** | PRs, die ohne Review gemergt sind | B prüft die PRs mit Dateien von B nach (#44, #49, #51, #53, #55, #68, #72) und #45, bestätigt Entscheidung 6 aus #54 | B | 15.01. |
 | **E13** | Auswertung der Beobachtungs-Portfolios und Testläufe im Dashboard | bis nach dem Piloten verschieben | B | 15.01. |
 
 Die Punkte E3 bis E11 gehören zum Regelwerk. Es wird eingefroren, bevor der
@@ -260,22 +261,33 @@ Regel gilt dann in Backtest und Betrieb gleich.
 
 ### E12 – Reviews
 
-Stand 18.12.: 11 PRs sind offen, alle von A. #49, #51, #53 und #54 sind
-gemergt. Vorschlag für B, in dieser Reihenfolge:
+**Geändert am 25.12.:** Bisher stand hier eine Liste offener PRs mit einer
+Reihenfolge zum Mergen. Diese PRs sind inzwischen gemergt.
 
-1. Entscheidung 6 aus #54 nachträglich bestätigen: Bei Lücken in der Historie
-   wartet der Scan. Damit ist auch Offen 10 entschieden („wer stuft ein“): der
-   Lauf, nicht der Experte.
-2. #55 und #58: Der Scan füllt die Lücke vor dem Feed aus den Tagesindizes und
-   meldet gescheiterte Abrufe. Beide ändern `experts/insider.py` und
-   `data/sec_edgar.py`, die laut CODEOWNERS B gehören.
-3. #44: Kursspeicher, `daily_prices.py` gehört A und B gemeinsam.
-4. #45: Lückenanalyse.
+**Stand 25.12.:** Von #39 bis #75 sind 33 PRs gemergt, keiner davon mit Review.
+Regel 3 verlangt eine zweite Person. A führt das Projekt vorerst allein
+(Nachtrag oben) und hat ohne sie gemergt. Offen sind nur noch #45
+(Lückenanalyse) und diese Vorlage (#60). #43 steckt in #47, #46 ist durch #54
+überholt, beide sind geschlossen.
 
-Die übrigen PRs (#39, #40, #43, #47, #48, #57) kann jede zweite Person prüfen.
-#43 steckt ganz in #47. Damit beim Mergen möglichst wenig nachzuarbeiten ist:
-#39, #44, #40, #43, #47, #55, #58, #57, #48. #57 und #48 berühren dieselben
-Stellen in `betrieb.py` wie die PRs davor, A passt sie dann an.
+**Frage:** Prüft B die gemergten PRs nachträglich, oder nimmt das Team die
+Merges so hin?
+
+**Vorschlag:** B prüft nachträglich die PRs, die laut CODEOWNERS Dateien von B
+ändern, in dieser Reihenfolge:
+
+1. Entscheidung 6 aus #54 bestätigen: Bei Lücken in der Historie wartet der
+   Scan. Damit ist auch Offen 10 entschieden („wer stuft ein“): der Lauf, nicht
+   der Experte.
+2. #49, #51, #53 und #55: CIK der meldenden Person, Einstufung als Routine oder
+   opportunistisch, Historie im Scan, Lücke vor dem Feed. Sie ändern
+   `data/form4.py`, `experts/insider.py` und `data/sec_edgar.py`.
+3. #44 und #72: Beide ändern `daily_prices.py`, das A und B gemeinsam gehört.
+4. #68: Grenzfall-Tests, darunter `tests/test_backtest_daten_grenzfaelle.py`.
+5. #45: Lückenanalyse, noch nicht gemergt.
+
+Findet B einen Fehler, behebt A ihn in einem neuen PR. Die übrigen gemergten
+PRs ändern nur Dateien von A. Für sie schlägt A kein nachträgliches Review vor.
 
 ### E13 – Auswertung und Dashboard
 
