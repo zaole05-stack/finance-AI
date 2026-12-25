@@ -210,6 +210,8 @@ def test_foreign_position_halts_with_one_push_until_released(w):
 def test_second_halt_is_reported_again(w):
     w.broker._positions["CCC"] = D(5)
     w.schritt()
+    w.conn.execute("UPDATE meldungen SET sent_at = created_at")
+    w.conn.commit()
     konten.fortsetzen(w.conn, "paper")
     w.schritt(T0 + HOUR)
     assert len(w.meldungen()) == 2
@@ -321,7 +323,8 @@ def test_three_failed_scans_in_a_row_give_one_push(w):
 
 
 def test_changed_rules_give_one_push_per_day(w):
-    text = "Entscheidung: Testlauf pilot: Regeln im Code geändert seit dem Start (Insider.Konfidenz)"
+    text = ("Entscheidung: Testlauf pilot: Regeln im Code geändert seit dem Start "
+            "(Insider.Konfidenz)")
     for i in (0, 1, 24):
         w.lauf(T0 + i * HOUR, text)
         w.schritt(T0 + i * HOUR)
@@ -512,3 +515,64 @@ def test_order_already_sent_by_a_parallel_run_stops_this_one(w, monkeypatch):
     monkeypatch.setattr(OrderJournal, "send", doppelt)
     ergebnis = w.schritt()
     assert ergebnis.gesendet == 0 and "in einem anderen Lauf" in ergebnis.hinweise[0]
+
+
+# --- Aus der Nachprüfung ---------------------------------------------------------------
+
+
+def test_no_buy_goes_out_after_the_test_run_ended(w):
+    from finance_ai.core.testrun import end_test_run
+
+    w.kauf("AAA")
+    w.schritt()
+    kauf = w.kauf("BBB", "10", at=T0 + 7 * HOUR)
+    verkauf = w.verkauf("AAA", at=T0 + 7 * HOUR)
+    w.run = end_test_run(w.conn, "pilot", T0 + 8 * HOUR)
+    w.schritt(T0 + DAY)
+    assert w.ergebnis(kauf) == "entfaellt" and w.broker.positions() == {}
+    assert w.journal.get(verkauf.id).filled_quantity == 100
+
+
+def test_forgotten_order_is_closed_even_when_another_ticker_differs(w):
+    w.broker.fill_next_partially(D(40))
+    kauf = w.kauf("AAA")
+    w.schritt()
+    del w.broker._orders[kauf.id]
+    w.broker._positions["CCC"] = D(5)
+    w.schritt(T0 + 25 * HOUR)
+    assert w.konto.halted_at and w.journal.get(kauf.id).status.value == "cancelled"
+
+
+def test_shutdown_message_does_not_name_an_order_filled_meanwhile():
+    w = Welt(max_loss=D("0.005"))
+    w.broker.fill_next_partially(D(0))
+    kauf = w.kauf("AAA")
+    w.schritt()
+    w.broker.fill_rest(kauf.id)
+    w.broker._cash = D(8000)
+    w.schritt(T0 + HOUR)
+    text = w.conn.execute("SELECT text FROM meldungen WHERE key LIKE 'abschaltung%'").fetchone()[0]
+    assert "Kauf AAA" not in text
+
+
+def test_warning_comes_again_when_the_high_returns_to_an_old_value(w):
+    w.broker._cash = D(8900)
+    w.schritt()
+    konten.einzahlung_setzen(w.conn, "paper", D(10000), D(10000))
+    w.schritt(T0 + HOUR)
+    assert [m.split(":")[:2] for m in w.meldungen()] == [["warnung", "10"]] * 2
+
+
+def test_standstill_without_a_halt_is_pushed_after_three_runs(w):
+    """Unterschied nur bei einer laufenden Order: kein Halt, aber es geht nichts hinaus."""
+    w.broker.fill_next_partially(D(40))
+    kauf = w.kauf("AAA")
+    w.schritt()
+    w.broker._positions["AAA"] = D(100)
+    del w.broker._orders[kauf.id]
+    for i in (1, 2):
+        w.schritt(T0 + i * HOUR)
+    assert w.meldungen() == []
+    for i in (3, 4):
+        w.schritt(T0 + i * HOUR)
+    assert len(w.meldungen()) == 1 and w.meldungen()[0].startswith("folge:Abgleich:")

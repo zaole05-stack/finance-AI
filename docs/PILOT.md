@@ -22,7 +22,8 @@ Ohne Pilot-Konto ändert sich am Lauf nichts. Sonst, nach Scan und Entscheidung:
 3. Abschaltung (−25 % zur Einzahlung) und Warnstufen (−10 %, −20 % zum
    Höchststand) prüfen.
 4. Bestände abgleichen. Eine Abweichung hält das Konto an, bis `fortsetzen`
-   kommt. Betrifft sie nur Aktien mit laufender Order, wartet der Lauf bloß.
+   kommt. Betrifft sie nur Aktien mit laufender Order, wartet der Lauf bloß
+   und meldet das nach drei Läufen.
    Läuft eine Order länger als einen Tag, kommt täglich ein Push. Kennt der
    Broker sie dann nicht mehr, gilt sie als storniert.
 5. Bei offener Börse senden, Verkäufe zuerst. Verkauft wird, was laut Journal
@@ -38,7 +39,8 @@ stoppt das nicht. Die Meldung nennt sie, storniert werden sie dort von Hand.
 Ein Kauf wartet, wenn der Platz oder das Bargeld fehlt, und verfällt dann. Ein
 gescheiterter Verkauf wird nicht wiederholt. Der Bestand bleibt liegen, und
 jeden Tag kommt ein Push „Notverkauf nötig“. Dasselbe gilt für jeden Bestand,
-der beim Ende des Testlaufs noch beim Broker liegt.
+der beim Ende des Testlaufs noch beim Broker liegt. Käufe gehen nach dem Ende
+nicht mehr hinaus.
 
 ## Einrichten
 

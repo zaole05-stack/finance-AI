@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from finance_ai.core.storage import from_db_time, to_db_time
 from finance_ai.core.testrun import TestRun
-from finance_ai.meldungen import geld
+from finance_ai.meldungen import ABWEICHUNG, geld, zuruecknehmen
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,10 +85,16 @@ def anhalten(conn: sqlite3.Connection, account: str, grund: str, now: datetime) 
 
 def fortsetzen(conn: sqlite3.Connection, account: str) -> None:
     with conn:
-        conn.execute(
-            "UPDATE pilot_konten SET halted_at = NULL, halt_reason = NULL WHERE account = ?",
-            (account,),
-        )
+        halt_aufheben(conn, account)
+
+
+def halt_aufheben(conn: sqlite3.Connection, account: str) -> None:
+    """Wie `fortsetzen`, aber in der Transaktion des Aufrufers."""
+    conn.execute(
+        "UPDATE pilot_konten SET halted_at = NULL, halt_reason = NULL WHERE account = ?",
+        (account,),
+    )
+    zuruecknehmen(conn, account, ABWEICHUNG)
 
 
 def einzahlung_setzen(

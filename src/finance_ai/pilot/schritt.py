@@ -30,7 +30,7 @@ from types import SimpleNamespace
 from finance_ai.betrieb import list_operation_runs
 from finance_ai.boersenzeiten import boerse_offen, kalender_bis, kaufschluss
 from finance_ai.broker import Broker
-from finance_ai.broker.abgleich import reconcile_journal
+from finance_ai.broker.abgleich import Reconciliation, reconcile_journal
 from finance_ai.broker.abschaltung import check_shutdown, shutdown_state
 from finance_ai.broker.api import ZERO, OrderStatus
 from finance_ai.broker.journal import JournalEntry, OrderJournal
@@ -39,7 +39,7 @@ from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side
 from finance_ai.core.storage import list_orders, to_db_time
 from finance_ai.core.testrun import TestRun, portfolio_name
 from finance_ai.decision.agent import holdings_from_orders
-from finance_ai.meldungen import MAIL, PUSH, geld, melden, prozent
+from finance_ai.meldungen import ABSCHALTUNG, ABWEICHUNG, MAIL, PUSH, geld, melden, prozent
 from finance_ai.paper_trading.prices import NoPriceError, PriceSource
 from finance_ai.pilot import konto as konten
 from finance_ai.pilot.konto import PilotKonto
@@ -128,10 +128,11 @@ class _Schritt:
         state = check_shutdown(self.conn, fest, k.account, k.deposit, self.now, k.max_loss)
         if state is None:
             return True
+        self.journal.sync(self.now)  # sonst nennte die Meldung schon ausgeführte Orders
         # Der Schlüssel verhindert Wiederholungen. So geht die Meldung auch dann
         # hinaus, wenn der Lauf beim Abschalten abgebrochen ist.
         self._melden(
-            f"abschaltung:{to_db_time(state.triggered_at)}", (MAIL, PUSH),
+            f"{ABSCHALTUNG}{to_db_time(state.triggered_at)}", (MAIL, PUSH),
             f"Konto {k.account} abgeschaltet",
             f"Kontowert {geld(state.account_value)}, Einzahlung {geld(state.deposit)}. "
             "Es gehen keine Orders mehr hinaus, auch keine Verkäufe. Offene Positionen bleiben "
@@ -151,7 +152,7 @@ class _Schritt:
         if stufe <= k.warnstufe:
             return
         self._melden(
-            f"warnung:{stufe}:{k.hoechststand}", (MAIL, PUSH),
+            f"warnung:{stufe}:{to_db_time(self.now)}", (MAIL, PUSH),
             f"Konto {k.account}: {prozent(-verlust)} vom Höchststand",
             f"Kontowert {geld(self.wert)}, Höchststand {geld(k.hoechststand)}. "
             f"Abgeschaltet wird bei {geld(k.deposit * (1 - k.max_loss))}.",
@@ -171,13 +172,10 @@ class _Schritt:
             # Eine Order kann zwischen den beiden Abfragen ausgeführt worden sein.
             ergebnis = reconcile_journal(self.journal, self.now)
         self.abgleich = ergebnis.describe()
-        vergessen = self.journal.forgotten(self.now)
+        self.journal.close_forgotten(self.now)
         if ergebnis.ok:
-            for entry in vergessen:
-                self.journal.close_forgotten(entry, self.now)
             return True
-        ids = {e.client_order_id for e in vergessen}
-        unklar = {e.ticker for e in self.journal.running() if e.client_order_id not in ids}
+        unklar = {e.ticker for e in self.journal.running()}
         if any(d.ticker not in unklar for d in ergebnis.differences):
             konten.anhalten(self.conn, self.konto.account, self.abgleich, self.now)
         self.hinweise.append(self.abgleich)
@@ -241,7 +239,10 @@ class _Schritt:
         for order in offen:
             if order.side is not Side.BUY:
                 continue
-            if any(v.ticker == order.ticker and v.created_at > order.created_at for v in verkaeufe):
+            if self.run.is_ended:
+                self._ablegen(order, "entfaellt", "der Testlauf ist beendet")
+            elif any(v.ticker == order.ticker and v.created_at > order.created_at
+                     for v in verkaeufe):
                 self._ablegen(order, "entfaellt", "der Verkauf ist schon entschieden")
             elif not self._kaufen(order):
                 return
@@ -323,7 +324,7 @@ class _Schritt:
         aktuell = konten.laden(self.conn, self.konto.account)
         if aktuell.halted_at is not None:
             self._melden(
-                f"abweichung:{to_db_time(aktuell.halted_at)}", (PUSH,),
+                f"{ABWEICHUNG}{to_db_time(aktuell.halted_at)}", (PUSH,),
                 f"Konto {aktuell.account} angehalten: Bestand weicht ab",
                 f"{aktuell.halt_reason}. Bis zum Befehl `fortsetzen` geht keine Order hinaus."
                 + self._noch_unterwegs(),
@@ -379,6 +380,14 @@ class _Schritt:
             "Broker", "SELECT at, fehler AS text, fehler IS NOT NULL AS kaputt FROM pilot_laeufe"
             " WHERE account = ?", (self.konto.account,),
         )
+        if not self._angehalten():
+            # Ohne Halt blockiert ein Unterschied bei einer laufenden Order alles andere.
+            self._serie(
+                "Abgleich", "SELECT at, abgleich AS text,"
+                " abgleich IS NOT NULL AND abgleich <> ? AS kaputt"
+                " FROM pilot_laeufe WHERE account = ?",
+                (Reconciliation().describe(), self.konto.account),
+            )
         for letzter in list_operation_runs(self.conn, self.run.id, 1):
             if "Regeln im Code geändert" in (letzter.error or ""):
                 self._melden(f"regeln:{self.tag}", (PUSH,), "Regeln im Code geändert",

@@ -137,27 +137,25 @@ class OrderJournal:
         """Orders, die noch ausgeführt werden können, auch solche mit unklarem Ausgang."""
         return [e for e in self.entries() if not e.status.is_final]
 
-    def forgotten(self, now: datetime) -> list[JournalEntry]:
-        """Bestätigte Orders, die der Broker seit über einem Tag nicht weiterführt."""
-        result = []
+    def close_forgotten(self, now: datetime) -> None:
+        """Schließt bestätigte Orders ab, die der Broker seit über einem Tag nicht weiterführt.
+
+        Gezählt wird, was bisher ausgeführt ist, der erwartete Bestand bleibt gleich.
+        """
         for entry in self.running():
             if entry.status is OrderStatus.PENDING or now - entry.updated_at < self.FORGOTTEN_AFTER:
                 continue
             try:
-                if self.broker.order_status(entry.client_order_id) is None:
-                    result.append(entry)
+                if self.broker.order_status(entry.client_order_id) is not None:
+                    continue
             except BrokerError:
                 continue
-        return result
-
-    def close_forgotten(self, entry: JournalEntry, now: datetime) -> JournalEntry:
-        """Schließt eine vergessene Order mit dem ab, was bisher ausgeführt ist."""
-        return self._store(BrokerOrder(
-            entry.client_order_id, entry.ticker, entry.side, entry.quantity,
-            OrderStatus.CANCELLED, filled_quantity=entry.filled_quantity,
-            avg_price=entry.avg_price, reason="Der Broker führt die Order nicht mehr",
-            broker_order_id=entry.broker_order_id,
-        ), now)
+            self._store(BrokerOrder(
+                entry.client_order_id, entry.ticker, entry.side, entry.quantity,
+                OrderStatus.CANCELLED, filled_quantity=entry.filled_quantity,
+                avg_price=entry.avg_price, reason="Der Broker führt die Order nicht mehr",
+                broker_order_id=entry.broker_order_id,
+            ), now)
 
     def expected_positions(self) -> dict[str, Decimal]:
         """Bestand je Ticker aus allen Ausführungen im Journal, auch teilweisen."""

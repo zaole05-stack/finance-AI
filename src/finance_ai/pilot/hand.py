@@ -13,7 +13,7 @@ from finance_ai.broker.journal import JournalEntry, OrderJournal
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side
 from finance_ai.core.storage import to_db_time
 from finance_ai.core.testrun import portfolio_name
-from finance_ai.pilot.konto import PilotKonto
+from finance_ai.pilot.konto import PilotKonto, halt_aufheben
 
 KORREKTUR = "korrektur-"  # Anfang der Order-ID eines übernommenen Bestands
 
@@ -35,10 +35,12 @@ def notverkauf(
         raise NichtMoeglich("Die Börse ist geschlossen")
     journal = OrderJournal(conn, broker, konto.account)
     journal.sync(now)
+    journal.close_forgotten(now)
     # Ein laufender Kauf hält den Notverkauf nicht auf. Füllt er sich danach
     # weiter, liegt wieder Bestand da, den der Verkauf der Simulation abbaut.
     if any(e.ticker == ticker and e.side is Side.SELL for e in journal.running()):
-        raise NichtMoeglich(f"Für {ticker} läuft noch ein Verkauf")
+        raise NichtMoeglich(f"Für {ticker} läuft noch ein Verkauf. Eilt es, direkt beim Broker "
+                            "nachsehen und dort verkaufen")
     stueck = broker.positions().get(ticker, ZERO)
     if stueck <= 0:
         raise NichtMoeglich(f"{ticker}: kein Bestand beim Broker")
@@ -59,8 +61,7 @@ def bestand_uebernehmen(
     """
     journal = OrderJournal(conn, broker, konto.account)
     journal.sync(now)
-    for entry in journal.forgotten(now):
-        journal.close_forgotten(entry, now)
+    journal.close_forgotten(now)
     laufend = sorted({e.ticker for e in journal.running()})
     if laufend:
         # Ihre spätere Ausführung käme zur Korrektur noch dazu.
@@ -82,8 +83,5 @@ def bestand_uebernehmen(
                  to_db_time(now), to_db_time(now)),
             )
             zeilen.append(f"{ticker}: {soll} -> {ist} Stück")
-        conn.execute(
-            "UPDATE pilot_konten SET halted_at = NULL, halt_reason = NULL WHERE account = ?",
-            (konto.account,),
-        )
+        halt_aufheben(conn, konto.account)
     return zeilen

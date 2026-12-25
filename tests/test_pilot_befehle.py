@@ -326,3 +326,30 @@ def test_status_lists_undelivered_messages_with_the_reason(w, tmp_path, capsys):
     befehl(tmp_path / "test.sqlite", "status", "--konto", "paper", at=T0 + 4 * DAY)
     out = capsys.readouterr().out
     assert "Betreff eins" in out and "HTTP 500" in out and "zu alt" in out
+
+
+def test_emergency_sell_closes_a_sell_the_broker_forgot(w):
+    w.kauf("AAA")
+    w.schritt()
+    w.broker.fill_next_partially(D(40))
+    erster = hand.notverkauf(w.conn, w.broker, w.konto, "AAA", T0 + HOUR)
+    del w.broker._orders[erster.client_order_id]
+    hand.notverkauf(w.conn, w.broker, w.konto, "AAA", T0 + 26 * HOUR)
+    assert w.broker.positions() == {} and w.journal.expected_positions() == {}
+
+
+@pytest.mark.parametrize("uebernehmen", [[], ["--bestand-uebernehmen", "--bestaetigen"]])
+def test_settled_states_are_not_reported_afterwards(tmp_path, monkeypatch, uebernehmen):
+    path = tmp_path / "db.sqlite"
+    w = Welt(path, max_loss=D("0.005"))
+    w.broker._cash = D(9000)
+    w.broker._positions["CCC"] = D(5)
+    w.schritt()
+    monkeypatch.setattr(cli, "broker_fuer", lambda konto: w.broker)
+    zustand = ("abschaltung", "abweichung")
+    assert [k.split(":")[0] for k in w.meldungen(ohne=("warnung",))] == list(zustand)
+    befehl(path, "fortsetzen", "--konto", "paper", *uebernehmen)
+    assert [k.split(":")[0] for k in w.meldungen(ohne=("warnung",))] == ["abschaltung"]
+    befehl(path, "freigeben", "--konto", "paper", "--bestaetigen")
+    assert w.meldungen(ohne=("warnung",)) == [] and w.meldungen("mail", ohne=("warnung",)) == []
+    w.conn.close()

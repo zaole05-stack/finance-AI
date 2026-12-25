@@ -31,7 +31,8 @@ TIMEOUT_SECONDS = 10
 # Danach ist eine Warnung überholt. Sie bleibt im Postausgang sichtbar.
 MAX_AGE = timedelta(days=3)
 # Diese Zustände bleiben, bis jemand eingreift. Ihre Meldung veraltet nicht.
-BLEIBT = ("abweichung:", "abschaltung:")
+ABWEICHUNG, ABSCHALTUNG = "abweichung:", "abschaltung:"
+BLEIBT = (ABWEICHUNG, ABSCHALTUNG)
 
 
 class KanalFehler(RuntimeError):
@@ -81,6 +82,17 @@ def offene(conn: sqlite3.Connection, account: str | None = None) -> list[Meldung
                 from_db_time(r["created_at"]), r["versuche"], r["last_error"])
         for r in rows
     ]
+
+
+def zuruecknehmen(conn: sqlite3.Connection, account: str, zustand: str) -> None:
+    """Löscht nicht zugestellte Meldungen zu einem Zustand, der vorbei ist.
+
+    `zustand` ist einer aus `BLEIBT`. Ohne eigene Transaktion, der Aufrufer hat eine.
+    """
+    conn.execute(
+        "DELETE FROM meldungen WHERE account = ? AND key LIKE ? AND sent_at IS NULL",
+        (account, zustand + "%"),
+    )
 
 
 def zu_alt(m: Meldung, now: datetime) -> bool:

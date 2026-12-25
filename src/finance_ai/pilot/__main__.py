@@ -19,7 +19,16 @@ from finance_ai.core import storage
 from finance_ai.core.settings import load_settings
 from finance_ai.core.testrun import create_test_run, default_portfolios, get_test_run
 from finance_ai.decision.regelwerk import code_rules
-from finance_ai.meldungen import MAIL, PUSH, geld, kanaele_aus_env, offene, zu_alt
+from finance_ai.meldungen import (
+    ABSCHALTUNG,
+    MAIL,
+    PUSH,
+    geld,
+    kanaele_aus_env,
+    offene,
+    zu_alt,
+    zuruecknehmen,
+)
 from finance_ai.pilot import hand
 from finance_ai.pilot import konto as konten
 from finance_ai.pilot.adapter import broker_fuer
@@ -213,6 +222,8 @@ def _freigeben(conn: sqlite3.Connection, args, konto: PilotKonto, now: datetime)
     if not args.bestaetigen:
         raise SystemExit("Hebt die Abschaltung auf. Zum Ausführen --bestaetigen anhängen.")
     release_shutdown(conn, konto.account)
+    with conn:
+        zuruecknehmen(conn, konto.account, ABSCHALTUNG)
     print("Abschaltung aufgehoben. Liegt der Kontowert noch unter der Grenze, "
           "löst sie der nächste Lauf wieder aus.")
     return 0
