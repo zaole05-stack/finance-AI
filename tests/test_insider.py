@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from finance_ai.core import storage
+from finance_ai.core.insider_history import NEW_YORK
 from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED, Side
 from finance_ai.data.form4 import parse_form4
 from finance_ai.data.sec_edgar import (
@@ -442,7 +443,8 @@ def test_live_edgar_scan():
         client = EdgarClient(sec_user_agent())
     except MissingSetting as error:
         pytest.skip(str(error))
-    day = date.today() - timedelta(days=1)
+    # Tag in New York: In Deutschland ist nach Mitternacht dort noch der Vortag.
+    day = datetime.now(NEW_YORK).date() - timedelta(days=1)
     while day.weekday() >= 5:
         day -= timedelta(days=1)
     refs = insider.form4_filings(client, day)
@@ -450,6 +452,18 @@ def test_live_edgar_scan():
     filing_ = insider.fetch_filing(client, refs[0])
     assert filing_ is not None
     parse_form4(filing_.xml)
+
+
+@pytest.mark.network
+@pytest.mark.parametrize("day", [date(2026, 11, 26), date(2026, 12, 12)])  # Thanksgiving, Samstag
+def test_live_day_without_index(day):
+    from finance_ai.config import MissingSetting, sec_user_agent
+
+    try:
+        client = EdgarClient(sec_user_agent())
+    except MissingSetting as error:
+        pytest.skip(str(error))
+    assert client.get(daily_index_url(day)) is None
 
 
 def flaky_client(errors):
@@ -467,16 +481,59 @@ def flaky_client(errors):
     return client, calls
 
 
-def http_error(code):
+def http_error(code, body=b""):
+    import io
     import urllib.error
 
-    return urllib.error.HTTPError("https://www.sec.gov/x", code, "x", {}, None)
+    return urllib.error.HTTPError("https://www.sec.gov/x", code, "x", {}, io.BytesIO(body))
+
+
+# So antwortet die SEC auf einen Tagesindex, den es nicht gibt (19.12.2026, gekürzt).
+NO_INDEX = (b'<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</Code>'
+            b"<Message>Access Denied</Message><RequestId>0QMEEP8W1EBEHG9X</RequestId></Error>")
+BLOCKED = b"<html><head><title>SEC.gov | Request Rate Threshold Exceeded</title></head></html>"
 
 
 def test_client_retries_transient_errors():
     client, calls = flaky_client([ConnectionResetError(), http_error(503), http_error(429)])
     assert client.get("u") == "ok"
     assert len(calls) == 4
+
+
+def test_client_retries_an_answer_that_breaks_off():
+    """IncompleteRead ist kein OSError. Live gesehen am 19.12.2026 beim Nachladen."""
+    from http.client import IncompleteRead
+
+    client, calls = flaky_client([IncompleteRead(b"<SEC"), IncompleteRead(b"<SEC")])
+    assert client.get("u") == "ok"
+    assert len(calls) == 3
+
+
+def test_client_reports_a_lasting_break_off_as_network_error():
+    """Als OSError, sonst bräche eine einzelne Meldung den ganzen Scan ab."""
+    from http.client import IncompleteRead
+
+    client, calls = flaky_client([IncompleteRead(b"<SEC")] * 4)
+    with pytest.raises(OSError, match="IncompleteRead"):
+        client.get("u")
+    assert len(calls) == 4
+
+
+def test_403_whose_body_breaks_off_stays_an_error():
+    """Ohne lesbaren Text ist nicht klar, ob der Index fehlt. Dann gilt er nicht als fehlend."""
+    from http.client import IncompleteRead
+    from urllib.error import HTTPError
+
+    for broken in (IncompleteRead(b"<Co"), TimeoutError()):
+        error = http_error(403)
+
+        def read(*_args, broken=broken):
+            raise broken
+
+        error.read = read
+        client, _ = flaky_client([error])
+        with pytest.raises(HTTPError):
+            client.get("https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261126.idx")
 
 
 def test_client_gives_up_after_retries():
@@ -493,6 +550,24 @@ def test_client_404_and_403():
     with pytest.raises(Exception, match="403"):
         client.get("u")
     assert len(calls) == 1
+
+
+def test_missing_daily_index_comes_as_403():
+    """An Feiertagen, am Wochenende und vor der Veröffentlichung."""
+    client, calls = flaky_client([http_error(403, NO_INDEX)])
+    assert client.get(daily_index_url(date(2026, 11, 26))) is None
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("url, body", [
+    (daily_index_url(date(2026, 11, 26)), BLOCKED),  # zu viele Abrufe: Der Index kann da sein
+    (daily_index_url(date(2026, 11, 26)), b""),
+    ("https://www.sec.gov/Archives/edgar/data/1/0000000001-26-000001.txt", NO_INDEX),
+])
+def test_other_403_stays_an_error(url, body):
+    client, _ = flaky_client([http_error(403, body)])
+    with pytest.raises(Exception, match="403"):
+        client.get(url)
 
 
 def test_scan_day_skips_unreachable_filing():

@@ -22,6 +22,7 @@ Er zeigt eine Meldung Minuten nach der Annahme. Zwei Eigenheiten des Feeds:
 
 from __future__ import annotations
 
+import http.client
 import logging
 import re
 import time
@@ -71,9 +72,11 @@ class EdgarClient:
         self._last_request = 0.0
 
     def get(self, url: str) -> str | None:
-        """Text der Seite, oder None bei 404 (z. B. kein Index an Feiertagen).
+        """Text der Seite, oder None, wenn es sie nicht gibt (z. B. kein Index an Feiertagen).
 
-        Abgebrochene Verbindungen sowie HTTP 429 und 5xx werden mit wachsender
+        Das ist ein 404, beim Tagesindex aber ein 403 (`_is_missing`).
+
+        Abgebrochene Verbindungen und Antworten sowie HTTP 429 und 5xx werden mit wachsender
         Wartezeit wiederholt. Bleibt der Fehler, wird er weitergereicht.
         """
         return self._retry(self._get_once, url)
@@ -87,13 +90,18 @@ class EdgarClient:
             try:
                 return once(url)
             except urllib.error.HTTPError as error:
-                if error.code == 404:
+                if _is_missing(url, error):
                     return None
                 if (error.code != 429 and error.code < 500) or attempt == self._retries:
                     raise
             except OSError:  # Verbindungsabbruch, Zeitüberschreitung
                 if attempt == self._retries:
                     raise
+            except http.client.HTTPException as error:
+                # Eine mitten abgebrochene Antwort (IncompleteRead) ist kein OSError.
+                # Aufrufer behandeln sie wie jeden anderen Netzfehler.
+                if attempt == self._retries:
+                    raise ConnectionError(f"{type(error).__name__}: {error}") from error
             time.sleep(self._backoff * 2**attempt)
         raise AssertionError("unerreichbar")
 
@@ -112,6 +120,24 @@ class EdgarClient:
                 return response.read()
         finally:
             self._last_request = time.monotonic()
+
+
+def _is_missing(url: str, error: urllib.error.HTTPError) -> bool:
+    """Ob die SEC sagt, dass es die Seite nicht gibt.
+
+    Auf einen Tagesindex, den es nicht gibt (Wochenende, Feiertag, noch nicht
+    veröffentlicht), antwortet sie mit 403 und „AccessDenied“ (geprüft am
+    19.12.2026). Jeder andere 403 bleibt ein Fehler, etwa die Sperre wegen zu
+    vieler Abrufe: Dann kann es den Index geben.
+    """
+    if error.code == 404:
+        return True
+    if error.code != 403 or "/daily-index/" not in url:
+        return False
+    try:
+        return b"<Code>AccessDenied</Code>" in error.read(2000)
+    except (OSError, http.client.HTTPException):
+        return False  # Antwort nicht lesbar: im Zweifel ein Fehler, kein fehlender Index
 
 
 @dataclass(frozen=True, slots=True)
