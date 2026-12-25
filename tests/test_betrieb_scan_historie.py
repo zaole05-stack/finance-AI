@@ -236,7 +236,7 @@ def test_cli_run_records_into_its_database(db, tmp_path, monkeypatch):
         seen["on_filing"] = on_filing
         return lambda since, now: []
 
-    def fake_run_once(conn, run, scan, prices, market_cap, backup_dir, regime_check):
+    def fake_run_once(conn, run, scan, prices, market_cap, backup_dir):
         seen["on_filing"](filing(ALDX))
         return betrieb.OperationRun(
             test_run=run.id, started_at=T0, finished_at=T0, scan_since=START, scan_until=T0,

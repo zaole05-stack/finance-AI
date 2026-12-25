@@ -35,10 +35,13 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 3. Stundenkurse für offene Signale, Bestände, frisch Verkauftes und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
-5. Regime-Check (`regime/`): ordnet die Marktlage ein und speichert sie. Er
-   beobachtet nur und wirkt auf keine Order;
-6. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
-7. ein Lebenszeichen an den Wächter, falls eingerichtet (`waechter.py`).
+5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
+6. der Schritt des Piloten (`pilot/lauf.py`), falls der Testlauf ein Konto hat;
+7. Regime-Check (`regime/`): ordnet die Marktlage ein und speichert sie. Er
+   beobachtet nur und wirkt auf keine Order. Er kommt zuletzt, damit seine
+   Abrufe bei Yahoo und FRED das Senden der Orders nicht verzögern. Ein Fehler
+   wird an die Zeile in `operation_runs` angehängt;
+8. ein Lebenszeichen an den Wächter, falls eingerichtet (`waechter.py`).
 
 Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würde
 mit veralteten Kursen gekauft. Fehlen nur für einzelne Ticker die Kurse,
@@ -251,17 +254,14 @@ def run_once(
     market_cap: MarketCapLookup,
     backup_dir: Path,
     clock: Clock = lambda: datetime.now(UTC),
-    regime_check: RegimeCheck | None = None,
 ) -> OperationRun:
-    """Ein Lauf: Backup, Scan, Kurse, Entscheidung, Regime-Check, Protokoll. Wirft nicht.
+    """Ein Lauf: Backup, Scan, Kurse, Entscheidung, Protokoll. Wirft nicht.
 
     Fehler einzelner Schritte stehen im Protokoll. Netz und SEC werfen sehr
     verschiedene Ausnahmen, deshalb fängt jeder Schritt `Exception`.
 
-    Der Regime-Check kommt nach der Entscheidung und beobachtet nur.
-
-    Für einen beendeten Testlauf entfallen Scan, Entscheidung und Regime-Check.
-    Das ist kein Fehler: `scan_until` bleibt leer, der Lauf gilt als gelungen.
+    Für einen beendeten Testlauf entfallen Scan und Entscheidung. Das ist kein
+    Fehler: `scan_until` bleibt leer, der Lauf gilt als gelungen.
     """
     now = clock()
     errors: list[str] = []
@@ -321,12 +321,6 @@ def run_once(
 
     errors += [f"Kurse: {message}." for _, message in sorted(prices.unclear.items())]
 
-    if regime_check and not run.is_ended:
-        try:
-            regime_check(conn, now)
-        except Exception as error:  # noqa: BLE001
-            errors.append(f"Regime: {error}")
-
     result = OperationRun(
         test_run=run.id,
         started_at=now,
@@ -355,6 +349,33 @@ def _save(conn: sqlite3.Connection, r: OperationRun) -> None:
                 r.new_signals, r.orders, json.dumps(list(r.missing_prices)), r.backup, r.error,
             ),
         )
+
+
+def regime_nach_dem_lauf(
+    conn: sqlite3.Connection, run: TestRun, result: OperationRun, regime_check: RegimeCheck
+) -> str | None:
+    """Regime-Check zum Zeitpunkt des Laufs, nach Lauf und Pilot. Wirft nicht.
+
+    Er kommt zuletzt, damit seine Abrufe bei Yahoo und FRED keine Order
+    verzögern. Ein Fehler wird an die Zeile des Laufs in `operation_runs`
+    angehängt und zurückgegeben. Für einen beendeten Testlauf entfällt er.
+    """
+    if run.is_ended:
+        return None
+    try:
+        regime_check(conn, result.started_at)
+    except Exception as error:  # noqa: BLE001
+        fehler = f"Regime: {error}"
+    else:
+        return None
+    with conn:
+        conn.execute(
+            "UPDATE operation_runs SET error = ? WHERE id = (SELECT MAX(id) FROM operation_runs "
+            "WHERE test_run = ? AND started_at = ?)",
+            (" | ".join(filter(None, (result.error, fehler))), result.test_run,
+             storage.to_db_time(result.started_at)),
+        )
+    return fehler
 
 
 def list_operation_runs(conn: sqlite3.Connection, run_id: str, limit: int = 20) -> list[OperationRun]:
@@ -873,12 +894,17 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path, clock: Clock) -> int:
             EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
         )),
         prices, yahoo_market_cap, backup_dir,
-        regime_check=check_im_lauf(_paths(args)[0].parent),
     )
     print(_line(result, run))
     pilot = nach_dem_lauf(conn, run, prices, clock())
     if pilot:
         print(pilot)
+    # Zuletzt: Die Abrufe des Regime-Checks dürfen keine Order verzögern.
+    regime_fehler = regime_nach_dem_lauf(
+        conn, run, result, check_im_lauf(_paths(args)[0].parent)
+    )
+    if regime_fehler:
+        print(f"FEHLER {regime_fehler}")
     _heartbeat()
     if run.is_ended:
         print(f"Testlauf {run.id} ist seit {run.ended_at:%Y-%m-%d %H:%M} UTC beendet: nur noch "
@@ -888,7 +914,7 @@ def _run(conn: sqlite3.Connection, args, backup_dir: Path, clock: Clock) -> int:
         later = next_year_gaps(conn, run, result.started_at)
         if later:
             print(later)
-    return 0 if result.ok else 1
+    return 0 if result.ok and regime_fehler is None else 1
 
 
 def _heartbeat() -> None:
