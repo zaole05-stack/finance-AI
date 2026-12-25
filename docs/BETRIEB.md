@@ -127,7 +127,7 @@ Gut zu wissen:
 
 - Das Lebenszeichen heißt nur, dass der Lauf bis zum Ende kam. Scheitern Scan
   oder Kurse, kommt es trotzdem, der Fehler steht im Protokoll. Einen Push bei
-  mehreren Fehlern in Folge gibt es noch nicht.
+  mehreren Fehlern in Folge gibt es nur mit Pilot-Konto ([PILOT.md](PILOT.md)).
 - Der Dienst kann nicht unterscheiden, ob der Laptop aus ist oder das Programm
   hängt. Ist der Laptop länger als 3 Stunden aus, kommt also auch ein Push.
 - Es werden keine Daten über den Lauf gesendet, nur der Aufruf selbst.

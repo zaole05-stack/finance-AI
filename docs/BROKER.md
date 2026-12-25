@@ -2,8 +2,8 @@
 
 Paket `finance_ai.broker`. Es bereitet den technischen Test auf dem
 Paper-Konto vor ([WEG-ZUM-ECHTEN-GELD.md](WEG-ZUM-ECHTEN-GELD.md),
-Abschnitte 5 bis 7). Noch ist nichts davon im stündlichen Lauf eingehängt,
-und es gibt nur einen Schein-Broker. Ein echter Anbieter kommt als eigene
+Abschnitte 5 bis 7). In den stündlichen Lauf hängt es das Paket `pilot` ein
+([PILOT.md](PILOT.md)). Es gibt nur einen Schein-Broker. Ein echter Anbieter kommt als eigene
 Klasse dazu, sobald feststeht, welcher es wird.
 
 ## Teile
@@ -46,14 +46,15 @@ neuer ID.
 dann die Stückzahlen je Ticker, ohne Toleranz. Der erwartete Bestand kommt aus
 allen Ausführungen im Journal, auch aus teilweisen. Das Ergebnis ist nur dann
 `ok`, wenn es keine Abweichung und keine Order mit unbekanntem Ausgang gibt.
-Anhalten und Push gehören in den Lauf, nicht in den Abgleich.
+Anhalten und Push übernimmt der Pilot-Schritt, nicht der Abgleich.
 
 ## Abschaltung
 
 `check_shutdown` vergleicht den Kontowert, den der Broker meldet, mit der
 Einzahlung. Liegt er `max_loss` oder mehr darunter (Standard 25 %), wird die
 Abschaltung gespeichert. Ab dann lehnt `OrderJournal.send` jeden neuen Kauf
-mit `TradingHalted` ab. Die Abschaltung bleibt bestehen, auch wenn sich das
+mit `TradingHalted` ab. Verkäufe stoppt der Pilot-Schritt, damit der
+Notfall-Verkauf von Hand möglich bleibt. Die Abschaltung bleibt bestehen, auch wenn sich das
 Konto erholt. Aufheben kann sie nur der Kontoinhaber mit `release_shutdown`.
 
 ## Noch offen
@@ -65,6 +66,5 @@ Konto erholt. Aufheben kann sie nur der Kontoinhaber mit `release_shutdown`.
 - Die Karenzzeit von 30 Minuten ist geschätzt. Sie muss auf dem Paper-Konto
   gemessen werden.
 - Splits beim Broker sind im Abgleich nicht berücksichtigt. Ein Split ergibt
-  heute eine Abweichung, die von Hand geklärt werden muss.
-- Wo die Einzahlung gespeichert wird, ist offen. `check_shutdown` bekommt sie
-  als Parameter.
+  heute eine Abweichung, die von Hand geklärt werden muss
+  (`fortsetzen --bestand-uebernehmen`).

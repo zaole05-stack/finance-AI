@@ -64,6 +64,9 @@ class OrderJournal:
     # Karenzzeit, bevor eine unbekannte Order als verloren gilt. Der Wert ist
     # vorläufig: Wie schnell Trading 212 eine neue Order listet, ist ungeprüft.
     LOST_AFTER = timedelta(minutes=30)
+    # Danach kommt für eine bestätigte Order, die der Broker nicht mehr kennt,
+    # nichts mehr. Er führt sie wohl nur nicht mehr in seiner Liste.
+    FORGOTTEN_AFTER = timedelta(days=1)
 
     def __init__(self, conn: sqlite3.Connection, broker: Broker, account: str):
         if not account.strip():
@@ -129,6 +132,30 @@ class OrderJournal:
     def unresolved(self) -> list[JournalEntry]:
         """Orders, bei denen unklar ist, ob der Broker sie hat."""
         return [e for e in self.entries() if e.status is OrderStatus.PENDING]
+
+    def running(self) -> list[JournalEntry]:
+        """Orders, die noch ausgeführt werden können, auch solche mit unklarem Ausgang."""
+        return [e for e in self.entries() if not e.status.is_final]
+
+    def close_forgotten(self, now: datetime) -> None:
+        """Schließt bestätigte Orders ab, die der Broker seit über einem Tag nicht weiterführt.
+
+        Gezählt wird, was bisher ausgeführt ist, der erwartete Bestand bleibt gleich.
+        """
+        for entry in self.running():
+            if entry.status is OrderStatus.PENDING or now - entry.updated_at < self.FORGOTTEN_AFTER:
+                continue
+            try:
+                if self.broker.order_status(entry.client_order_id) is not None:
+                    continue
+            except BrokerError:
+                continue
+            self._store(BrokerOrder(
+                entry.client_order_id, entry.ticker, entry.side, entry.quantity,
+                OrderStatus.CANCELLED, filled_quantity=entry.filled_quantity,
+                avg_price=entry.avg_price, reason="Der Broker führt die Order nicht mehr",
+                broker_order_id=entry.broker_order_id,
+            ), now)
 
     def expected_positions(self) -> dict[str, Decimal]:
         """Bestand je Ticker aus allen Ausführungen im Journal, auch teilweisen."""

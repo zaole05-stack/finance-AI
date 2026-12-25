@@ -339,11 +339,65 @@ CREATE TABLE broker_shutdown (
 );
 """
 
+# Test auf dem Paper-Konto (finance_ai/pilot/, docs/PILOT.md).
+# `pilot_konten`: Konto beim Broker und der Testlauf, dessen Hauptportfolio dort
+# gehandelt wird. `hoechststand` ist der höchste gemeldete Kontowert,
+# `warnstufe` die letzte gemeldete Stufe (0, 10 oder 20 %). `halted_at`: nach
+# einer Abweichung im Bestand angehalten, bis jemand sie von Hand klärt.
+# `pilot_laeufe`: was der Pilot je Lauf gesehen und getan hat.
+# `pilot_orders`: Orders, die nie zum Broker gehen.
+# `meldungen`: Postausgang für Mail und Push (meldungen.py).
+_PILOT_V12 = """
+CREATE TABLE pilot_konten (
+    account      TEXT PRIMARY KEY,
+    test_run     TEXT NOT NULL UNIQUE REFERENCES test_runs(id),
+    adapter      TEXT NOT NULL,
+    deposit      TEXT NOT NULL,
+    max_loss     TEXT NOT NULL,
+    started_at   TEXT NOT NULL,
+    hoechststand TEXT NOT NULL,
+    warnstufe    INTEGER NOT NULL DEFAULT 0,
+    halted_at    TEXT,
+    halt_reason  TEXT
+);
+CREATE TABLE pilot_laeufe (
+    account   TEXT NOT NULL REFERENCES pilot_konten(account),
+    at        TEXT NOT NULL,
+    wert      TEXT,
+    cash      TEXT,
+    abgleich  TEXT,
+    gesendet  INTEGER NOT NULL,
+    hinweise  TEXT,
+    fehler    TEXT,
+    PRIMARY KEY (account, at)
+);
+CREATE TABLE pilot_orders (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+    account  TEXT NOT NULL REFERENCES pilot_konten(account),
+    ergebnis TEXT NOT NULL CHECK (ergebnis IN ('verfallen', 'entfaellt')),
+    grund    TEXT NOT NULL,
+    at       TEXT NOT NULL
+);
+CREATE TABLE meldungen (
+    id         INTEGER PRIMARY KEY,
+    account    TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    kanal      TEXT NOT NULL CHECK (kanal IN ('mail', 'push')),
+    betreff    TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    sent_at    TEXT,
+    versuche   INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    UNIQUE (account, key, kanal)
+);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
     _OPERATION_RUNS_V6, _BUG_FIXES_V7, _INSIDER_HISTORY_QUARTERS_V8,
     _INSIDER_HISTORY_DAYS_V9, _PRICE_ADJUSTMENTS_V10,
-    _BROKER_ORDERS_V11,
+    _BROKER_ORDERS_V11, _PILOT_V12,
 )
 
 
