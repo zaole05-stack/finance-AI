@@ -59,13 +59,16 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
 
 ## Was ein Lauf tut
 
-1. Tägliches Backup, falls fällig.
+1. Tägliches Backup, falls fällig. Danach werden alte Tageskopien gelöscht:
+   Die letzten 7 Tage bleiben vollständig, davor bleibt je Kalenderwoche die
+   jüngste Kopie. Kopien `vor_migration` werden nie gelöscht.
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Für Lücken über
    einen Tag kommen die Tagesindizes der SEC dazu. Fehlen Tage in der
    Insider-Historie, wartet der Scan, und das Protokoll nennt die Tage und den
    Befehl zum Nachladen. Im Dezember sagt der Lauf, was vor dem 01.01. noch
    nachzuladen ist.
-3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände und den ETF.
+3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände, den ETF,
+   Orders der letzten 7 Tage und ältere, die noch auf ihren Ausführungskurs warten.
 4. Entscheidung mit den eingefrorenen Regeln, zum Zeitpunkt „jetzt“.
 5. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
 6. Ein Lebenszeichen an den Wächter, falls eingerichtet.

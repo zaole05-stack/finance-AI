@@ -21,20 +21,26 @@ gedacht (docs/BETRIEB.md). Jeder Aufruf darf beliebig oft kommen:
 
 1. tägliches Backup, falls fällig (Beschluss 8);
 2. Scan der Form-4-Meldungen seit dem letzten gelungenen Scan. Gespeicherte
-   Signale werden nicht doppelt angelegt. Jedes Signal bekommt dabei aus der
+   Signale werden nicht doppelt angelegt. Reicht der Feed der SEC nicht so weit
+   zurück, füllen die Tagesindizes die Lücke. Fehlt ein Index noch, steht das
+   als Fehler im Protokoll, und der nächste Lauf scannt ab dem offenen Tag
+   wieder. Scheitert der Abruf einer einzelnen Meldung, fehlt sie, und das
+   steht mit ihrer Nummer als Fehler im Protokoll. Jedes Signal bekommt dabei
+   aus der
    Tabelle `insider_trades` genau einen der Tags `routine`, `opportunistic`
    oder `unclassified` (Beschluss 15). Die Käufe und Verkäufe jeder gescannten
    Meldung kommen in diese Tabelle (Beschluss 14). Fehlen der Tabelle Werktage,
    die die Einstufung braucht, wartet der Scan, bis sie mit `historie-laden`
    oder `historie-nachladen` geladen sind;
-3. Stundenkurse für offene Signale, Bestände und den ETF;
+3. Stundenkurse für offene Signale, Bestände, frisch Verkauftes und den ETF;
 4. Entscheidung mit den eingefrorenen Regeln des Testlaufs, zum Zeitpunkt
    „jetzt“ (Beschluss 6, Variante A);
 5. eine Zeile in `operation_runs`, auch wenn ein Schritt fehlschlägt;
 6. ein Lebenszeichen an den Wächter, falls eingerichtet (`waechter.py`).
 
-Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würden
-Signale wegen eines Netzfehlers dauerhaft mit „kein aktueller Kurs“ abgelehnt.
+Scheitert der Kursabruf, wird in diesem Lauf nicht entschieden. Sonst würde
+mit veralteten Kursen gekauft. Fehlen nur für einzelne Ticker die Kurse,
+bleiben deren Signale offen, bis sie zu alt sind.
 
 Nach `testlauf-beenden` entfallen Scan und Entscheidung. Backup und Kurse für
 Bestände und ETF bleiben, bis die Aufgabe abgeschaltet ist: Die Auswertung
@@ -68,7 +74,7 @@ from finance_ai.core.insider_history import (
     missing_quarters,
     quarters_between,
 )
-from finance_ai.core.models import Signal
+from finance_ai.core.models import Order, Signal
 from finance_ai.core.settings import load_settings
 from finance_ai.core.testrun import (
     TestRun,
@@ -78,10 +84,11 @@ from finance_ai.core.testrun import (
     get_test_run,
     list_test_runs,
 )
-from finance_ai.decision.agent import MarketCapLookup, holdings_from_orders
+from finance_ai.decision.agent import NO_PRICE, MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
+from finance_ai.paper_trading.engine import DEFAULT_APPROVAL_DELAY
 from finance_ai.paper_trading.market_data import CachedPriceSource
 from finance_ai.paper_trading.prices import NoPriceError
 
@@ -90,6 +97,71 @@ if TYPE_CHECKING:
 
 # Liefert die Signale aus Meldungen zwischen `since` und `now`.
 Scan = Callable[[datetime, datetime], list[Signal]]
+
+
+class IncompleteScan(Exception):
+    """Ein `Scan` wirft das, wenn er nicht den ganzen Zeitraum sehen konnte.
+
+    Der Lauf speichert `signals`. Der Scan-Zeitraum rückt nur bis
+    `complete_until` vor, ohne Angabe gar nicht: Ab dort scannt der nächste Lauf.
+    """
+
+    def __init__(
+        self, signals: list[Signal], reason: str, complete_until: datetime | None = None
+    ) -> None:
+        super().__init__(reason)
+        self.signals = signals
+        self.complete_until = complete_until
+
+
+# So viele gescheiterte Meldungen nennt der Fehler im Protokoll mit Nummer. Bei
+# einer Sperre der SEC scheitern alle, und die Zeile soll lesbar bleiben.
+NAMED_FAILURES = 5
+
+
+class _WatchedDownloads:
+    """Reicht Abrufe von Meldungen an den Client weiter und merkt sich die gescheiterten.
+
+    Der Experte überspringt eine Meldung, deren Abruf scheitert, mit einer
+    Warnung, und eine, die es nicht gibt, ganz still. Ohne diese Liste erführe
+    der Lauf nie, dass ihm eine fehlt.
+    """
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self._fetched: set[str] = set()
+        self.failed: dict[str, str] = {}  # Nummer der Meldung -> Grund
+
+    def get(self, url: str) -> str | None:
+        accession = url.rsplit("/", 1)[-1].removesuffix(".txt")
+        try:
+            text = self._client.get(url)
+        except OSError as error:
+            self._missing(accession, str(error))
+            raise
+        if text:
+            self._fetched.add(accession)
+            self.failed.pop(accession, None)
+        else:
+            self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
+        return text
+
+    def _missing(self, accession: str, why: str) -> None:
+        """Steht eine Meldung im Tagesindex und im Feed, zählt der Abruf, der gelingt."""
+        if accession not in self._fetched:
+            self.failed[accession] = why
+
+    def reason(self) -> str:
+        count = len(self.failed)
+        named = [f"{accession} ({why})" for accession, why in self.failed.items()]
+        rest = count - NAMED_FAILURES
+        more = f" und {rest} weitere" if rest > 0 else ""
+        which = "1 Meldung ist gescheitert, sie fehlt" if count == 1 else (
+            f"{count} Meldungen ist gescheitert, sie fehlen"
+        )
+        return f"Der Abruf von {which}: {', '.join(named[:NAMED_FAILURES])}{more}."
+
+
 Clock = Callable[[], datetime]
 
 # Lädt die gewünschten Quartalsdatensätze und gibt die vorhandenen zurück.
@@ -97,6 +169,8 @@ QuarterDownload = Callable[[set[str]], dict[str, Path]]
 
 DEFAULT_DB = Path("data") / "finance_ai.sqlite"
 DEFAULT_RAW_DIR = Path("data") / "raw"
+# So viele Tage zurück lädt jeder Lauf Kurse.
+PRICE_DAYS = 7
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,10 +200,16 @@ def scan_start(conn: sqlite3.Connection, run: TestRun) -> datetime:
 
 
 def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set[str]:
-    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, ETF.
+    """Ticker, für die der Lauf Kurse braucht: offene Signale, Bestände, frische Orders, ETF.
 
-    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Dann zählen
-    nur noch Bestände und ETF.
+    Nach einem Verkauf ist der Bestand weg, aber der Balken, zu dem die Order
+    ausgeführt wird, kommt erst danach. Deshalb zählen auch Ticker aus Orders,
+    die noch kein gespeicherter Balken in beiden Depots ausführt. Orders der
+    letzten `PRICE_DAYS` Tage zählen immer: Yahoo rechnet ältere Balken nach
+    einem Split manchmal erst später um, und nur ein neuer Abruf zeigt das.
+
+    Nach dem Ende entscheidet der Testlauf über kein Signal mehr. Offene
+    Signale zählen dann nicht.
     """
     tickers = {run.settings.benchmark_ticker}
     for spec in run.portfolios:
@@ -139,8 +219,23 @@ def tracked_tickers(conn: sqlite3.Connection, run: TestRun, at: datetime) -> set
                 conn, portfolio, at, experts=spec.experts, since=run.started_at
             )
             tickers |= {s.ticker for s in pending}
-        tickers |= set(holdings_from_orders(storage.list_orders(conn, portfolio)))
+        orders = storage.list_orders(conn, portfolio)
+        tickers |= set(holdings_from_orders(orders))
+        recent = at - timedelta(days=PRICE_DAYS)
+        tickers |= {
+            o.ticker for o in orders
+            if o.created_at >= recent or not _has_bar_to_execute(conn, o)
+        }
     return tickers
+
+
+def _has_bar_to_execute(conn: sqlite3.Connection, order: Order) -> bool:
+    """Ob ein Kurs da ist, der die Order auch im verzögerten Depot ausführt."""
+    earliest = storage.to_db_time(order.created_at + DEFAULT_APPROVAL_DELAY)
+    return conn.execute(
+        "SELECT 1 FROM price_bars WHERE ticker = ? AND bar_start >= ? LIMIT 1",
+        (order.ticker.strip().upper(), earliest),
+    ).fetchone() is not None
 
 
 def run_once(
@@ -173,22 +268,46 @@ def run_once(
     since, until, new = scan_start(conn, run), None, 0
     if not run.is_ended:
         try:
-            new = storage.save_new_signals(conn, scan(since, now))
-            until = now
+            try:
+                signals, done = scan(since, now), now
+            except IncompleteScan as gap:
+                signals, done = gap.signals, max(since, gap.complete_until or since)
+                errors.append(f"Scan: {gap}")
+            new = storage.save_new_signals(conn, signals)
+            until = done
         except Exception as error:  # noqa: BLE001
             errors.append(f"Scan: {error}")
 
+    # Entschieden wird zur Zeit nach dem Scan: über alles, was er gelesen hat,
+    # und mit Orders, die nicht älter sind als das Lesen der Meldung. Mit der
+    # Zeit vom Beginn kaufte die Simulation nach einem langen Scan zu einem
+    # Kurs, den das System nicht hätte bekommen können.
+    at = max(now, clock())
     missing: list[str] = []
     orders = 0
     try:
-        missing = download_recent_prices(prices, tracked_tickers(conn, run, now), now)
+        missing = download_recent_prices(prices, tracked_tickers(conn, run, at), at, PRICE_DAYS)
+        etf = run.settings.benchmark_ticker
+        if etf in missing:
+            # yfinance meldet Störungen oft als leere Antwort. Ohne diese Prüfung
+            # liefe die Entscheidung mit den Kursen der letzten gelungenen Stunde.
+            raise NoPriceError(f"auch für den Vergleichs-ETF {etf} keine Kurse")
     except Exception as error:  # noqa: BLE001
         errors.append(f"Kurse: {error}. Keine Entscheidung in diesem Lauf.")
     else:
         if not run.is_ended:
             try:
-                decisions = run_test_run(conn, run, now, prices, market_cap)
+                decisions = run_test_run(conn, run, at, prices, market_cap)
                 orders = sum(len(d.orders) for d in decisions)
+                unavailable = sorted({
+                    d.signals[sid].ticker
+                    for d in decisions for sid, reason in d.deferred if reason != NO_PRICE
+                })
+                if unavailable:
+                    errors.append(
+                        f"Börsenwert: Abruf gescheitert für {', '.join(unavailable)}. "
+                        "Die Signale bleiben offen."
+                    )
             except Exception as error:  # noqa: BLE001
                 errors.append(f"Entscheidung: {error}")
 
@@ -304,11 +423,31 @@ def history_recorder(conn: sqlite3.Connection) -> OnFiling:
 def edgar_scan(
     client, classify: Classify | None = None, on_filing: OnFiling | None = None
 ) -> Scan:
-    """Atom-Feed für die letzten Stunden, Tagesindizes für längere Lücken.
+    """Atom-Feed für die letzten Stunden, Tagesindizes für alles, was davor fehlt.
 
-    Der Feed reicht nur einige hundert Meldungen zurück. War der Laptop länger
-    aus, holen die Tagesindizes die Tage seit `since` nach. Doppelte Signale
+    Der Feed zeigt höchstens 3.000 Einträge, an vollen Tagen weniger als einen
+    Tag. Zeigt er keinen Eintrag vor `since`, fehlen Meldungen: Dann kommen die
+    Tagesindizes der Tage von `since` bis zum ältesten Eintrag des Feeds dazu.
+    Die Tage sind Tage in New York, so heißen die Indizes. Doppelte Signale
     sind unschädlich.
+
+    Den Index eines Tages baut die SEC in der Nacht danach, ab etwa 22 Uhr New
+    York über einige Stunden (sec.gov, „Accessing EDGAR Data“). Braucht der
+    Scan den laufenden Tag, oder fehlt der Index von gestern oder enthält keine
+    Form-4-Meldung, bleibt die Lücke offen: `IncompleteScan` mit den Signalen,
+    die es schon gibt. Die Tage vor dem offenen Tag gelten als erledigt, der
+    nächste Lauf lädt sie nicht noch einmal. Gewartet wird höchstens einen Tag.
+    Ein älterer Tag ohne Index gilt als Feiertag, ein älterer Index ohne
+    Form-4-Meldung bleibt mit einer Warnung aus. Sonst stünde der Scan-Zeitraum
+    für immer.
+
+    Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
+    5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
+    übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
+    Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. Der
+    Zeitraum rückt trotzdem vor. Ihn festzuhalten hieße, in jedem Lauf alles
+    seit dem letzten vollständigen Scan neu zu laden, und jeder neue
+    Abruffehler dabei hielte ihn weiter fest.
 
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
@@ -321,18 +460,71 @@ def edgar_scan(
     Pause über den Jahreswechsel soll ein Signal vom Januar die Meldungen vom
     Dezember schon kennen.
     """
-    from finance_ai.experts.insider import scan_day, scan_recent
+    from finance_ai.data import sec_edgar
+    from finance_ai.experts.insider import scan_filings
 
     def scan(since: datetime, now: datetime) -> list[Signal]:
+        downloads = _WatchedDownloads(client)
+
+        def check(refs) -> list[Signal]:
+            return scan_filings(downloads, refs, classify=classify, on_filing=on_filing)
+
+        feed = sec_edgar.read_form4_feed(client, since)
         signals: list[Signal] = []
-        if now - since > timedelta(days=1):
-            day = since.date()
-            while day < now.date():
-                signals += scan_day(client, day, classify=classify, on_filing=on_filing)
+        open_gap, done = None, None
+        if not feed.reached:
+            missing_before = (feed.oldest or now).astimezone(insider_history.NEW_YORK)
+            today = now.astimezone(insider_history.NEW_YORK).date()
+            day = since.astimezone(insider_history.NEW_YORK).date()
+            while day <= missing_before.date() and open_gap is None:
+                open_gap = _fill_from_index(client, day, today, check, signals)
+                if open_gap:
+                    done = datetime(
+                        day.year, day.month, day.day, tzinfo=insider_history.NEW_YORK
+                    ).astimezone(UTC)
                 day += timedelta(days=1)
-        return signals + scan_recent(client, since, classify=classify, on_filing=on_filing)
+        signals += check(feed.refs)
+        reasons = []
+        if open_gap:
+            reasons.append(
+                f"Meldungen vor {missing_before:%d.%m.%Y %H:%M} Uhr New York fehlen: Der Feed "
+                f"der SEC reicht nicht bis zum letzten Scan zurück, und {open_gap}. Der "
+                "nächste Lauf versucht es wieder."
+            )
+        if downloads.failed:
+            reasons.append(downloads.reason())
+        if reasons:
+            raise IncompleteScan(
+                signals, " ".join(reasons), complete_until=done if open_gap else now
+            )
+        return signals
 
     return scan
+
+
+def _fill_from_index(client, day, today, check, signals: list[Signal]) -> str | None:
+    """Hängt die Signale aus dem Tagesindex von `day` an. Sagt, warum der Tag offen bleibt."""
+    from finance_ai.data import sec_edgar
+
+    name = f"der Tagesindex vom {day:%d.%m.%Y}"
+    if day >= today:
+        return f"{name} erscheint erst nach Tagesende"
+    workday = day.weekday() < 5
+    may_still_come = workday and day == today - timedelta(days=1)
+    text = client.get(sec_edgar.daily_index_url(day))
+    refs = sec_edgar.parse_form4_index(text) if text is not None else []
+    if refs:
+        signals += check(refs)
+    elif text is None:
+        return f"{name} ist noch nicht da" if may_still_come else None
+    elif may_still_come:
+        return f"{name} enthält keine Form-4-Meldung"
+    elif workday:
+        _log.warning(
+            "Der Tagesindex vom %s enthält keine Form-4-Meldung, der Tag bleibt aus",
+            f"{day:%d.%m.%Y}",
+        )
+    return None
 
 
 # --- Befehlszeile ------------------------------------------------------------------
@@ -874,6 +1066,8 @@ def _ready(conn: sqlite3.Connection, args, db: Path, backup_dir: Path, now: date
 def _line(r: OperationRun, run: TestRun) -> str:
     if r.scan_until is not None:
         scan = f"{r.new_signals} neue Signale"
+        if r.scan_until < r.started_at:
+            scan = f"Scan unvollständig, {scan}"
     elif run.ended_at is not None and r.started_at >= run.ended_at:
         scan = "kein Scan (Testlauf beendet)"
     else:

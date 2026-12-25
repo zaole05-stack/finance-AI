@@ -12,6 +12,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from finance_ai.core import storage
 from finance_ai.core.models import MAIN_PORTFOLIO, ROUTINE, shadow_portfolio
@@ -20,12 +21,17 @@ from finance_ai.decision.agent import (
     Decision,
     DecisionRules,
     MarketCapLookup,
+    MarketCapUnavailable,
     decide,
     holdings_from_orders,
 )
 from finance_ai.decision.regelwerk import CodeRulesChangedError, changed_rules, code_rules
 from finance_ai.paper_trading.market_data import CachedPriceSource
 from finance_ai.paper_trading.prices import NoPriceError, PriceSource
+
+
+class ConcurrentRunError(RuntimeError):
+    """Ein zweiter Lauf hat dieselben Portfolios gleichzeitig bearbeitet."""
 
 
 def run_decisions(
@@ -94,12 +100,15 @@ def _decide_all(
     market_cap: MarketCapLookup | None,
     since: datetime | None,
 ) -> list[Decision]:
+    if market_cap is not None:
+        market_cap = _once_per_ticker(market_cap)
     decisions = []
     for portfolio, spec in portfolios:
         pending = storage.pending_signals(conn, portfolio, at, experts=spec.experts, since=since)
         reasons = {s.id: spec.tag_rejection(s) for s in pending}
         signals = [s for s in pending if reasons[s.id] is None]
-        holdings = holdings_from_orders(storage.list_orders(conn, portfolio))
+        orders = storage.list_orders(conn, portfolio)
+        holdings = holdings_from_orders(orders)
         decision = decide(portfolio, signals, holdings, at, prices, rules, market_cap)
         filtered = [s for s in pending if reasons[s.id] is not None]
         if filtered:
@@ -108,9 +117,38 @@ def _decide_all(
                 outcomes=decision.outcomes + [(s.id, None, reasons[s.id]) for s in filtered],
                 signals=decision.signals | {s.id: s for s in filtered},
             )
-        storage.save_decision(conn, portfolio, at, decision.orders, decision.outcomes)
+        with conn:
+            # Entschieden wird ohne Sperre, denn der Börsenwert kommt aus dem Netz.
+            # Hat inzwischen ein anderer Lauf Orders angelegt, stimmt der Bestand
+            # nicht mehr, und dieselbe Position würde zweimal verkauft.
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            if storage.list_orders(conn, portfolio) != orders:
+                raise ConcurrentRunError(
+                    f"{portfolio}: Ein anderer Lauf hat inzwischen Orders angelegt. "
+                    "Nichts gespeichert, der nächste Lauf entscheidet neu."
+                )
+            storage.save_decision(conn, portfolio, at, decision.orders, decision.outcomes)
         decisions.append(decision)
     return decisions
+
+
+def _once_per_ticker(lookup: MarketCapLookup) -> MarketCapLookup:
+    """Ein Abruf je Ticker und Lauf. Alle Portfolios bekommen dieselbe Antwort, auch den Fehler."""
+    answers: dict[str, Decimal | None | MarketCapUnavailable] = {}
+
+    def cached(ticker: str) -> Decimal | None:
+        if ticker not in answers:
+            try:
+                answers[ticker] = lookup(ticker)
+            except MarketCapUnavailable as error:
+                answers[ticker] = error
+        answer = answers[ticker]
+        if isinstance(answer, MarketCapUnavailable):
+            raise answer
+        return answer
+
+    return cached
 
 
 def download_recent_prices(
