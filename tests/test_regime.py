@@ -232,6 +232,26 @@ def test_schluss_erst_ab_1600(tmp_path):
     assert nachher.quellen == ("Yahoo IWM bis 2026-12-20", "Yahoo ^VIX bis 2026-12-19")
 
 
+def test_spaetere_dividende_aendert_iwm_trend_nicht():
+    """Rückblick mit heute geladenen Kursen: kein Look-ahead über `adj_close`.
+
+    Yahoo bereinigt `adj_close` multiplikativ (CRSP). Eine Dividende nach `at`
+    multipliziert alle Balken bis `at` mit demselben Faktor. Der kürzt sich aus
+    Schluss / Mittel heraus.
+    """
+    heute = AT.date()
+    werte = [str(100 + i) for i in range(201)]
+    damals = balken(werte, heute)
+    faktor = D("0.9873")  # z. B. Ausschüttung von 1,27 % nach `at`
+    spaeter = [DailyBar(b.day, b.open, b.close, b.adj_close * faktor, b.split) for b in damals]
+    spaeter += [DailyBar(heute + timedelta(days=i), D("400"), D("400"), D("400"), D("0")) for i in (3, 4)]
+
+    vorher = compute_regime(AT, {"IWM": damals, "^VIX": []}.get, None).werte["iwm_trend"]
+    nachher = compute_regime(AT, {"IWM": spaeter, "^VIX": []}.get, None).werte["iwm_trend"]
+    assert vorher is not None
+    assert abs(nachher - vorher) < D("1e-20")
+
+
 def test_vix_schluss_erst_ab_1615(tmp_path):
     heute = AT.date()
     reihen = {"IWM": balken(["100"], heute), "^VIX": balken(["15", "40"], heute)}
