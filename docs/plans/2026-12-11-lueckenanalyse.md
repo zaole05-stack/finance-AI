@@ -22,7 +22,7 @@ sind überholt. Der heutige Stand je Befund, geprüft gegen `main` (`f049e3c`):
 | E5 | Gemergt: Workflow mit `pytest` bei jedem Pull Request (#52, #62). `ruff` fehlt weiter. |
 | P1 | Seither ist kein PR mit Review gemergt. Gehört zu E12 der Entscheidungsvorlage. |
 | P2 | Entschieden mit E1. |
-| P3 | Broker entschieden (E2, Interactive Brokers). Broker-Schicht (#71) und Pilot (#73) sind gemergt, der Adapter für Interactive Brokers fehlt. |
+| P3 | Broker entschieden (E2, Interactive Brokers). Broker-Schicht (#71), Pilot (#73) und der Adapter für das Paper-Konto (#76, Befunde aus dem Review in #77) sind gemergt. Offen: Am echten Gateway lief der Adapter noch nie, das Paper-Konto fehlt (siehe `docs/BROKER.md`). Stand der Zeile: `main` (`d949472`). |
 
 Was in `docs/BEREICH-A.md` schon als offen steht, wiederholt dieses Papier
 nicht. Es verweist darauf und ergänzt Belege. Jeder Befund nennt, ob er
