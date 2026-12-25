@@ -264,6 +264,29 @@ nötig. Eine Schwelle wird dafür nicht neu gewählt.
 Umgesetzt ist er in `data/fred.py` (`_load`), getestet durch
 `test_tagesreihe_ab_zweitem_folgetag`.
 
+## A.11 Nachtrag vom 2026-12-25: Schluss des VIX
+
+**Fehler in A.2.** Für `^VIX` steht dort „wie `IWM`“, also Schluss von Tag d
+ab d 16:00 ET. Cboe berechnet und veröffentlicht den VIX aber bis 16:15 ET
+(Cboe Volatility Index Methodology, Abschnitt 4 „Calculation and
+Dissemination“). Ein Wert zwischen 16:00 und 16:15 ET ist ein Zwischenstand.
+Gefunden hat das die Code-Prüfung von PR #72.
+
+**Neue Regel.** Der Tagesbalken von `^VIX` für Tag d gilt ab **d 16:15 ET**
+als bekannt. Für `IWM` bleibt es bei d 16:00 ET.
+
+**Was unverändert bleibt:** alle Schwellen, Fenster und Vorrangregeln (A.3,
+A.4), die Regel für veraltete Werte und alle FRED-Reihen. Der VIX ist nur
+Kontext (A.2, Rolle „Stress“) und geht in keine Klassifikation ein.
+
+**Kosten.** Ein Lauf zwischen 16:00 und 16:15 ET zeigt den VIX des Vortags.
+
+**Teil B.** Umgesetzt in `regime/indicators.py` (`SCHLUSSZEIT`, `schluss`).
+Es gilt für die Sichtbarkeit in `compute_regime` ebenso wie für
+`bars_aus_cache`. Getestet durch `test_vix_schluss_erst_ab_1615` und
+`test_bars_aus_cache_vix_erst_ab_1615`. `test_schluss_erst_ab_1600` erwartet
+um 16:00 ET jetzt den VIX des Vortags.
+
 ---
 
 # Teil B – Phase 1: Implementierung

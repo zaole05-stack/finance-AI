@@ -18,9 +18,7 @@ from finance_ai.config import MissingSetting, fred_api_key
 from finance_ai.core.storage import from_db_time, to_db_time
 from finance_ai.data import fred
 from finance_ai.data.fred import MacroStore
-from finance_ai.data.sec_edgar import EASTERN
 from finance_ai.paper_trading.daily_prices import (
-    CLOSE_TIME,
     DailyBar,
     DailyPriceStore,
     fetch_yahoo_daily,
@@ -34,6 +32,7 @@ from finance_ai.regime.indicators import (
     RegimeSnapshot,
     compute_regime,
     format_de,
+    schluss,
 )
 
 PLAN = "2026-12-24-regime-check"
@@ -81,7 +80,7 @@ def bars_aus_cache(store: DailyPriceStore) -> BarLookup:
         geladen = datetime.fromisoformat(row[0])
         return [
             b for b in store.bars(ticker)
-            if geladen >= datetime.combine(b.day, CLOSE_TIME, tzinfo=EASTERN)
+            if geladen >= schluss(ticker, b.day)
         ]
 
     return lookup

@@ -180,6 +180,27 @@ def test_bars_aus_cache_ohne_teilbalken(tmp_path, monkeypatch, abruf, erwartet):
         assert bars_aus_cache(store)("^VIX") == []
 
 
+@pytest.mark.parametrize(
+    ("abruf", "erwartet"),
+    [(time(16, 5), [date(2026, 12, 17)]),
+     (time(16, 15), [date(2026, 12, 17), date(2026, 12, 18)])],
+)
+def test_bars_aus_cache_vix_erst_ab_1615(tmp_path, monkeypatch, abruf, erwartet):
+    """Der VIX steht erst um 16:15 ET fest; ein Abruf davor ist ein Zwischenstand."""
+    zeitpunkt = datetime.combine(date(2026, 12, 18), abruf, tzinfo=ET)
+
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return zeitpunkt.astimezone(tz)
+
+    monkeypatch.setattr(daily_prices, "datetime", Uhr)
+    liste = [balken(date(2026, 12, 17)), balken(date(2026, 12, 18))]
+    with DailyPriceStore(tmp_path / "kurse.sqlite", lambda _: liste) as store:
+        store.ensure("^VIX")
+        assert [b.day for b in bars_aus_cache(store)("^vix")] == erwartet
+
+
 @pytest.fixture
 def ohne_netz(tmp_path, monkeypatch):
     """CLI in einem leeren Ordner, Yahoo und FRED ersetzt."""

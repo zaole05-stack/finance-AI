@@ -11,14 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from types import MappingProxyType
 
 from finance_ai.data.fred import MacroStore, Observation
 from finance_ai.data.sec_edgar import EASTERN
-from finance_ai.paper_trading.daily_prices import CLOSE_TIME, DailyBar
+from finance_ai.paper_trading.daily_prices import CLOSE_TIME, DailyBar, yahoo_symbol
 from finance_ai.regime.basisraten import ZUORDNUNG, Basisrate, lade_basisraten
 
 # Genug für m, m-12 und m-24, auch wenn einzelne Monate fehlen.
@@ -31,6 +31,17 @@ class Regime(StrEnum):
     STRAFFUNG = "straffung"
     NORMAL = "normal"
     UNBEKANNT = "unbekannt"
+
+
+# Ab wann der Tagesbalken von Tag d als Schluss gilt (A.2). ^VIX wird bis
+# 16:15 ET berechnet (Cboe, VIX-Methodik, Abschnitt 4), Nachtrag A.11.
+SCHLUSSZEIT = {"^VIX": time(16, 15)}
+
+
+def schluss(ticker: str, tag: date) -> datetime:
+    """Zeitpunkt, ab dem der Balken von `tag` für `ticker` ein Schlusskurs ist."""
+    zeit = SCHLUSSZEIT.get(yahoo_symbol(ticker), CLOSE_TIME)
+    return datetime.combine(tag, zeit, tzinfo=EASTERN)
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +135,7 @@ def compute_regime(
     def sichtbar(ticker: str) -> list[DailyBar]:
         """Balken, deren Schluss zu `at` vorlag; leer, wenn der jüngste veraltet ist."""
         alle = bars(ticker) if bars else []
-        bekannt = [b for b in alle if datetime.combine(b.day, CLOSE_TIME, tzinfo=EASTERN) <= at]
+        bekannt = [b for b in alle if schluss(ticker, b.day) <= at]
         return bekannt if bekannt and frisch(bekannt[-1].day, rules.max_alter_tag) else []
 
     iwm_trend = vix = None

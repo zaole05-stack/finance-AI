@@ -227,8 +227,18 @@ def test_schluss_erst_ab_1600(tmp_path):
     nachher = compute_regime(datetime.combine(heute, time(16), tzinfo=ET), reihen.get, None)
     assert vorher.werte["iwm_trend"] == 0 and vorher.werte["vix"] == 15
     assert nachher.werte["iwm_trend"] == D("110") / D("100.05") - 1
-    assert nachher.werte["vix"] == 40
-    assert nachher.quellen == ("Yahoo IWM bis 2026-12-20", "Yahoo ^VIX bis 2026-12-20")
+    # ^VIX schließt erst um 16:15 ET (Nachtrag A.11).
+    assert nachher.werte["vix"] == 15
+    assert nachher.quellen == ("Yahoo IWM bis 2026-12-20", "Yahoo ^VIX bis 2026-12-19")
+
+
+def test_vix_schluss_erst_ab_1615(tmp_path):
+    heute = AT.date()
+    reihen = {"IWM": balken(["100"], heute), "^VIX": balken(["15", "40"], heute)}
+    kurz_davor = compute_regime(datetime.combine(heute, time(16, 14), tzinfo=ET), reihen.get, None)
+    danach = compute_regime(datetime.combine(heute, time(16, 15), tzinfo=ET), reihen.get, None)
+    assert kurz_davor.werte["vix"] == 15
+    assert danach.werte["vix"] == 40
 
 
 def test_kontext_braucht_200_frische_tage():
