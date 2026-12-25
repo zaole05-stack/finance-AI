@@ -1,0 +1,13 @@
+{"realtime_start": "1776-07-04", "realtime_end": "9999-12-31", "observations": [
+  {"realtime_start": "1988-11-22", "realtime_end": "9999-12-31", "date": "1988-10-01", "value": "120.2"},
+  {"realtime_start": "1989-11-21", "realtime_end": "9999-12-31", "date": "1989-10-01", "value": "125.6"},
+  {"realtime_start": "1990-11-16", "realtime_end": "9999-12-31", "date": "1990-10-01", "value": "133.5"},
+  {"realtime_start": "2013-09-17", "realtime_end": "9999-12-31", "date": "2013-08-01", "value": "233.877"},
+  {"realtime_start": "2013-10-30", "realtime_end": "9999-12-31", "date": "2013-09-01", "value": "234.149"},
+  {"realtime_start": "2013-11-20", "realtime_end": "9999-12-31", "date": "2013-10-01", "value": "233.546"},
+  {"realtime_start": "2025-09-11", "realtime_end": "9999-12-31", "date": "2025-08-01", "value": "323.976"},
+  {"realtime_start": "2025-10-24", "realtime_end": "9999-12-31", "date": "2025-09-01", "value": "324.800"},
+  {"realtime_start": "2025-12-18", "realtime_end": "9999-12-31", "date": "2025-10-01", "value": "."},
+  {"realtime_start": "2025-12-18", "realtime_end": "9999-12-31", "date": "2025-11-01", "value": "324.122"},
+  {"realtime_start": "2026-01-13", "realtime_end": "9999-12-31", "date": "2025-12-01", "value": "324.054"}
+]}

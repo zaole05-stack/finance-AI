@@ -88,6 +88,103 @@ def test_download_once_also_when_empty(store):
     assert yahoo.calls == ["AAPL", "LEHMQ"]  # jeder Ticker genau einmal
 
 
+def test_ensure_refresh_after(store):
+    prices, yahoo = store
+    prices.ensure("AAPL")
+    prices.ensure("AAPL")
+    prices.ensure("AAPL", refresh_after=timedelta(hours=1))
+    assert yahoo.calls == ["AAPL"]
+
+    yahoo.frames["AAPL"] = frame([
+        ("2020-08-27", 127.0, 125.0, 122.0, 0.0),
+        ("2020-09-02", 130.0, 131.0, 128.0, 0.0),
+    ])
+    assert prices.ensure("AAPL", refresh_after=timedelta(0)) is True
+    assert yahoo.calls == ["AAPL", "AAPL"]
+    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 8, 27), date(2020, 9, 2)]
+
+    # Eine leere Antwort beim Nachladen ersetzt nichts.
+    del yahoo.frames["AAPL"]
+    assert prices.ensure("AAPL", refresh_after=timedelta(0)) is True
+    assert [b.day for b in prices.bars("AAPL")] == [date(2020, 8, 27), date(2020, 9, 2)]
+
+
+def test_ensure_refresh_behaelt_verlauf_bei_gekuerzter_antwort(store):
+    """Beginnt die neue Antwort später als der Speicher, ist sie gekürzt: nichts ersetzen, melden."""
+    prices, yahoo = store
+    prices.ensure("AAPL")
+    vorher = prices.bars("AAPL")
+    yahoo.frames["AAPL"] = frame([("2020-09-02", 130.0, 131.0, 128.0, 0.0)])
+
+    with pytest.raises(dp.TruncatedHistory, match="2020-09-02.*2020-08-27"):
+        prices.ensure("AAPL", refresh_after=timedelta(0))
+
+    assert prices.bars("AAPL") == vorher
+    assert prices.ensure("AAPL") is True  # Abrufzeit und Anzahl unverändert
+
+
+class Uhr:
+    """Stellt `datetime.now` im Modul auf eine feste, verschiebbare Zeit."""
+
+    def __init__(self, monkeypatch, modul, start):
+        self.jetzt = start
+        uhr = self
+
+        class _Datetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return uhr.jetzt.astimezone(tz)
+
+        monkeypatch.setattr(modul, "datetime", _Datetime)
+
+
+@pytest.mark.parametrize("antwort", ["leer", "gekuerzt", "fehler"])
+def test_erfolgloser_refresh_wartet_vor_dem_naechsten_versuch(tmp_path, monkeypatch, antwort):
+    """Nach einer leeren, gekürzten oder fehlgeschlagenen Antwort nicht bei jedem Aufruf neu laden."""
+    uhr = Uhr(monkeypatch, dp, datetime(2026, 12, 18, 18, tzinfo=EASTERN))
+    calls = []
+
+    def fetcher(ticker):
+        calls.append(uhr.jetzt)
+        if len(calls) == 1:
+            return dp.bars_from_frame(SPLIT)
+        if antwort == "fehler":
+            raise RuntimeError("Yahoo nicht erreichbar")
+        if antwort == "gekuerzt":
+            return dp.bars_from_frame(frame([("2020-09-01", 132.8, 134.2, 131.5, 0.0)]))
+        return []
+
+    def versuch(stunden):
+        uhr.jetzt += timedelta(hours=stunden)
+        try:
+            prices.ensure("AAPL", refresh_after=timedelta(hours=12))
+        except (RuntimeError, dp.TruncatedHistory):
+            pass
+
+    with dp.DailyPriceStore(tmp_path / "kurse.sqlite", fetcher) as prices:
+        prices.ensure("AAPL")
+        versuch(13)  # Frist abgelaufen: zweiter Abruf, erfolglos
+        versuch(1)
+        versuch(1)
+        assert len(calls) == 2
+        versuch(1)  # RETRY_AFTER nach dem erfolglosen Versuch
+        assert len(calls) == 3
+        assert dp.RETRY_AFTER == timedelta(hours=3)
+        assert [b.day for b in prices.bars("AAPL")] == [b.day for b in dp.bars_from_frame(SPLIT)]
+
+
+def test_kurze_frist_bleibt_kuerzer_als_retry_after(tmp_path, monkeypatch):
+    uhr = Uhr(monkeypatch, dp, datetime(2026, 12, 18, 18, tzinfo=EASTERN))
+    antworten = [dp.bars_from_frame(SPLIT), [], []]
+    with dp.DailyPriceStore(tmp_path / "kurse.sqlite", lambda _: antworten.pop(0)) as prices:
+        prices.ensure("AAPL")
+        uhr.jetzt += timedelta(hours=2)
+        prices.ensure("AAPL", refresh_after=timedelta(hours=1))
+        uhr.jetzt += timedelta(hours=1)
+        prices.ensure("AAPL", refresh_after=timedelta(hours=1))
+        assert antworten == []
+
+
 def test_source_quotes_open_and_close_in_new_york(store):
     prices, _ = store
     prices.ensure("AAPL")

@@ -1,0 +1,4 @@
+{"realtime_start": "1776-07-04", "realtime_end": "9999-12-31", "observations": [
+  {"realtime_start": "2019-09-06", "realtime_end": "9999-12-31", "date": "2010-12-01", "value": "0.10"},
+  {"realtime_start": "2019-09-06", "realtime_end": "9999-12-31", "date": "2011-01-01", "value": "-0.13"}
+]}

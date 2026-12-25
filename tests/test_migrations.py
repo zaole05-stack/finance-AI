@@ -130,3 +130,37 @@ def test_new_migration_runs_once_on_existing_data(tmp_path, monkeypatch):
     assert conn.execute("SELECT extra FROM signals WHERE id = ?", (signal.id,)).fetchone()[0] is None
     conn.close()
     storage.connect(path, now=NOW).close()  # zweites Öffnen: ALTER läuft nicht erneut
+
+
+def test_migration_13_auf_v12_datenbank(tmp_path, monkeypatch):
+    path = tmp_path / "v12.sqlite"
+    signal = make_signal()
+    monkeypatch.setattr(storage, "MIGRATIONS", storage.MIGRATIONS[:12])
+    conn = storage.connect(path, now=NOW)
+    assert storage.schema_version(conn) == 12
+    assert conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name = 'regime_snapshots'"
+    ).fetchone() is None
+    storage.save_signal(conn, signal)
+    conn.close()
+    monkeypatch.undo()
+
+    conn = storage.connect(path, now=NOW)
+
+    assert storage.schema_version(conn) == len(storage.MIGRATIONS) >= 13
+    assert storage.get_signal(conn, signal.id) == signal
+    assert conn.execute("SELECT COUNT(*) FROM regime_snapshots").fetchone()[0] == 0
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO regime_snapshots (at, regime, gruende, werte, verstaerker_aktiv, "
+            "verstaerker_messbar, basisraten, quellen, plan) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2026-12-20T17:00:00+00:00", "boom", "[]", "{}", 0, 2, "[]", "[]", "x"),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO regime_snapshots (at, regime, gruende, werte, verstaerker_aktiv, "
+            "verstaerker_messbar, basisraten, quellen, plan, historisch) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2026-12-20T17:00:00+00:00", "normal", "[]", "{}", 0, 2, "[]", "[]", "x", 2),
+        )
+    conn.close()

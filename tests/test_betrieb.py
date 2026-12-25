@@ -1,8 +1,15 @@
 """Tests für den Einstiegsbefehl (betrieb.py). Kein Netz: Scan und Kurse sind ausgedacht."""
 
+import ast
+import json
+import os
 import sqlite3
+import subprocess
+import sys
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
+from pathlib import Path
 
 import pytest
 from test_decision import RULES, T0, sig
@@ -25,7 +32,11 @@ from finance_ai.decision import run as run_module
 from finance_ai.decision.agent import DecisionRules, MarketCapUnavailable
 from finance_ai.decision.regelwerk import code_rules
 from finance_ai.experts import insider
+from finance_ai.data.fred import FredError
+from finance_ai.paper_trading.daily_prices import DailyBar
 from finance_ai.paper_trading.market_data import Bar, CachedPriceSource
+from finance_ai.regime import check as regime
+from finance_ai.regime.indicators import Regime, RegimeSnapshot
 
 START = T0 - timedelta(hours=2)
 HOUR = timedelta(hours=1)
@@ -39,20 +50,26 @@ def fetcher(ticker, start, end):
     return bars
 
 
-@pytest.fixture
-def db(tmp_path):
-    conn = storage.connect(tmp_path / "finance_ai.sqlite")
+def fresh(path):
+    conn = storage.connect(path)
     run = create_test_run(
         conn, "insider-91d", "Insider", "a", START, Settings(rules=RULES),
         default_portfolios([insider.EXPERT]), code_rules=code_rules(),
     )
+    return conn, run
+
+
+@pytest.fixture
+def db(tmp_path):
+    conn, run = fresh(tmp_path / "finance_ai.sqlite")
     yield conn, run, tmp_path / "backups"
     conn.close()
 
 
-def once(conn, run, backups, scan, at=T0, fetch=fetcher):
+def once(conn, run, backups, scan, at=T0, fetch=fetcher, regime_check=None):
     prices = CachedPriceSource(conn, fetch, clock=lambda: at, adjust=True)
-    return betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at)
+    return betrieb.run_once(conn, run, scan, prices, lambda _: None, backups, clock=lambda: at,
+                            regime_check=regime_check)
 
 
 def test_run_scans_downloads_decides_and_logs(db):
@@ -546,3 +563,225 @@ def test_run_says_in_december_what_to_load_before_new_year(db):
     assert "2026-10-01 bis 2026-11-24" in note
     mark_quarter_loaded(conn, "2026q4", trades=1, at=START)
     assert betrieb.next_year_gaps(conn, run, T0.replace(day=26)) is None
+
+
+# --- Regime-Check (beobachtender Schritt) ----------------------------------------
+
+
+def festes_regime(conn, at):
+    snapshot = RegimeSnapshot(
+        at=at, regime=Regime.REZESSIONSRISIKO, gruende=("Test",), werte={},
+        verstaerker_aktiv=1, verstaerker_messbar=2, basisraten=(), quellen=(),
+    )
+    regime.save_snapshot(conn, snapshot)
+    return snapshot
+
+
+def kaputtes_regime(conn, at):
+    raise RuntimeError("FRED down")
+
+
+def snapshot_count(conn):
+    return conn.execute("SELECT COUNT(*) FROM regime_snapshots").fetchone()[0]
+
+
+def ohne_id(conn):
+    """Orderliste ohne die zufällige Kennung."""
+    return [replace(o, id="") for o in storage.list_orders(conn)]
+
+
+@pytest.mark.parametrize("check", [festes_regime, kaputtes_regime])
+def test_orders_gleich_mit_und_ohne_check(db, tmp_path, check):
+    conn, run, backups = db
+    other, other_run = fresh(tmp_path / "ohne.sqlite")
+    scan = lambda since, now: [sig("AAA"), sig("BBB", n=1)]
+
+    mit = once(conn, run, backups, scan, regime_check=check)
+    ohne = once(other, other_run, tmp_path / "backups-ohne", scan)
+
+    assert ohne_id(conn) == ohne_id(other) != []
+    assert (mit.new_signals, mit.orders, mit.scan_until) == (
+        ohne.new_signals, ohne.orders, ohne.scan_until)
+    other.close()
+
+
+def test_regime_fehler_blockiert_nicht(db):
+    conn, run, backups = db
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], regime_check=kaputtes_regime)
+
+    assert result.error == "Regime: FRED down"
+    assert result.orders >= 1 and result.scan_until == T0
+    assert betrieb.list_operation_runs(conn, run.id) == [result]
+
+
+def test_snapshot_gespeichert_nach_der_entscheidung(db):
+    conn, run, backups = db
+    orders_beim_check = []
+
+    def check(conn, at):
+        orders_beim_check.append(len(storage.list_orders(conn)))
+        return festes_regime(conn, at)
+
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], regime_check=check)
+
+    assert result.ok and snapshot_count(conn) == 1
+    assert orders_beim_check == [result.orders] != [0]
+    assert regime.list_snapshots(conn)[0].at == T0
+
+
+def test_regime_laeuft_auch_ohne_kurse(db):
+    conn, run, backups = db
+
+    def offline(ticker, start, end):
+        raise ConnectionError("Yahoo nicht erreichbar")
+
+    result = once(conn, run, backups, lambda s, n: [], fetch=offline, regime_check=festes_regime)
+
+    assert "Keine Entscheidung" in result.error and snapshot_count(conn) == 1
+
+
+def test_kein_regime_check_nach_dem_ende(db):
+    conn, run, backups = db
+    ended = end_test_run(conn, run.id, T0)
+
+    result = once(conn, ended, backups, lambda s, n: [], at=T0 + HOUR, regime_check=kaputtes_regime)
+
+    assert result.ok
+
+
+def test_fingerabdruck_unveraendert():
+    assert "regime" not in json.dumps(code_rules(), default=str).lower()
+
+
+def test_entscheidung_und_auswertung_importieren_regime_nicht():
+    paket = Path(betrieb.__file__).parent
+    treffer = []
+    for ordner in ("decision", "evaluation", "core"):
+        module = sorted((paket / ordner).rglob("*.py"))
+        assert module, ordner
+        for modul in module:
+            for knoten in ast.walk(ast.parse(modul.read_text(encoding="utf-8"))):
+                if isinstance(knoten, ast.Import):
+                    namen = [a.name for a in knoten.names]
+                elif isinstance(knoten, ast.ImportFrom):
+                    namen = [f"{knoten.module}.{a.name}" for a in knoten.names]
+                else:
+                    continue
+                treffer += [
+                    f"{modul.name}: {n}" for n in namen
+                    if f"{n}.".startswith(("finance_ai.regime.", "regime."))
+                ]
+    assert treffer == []
+
+
+def test_fingerabdruck_gleich_nach_import_von_regime():
+    """In einem frischen Prozess, denn hier ist `regime.check` längst importiert."""
+    code = (
+        "import sys\n"
+        "from finance_ai.decision.regelwerk import code_rules, fingerprint\n"
+        "assert not any(m.startswith('finance_ai.regime') for m in sys.modules)\n"
+        "vorher = fingerprint(code_rules())\n"
+        "import finance_ai.regime.check\n"
+        "assert fingerprint(code_rules()) == vorher\n"
+    )
+    quelle = str(Path(betrieb.__file__).parents[1])
+    lauf = subprocess.run(
+        [sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": quelle},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert lauf.returncode == 0, lauf.stderr
+
+
+def tagesbalken(ticker):
+    return [DailyBar((T0 - timedelta(days=2)).date(), D("1"), D("1"), D("1"), D("0"))]
+
+
+def alfred(serie):
+    return json.dumps({"observations": [
+        {"date": "2026-11-01", "realtime_start": "2026-11-05",
+         "realtime_end": "9999-12-31", "value": "1.0"}]})
+
+
+@pytest.fixture
+def ohne_schluessel(monkeypatch):
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+
+
+def test_check_im_lauf_ohne_schluessel_ist_kein_fehler(db, tmp_path, ohne_schluessel):
+    conn, run, backups = db
+    abrufe = []
+
+    def yahoo(ticker):
+        abrufe.append(ticker)
+        return tagesbalken(ticker)
+
+    check = regime.check_im_lauf(tmp_path / "data", yahoo, abrufe.append)
+    result = once(conn, run, backups, lambda s, n: [], regime_check=check)
+
+    assert result.ok and abrufe == ["IWM", "^VIX"]
+    (snapshot,) = regime.list_snapshots(conn)
+    assert snapshot.regime is Regime.UNBEKANNT and snapshot.werte["vix"] == 1
+    assert (tmp_path / "data" / "regime_prices.sqlite").exists()
+    assert not (tmp_path / "data" / "macro.sqlite").exists()
+
+
+def test_check_im_lauf_laedt_makrodaten(db, tmp_path, monkeypatch):
+    conn, run, backups = db
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+    abrufe = []
+
+    def fred(serie):
+        abrufe.append(serie)
+        return alfred(serie)
+
+    check = regime.check_im_lauf(tmp_path / "data", tagesbalken, fred)
+    result = once(conn, run, backups, lambda s, n: [], regime_check=check)
+
+    assert result.ok
+    assert sorted(abrufe) == ["BAA10Y", "CPIAUCNS", "SAHMREALTIME", "T10Y3M", "UNRATE"]
+    assert regime.list_snapshots(conn)[0].werte["sahm"] == D("1.0")
+    assert (tmp_path / "data" / "macro.sqlite").exists()
+
+
+def test_check_im_lauf_meldet_abruffehler_und_speichert_trotzdem(db, tmp_path, monkeypatch):
+    conn, run, backups = db
+    monkeypatch.setenv("FRED_API_KEY", "testwert")
+
+    def yahoo(ticker):
+        raise OSError("keine Verbindung")
+
+    def fred(serie):
+        raise FredError(f"FRED {serie}: HTTP 500")
+
+    check = regime.check_im_lauf(tmp_path / "data", yahoo, fred)
+    result = once(conn, run, backups, lambda s, n: [sig("AAA")], regime_check=check)
+
+    assert result.error.startswith("Regime: ") and result.orders >= 1
+    assert "Kurse IWM: keine Verbindung" in result.error
+    assert "FRED T10Y3M: HTTP 500" in result.error
+    assert "testwert" not in result.error
+    assert regime.list_snapshots(conn)[0].regime is Regime.UNBEKANNT
+
+
+def test_cli_lauf_baut_den_check_neben_der_datenbank(tmp_path, monkeypatch, ohne_schluessel):
+    db = tmp_path / "data" / "finance_ai.sqlite"
+    base = ["--db", str(db), "--backup-dir", str(tmp_path / "b")]
+    betrieb.main([*base, "testlauf-anlegen", "--id", "t1", "--name", "Test", "--owner", "a"],
+                 clock=lambda: START)
+    monkeypatch.setenv("SEC_USER_AGENT", "Test test@example.com")
+    monkeypatch.delenv("FINANCE_AI_HEARTBEAT_URL", raising=False)
+    monkeypatch.setattr(regime, "fetch_yahoo_daily", tagesbalken)
+
+    def lauf(conn, *args, regime_check):
+        regime_check(conn, T0)
+        return betrieb.OperationRun("t1", T0, T0, START, T0, 0, 0, (), None, None)
+
+    monkeypatch.setattr(betrieb, "run_once", lauf)
+
+    assert betrieb.main([*base, "lauf", "--testlauf", "t1"]) == 0
+
+    conn = storage.connect(db)
+    assert snapshot_count(conn) == 1
+    conn.close()
+    assert (tmp_path / "data" / "regime_prices.sqlite").exists()

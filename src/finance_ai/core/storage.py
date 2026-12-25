@@ -393,11 +393,33 @@ CREATE TABLE meldungen (
 );
 """
 
+# Einordnung der Marktlage je Berechnung (regime/check.py). Rein beobachtend,
+# keine Order hängt daran. `werte` hält Decimal als Text, `basisraten` nur die
+# Klassennamen der Fixture, `plan` die Präregistrierung, nach der gerechnet wurde.
+# `historisch` = 1: Rückblick von Hand (`check --at`), keine Beobachtung des Laufs.
+_REGIME_SNAPSHOTS_V13 = """
+CREATE TABLE regime_snapshots (
+    id                  INTEGER PRIMARY KEY,
+    at                  TEXT NOT NULL,
+    regime              TEXT NOT NULL CHECK (regime IN
+                        ('rezessionsrisiko', 'inflation', 'straffung', 'normal', 'unbekannt')),
+    gruende             TEXT NOT NULL,
+    werte               TEXT NOT NULL,
+    verstaerker_aktiv   INTEGER NOT NULL,
+    verstaerker_messbar INTEGER NOT NULL,
+    basisraten          TEXT NOT NULL,
+    quellen             TEXT NOT NULL,
+    plan                TEXT NOT NULL,
+    historisch          INTEGER NOT NULL DEFAULT 0 CHECK (historisch IN (0, 1))
+);
+CREATE INDEX regime_snapshots_at ON regime_snapshots (historisch, at);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1, _TEST_RUNS_V2, _TAGS_V3, _INSIDER_TRADES_V4, _CODE_RULES_V5,
     _OPERATION_RUNS_V6, _BUG_FIXES_V7, _INSIDER_HISTORY_QUARTERS_V8,
     _INSIDER_HISTORY_DAYS_V9, _PRICE_ADJUSTMENTS_V10,
-    _BROKER_ORDERS_V11, _PILOT_V12,
+    _BROKER_ORDERS_V11, _PILOT_V12, _REGIME_SNAPSHOTS_V13,
 )
 
 
