@@ -144,7 +144,7 @@ def test_cli_run_classifies_with_the_history_of_its_database(db, tmp_path, monke
         seen["classify"] = classify
         return lambda since, now: []
 
-    def fake_run_once(conn, run, scan, prices, market_cap, backup_dir, regime_check):
+    def fake_run_once(conn, run, scan, prices, market_cap, backup_dir):
         seen["tag"] = seen["classify"](ALDX_OWNER, ALDX_ISSUER, T0)
         return betrieb.OperationRun(
             test_run=run.id, started_at=T0, finished_at=T0, scan_since=START, scan_until=T0,

@@ -70,17 +70,19 @@ Register-ScheduledTask -TaskName "finance-ai Testlauf" -Action $action -Trigger 
 3. Stundenkurse der letzten 7 Tage für offene Signale, Bestände, den ETF,
    Orders der letzten 7 Tage und ältere, die noch auf ihren Ausführungskurs warten.
 4. Entscheidung mit den eingefrorenen Regeln, zum Zeitpunkt „jetzt“.
-5. Regime-Check: ordnet die Marktlage ein und speichert sie. Er beobachtet nur
-   und wirkt auf keine Order. Die Zwischenspeicher `regime_prices.sqlite` und
+5. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
+6. Der Schritt des Piloten, falls der Testlauf ein Konto hat ([PILOT.md](PILOT.md)).
+7. Regime-Check: ordnet die Marktlage ein und speichert sie. Er beobachtet nur
+   und wirkt auf keine Order. Er kommt zuletzt, damit seine Abrufe das Senden
+   der Orders nicht verzögern. Die Zwischenspeicher `regime_prices.sqlite` und
    `macro.sqlite` liegen neben der Datenbank. Ohne `FRED_API_KEY` in `.env`
-   rechnet er ohne Makrodaten. Scheitert ein Abruf, steht „Regime: …“ im
-   Protokoll, die anderen Schritte bleiben unberührt.
-6. Eine Zeile im Protokoll, auch bei Fehlern. Exit-Code 1 bei Fehler.
-7. Ein Lebenszeichen an den Wächter, falls eingerichtet.
+   rechnet er ohne Makrodaten. Scheitert ein Abruf, kommt „Regime: …“ in die
+   Zeile des Laufs, die anderen Schritte bleiben unberührt.
+8. Ein Lebenszeichen an den Wächter, falls eingerichtet.
 
 Zum Regime-Check: Fällt Yahoo oder FRED dabei aus, steht im Protokoll
 „FEHLER Regime: …“ und der Lauf endet mit Exit-Code 1, obwohl die Orders nicht
-betroffen sind: Die Entscheidung ist zu dem Zeitpunkt schon gefallen. Ohne
+betroffen sind: Entscheidung und Pilot sind zu dem Zeitpunkt schon gelaufen. Ohne
 `FRED_API_KEY` läuft der Check ohne Makrowerte, das ist kein Fehler.
 
 Scheitert der Kursabruf, wird nicht entschieden. Sonst würden Signale wegen
