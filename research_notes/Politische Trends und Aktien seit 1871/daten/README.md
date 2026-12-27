@@ -20,6 +20,11 @@ Wer nachrechnen will, legt sie in einen Ordner `D` und startet
 | `usrec.csv` | FRED, Reihe [USREC](https://fred.stlouisfed.org/series/USREC), CSV-Download |
 | `gspc.json` | Yahoo-Chart-API für `^GSPC`, Tageswerte, für den laufenden Monat |
 
+Die Skripte bilden nur den Stand vom Dezember 2026 nach: `ie_data.xls` bis einschließlich
+Dezember 2026, `cpi.csv` mit dem Novemberwert 2026, `gspc.json` mit den Tageskursen vom
+1. bis 23. Dezember 2026. Die Korrekturen der letzten Monate sind fest auf diese Monate
+geschrieben. Mit neueren Dateien bricht `bears.py` ab, statt echte Werte zu überschreiben.
+
 `skripte/bears.py` schreibt daraus `shiller_extended_monthly.csv`, die verlängerte
 Monatsreihe. Mit ihr arbeiten `skripte/base.py` und die Gegenrechnungen in
 `skripte/abgleich/`. Wie die Monatsreihe verlängert wird, steht in

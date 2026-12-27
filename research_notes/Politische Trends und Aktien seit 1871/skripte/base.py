@@ -55,6 +55,7 @@ def reg2(i,i0):
     if i<0: return '1 <0'
     if i<0.03: return '2 0-3'
     if i<0.05: return '3 3-5'
+    if pd.isna(i0): return np.nan  # 1872: kein Vorjahreswert, Richtung unbekannt
     return '4 >=5 rising' if i>i0 else '5 >=5 falling'
 X['infl0']=e.infl.shift(12).reindex(X.index)
 X['reg']=[reg2(a,b) for a,b in zip(X.infl,X.infl0)]

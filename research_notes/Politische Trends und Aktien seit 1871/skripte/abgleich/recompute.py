@@ -37,6 +37,7 @@ def lab(i,p):
     if i<0: return '<0'
     if i<.03: return '0-3'
     if i<.05: return '3-5'
+    if np.isnan(p): return None  # 1872: kein Vorjahreswert
     return '>=5 rising' if i>p else '>=5 falling'
 R=pd.DataFrame({'reg':[lab(a,b) for a,b in zip(infl,prev)],'f1':f1,'f10':f10},index=e.index)
 for lo in ['1872','1914']:

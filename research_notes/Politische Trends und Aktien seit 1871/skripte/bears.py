@@ -8,12 +8,18 @@ df = pd.DataFrame({'d':raw[0].astype(float),'P':raw[1].astype(float),'D':pd.to_n
 df['y']=df.d.astype(int); df['m']=((df.d-df.y)*100).round().astype(int)
 df['date']=pd.to_datetime(dict(year=df.y,month=df.m,day=1)); df=df.set_index('date')
 print('Shiller range', df.index[0].date(), df.index[-1].date(), 'rows', len(df))
+# Die Korrekturen unten sind fest auf den Stand vom Dezember 2026 geschrieben (CPI Nov/Dez, Kurs Dez,
+# Neuaufbau ab Sep 2026). Mit einer neueren Shiller-Datei wuerden sie echte Werte ueberschreiben.
+if df.index[-1] != pd.Timestamp('2026-12-01'):
+    sys.exit(f'ie_data endet {df.index[-1].date()}, erwartet 2026-12-01: Skript gilt nur fuer den Stand Dez 2026')
 # --- extension / correction of last months ---
 fr = pd.read_csv(D+'/cpi.csv', parse_dates=[0], index_col=0).iloc[:,0]
 y = json.load(open(D+'/gspc.json'))['chart']['result'][0]
 ys = pd.Series(y['indicators']['quote'][0]['close'], index=[dt.datetime.utcfromtimestamp(t).date() for t in y['timestamp']]).dropna()
 ys.index=pd.to_datetime(ys.index)
 mavg = ys.groupby(ys.index.to_period('M')).mean()
+if pd.Period('2026-12') not in mavg.index or pd.Timestamp('2026-11-01') not in fr.index:
+    sys.exit('gspc.json braucht Tageskurse aus Dez 2026 und cpi.csv den Nov-2026-Wert')
 print('Yahoo monthly avg Oct/Nov/Dec26:', mavg.loc['2026-10':].round(2).to_dict(), 'Dec n days', (ys.index.to_period('M')==pd.Period('2026-12')).sum())
 print('Shiller P Oct/Nov/Dec26', df.P.loc['2026-10':].round(2).tolist(), 'CPI', df.CPI.loc['2026-09':].tolist(), 'FRED CPIAUCNS', fr.loc['2026-09':].tolist())
 ext = df.copy()
