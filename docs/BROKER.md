@@ -126,6 +126,47 @@ liest nur Kontowert und Bestand.
   sein (`pending_cancel`).
 - **Andere Wertpapiere** im Konto meldet er als `FREMD:…`.
 
+## Daytrader auf dem Paper-Konto
+
+`python -m finance_ai.daytrader lauf --modus paper` schickt die Orders des Daytraders über
+das Journal (Konto `daytrader-paper`) an Alpaca. Ohne `--modus paper` läuft nur das
+Schattenbuch, auch im Tagesskript `scripts/daytrader-day.ps1`. Im Schattenmodus verkauft das
+Programm nichts: Wer mit offenen Positionen zurückwechselt, verkauft sie vorher mit
+`notverkauf`.
+
+Jede Sekunde klärt der Lauf offene Orders, gleicht den Bestand ab und verkauft, was fällig ist:
+
+- 30 Minuten nach dem Kauf, ab 10 Minuten vor Börsenschluss alles.
+- Ein Bestand vom Vortag geht 5 Minuten nach der Eröffnung hinaus und steht als Störung
+  „Bestand über Nacht“ im `status`.
+- Ein gescheiterter Verkauf geht nach einer Minute mit neuer ID neu hinaus, beim Räumen nach
+  5 Sekunden. Ein Verkauf, der 60 Sekunden offen ist, wird storniert. Erst wenn das Storno
+  bestätigt ist, geht der Rest neu hinaus.
+- Ist Alpaca nicht erreichbar, fällt der Schritt aus und der Tag gilt als gestört.
+
+| Sperre | Auslöser | Wirkung |
+|---|---|---|
+| `abschaltung` | 500 USD Verlust seit der letzten Freigabe | keine Käufe |
+| `halt`: „Bestand weicht ab: ABC“ | Bestand bei Alpaca passt nicht zum Journal | keine Käufe |
+| `halt`: „Notverkauf prüfen: ABC“ | Ausgang eines Verkaufs ist unbekannt | keine Käufe, kein automatischer Verkauf von ABC, auch nicht beim Räumen |
+
+Alle anderen Verkäufe laufen trotz Sperre weiter. Der Tagesverlust (100 USD) ist keine Sperre,
+er stoppt Käufe nur bis zum nächsten Tag.
+
+Von Hand (ohne `--bestaetigen` sagen beide Befehle nur, was sie täten):
+
+- `notverkauf --ticker ABC --bestaetigen` storniert die offenen Orders in ABC und verkauft den
+  ganzen Bestand laut Alpaca, auch bei gesetzter Sperre. Ist der Ausgang einer Order unbekannt,
+  sendet der Befehl nichts, sonst ginge der Verkauf womöglich doppelt hinaus. Kennt Alpaca die
+  Order nicht, gilt sie nach 30 Minuten als verloren, dann geht es.
+- `freigeben --bestaetigen` hebt alle Sperren auf. Der Verlust bis zur Abschaltung zählt ab
+  dann neu, auch wenn nur ein Halt gesetzt war. Vorher die Ursache klären: Besteht sie weiter,
+  steht die Sperre nach einer Sekunde wieder.
+
+Bestand, den der Daytrader nicht selbst gekauft hat, besser im Dashboard von Alpaca verkaufen.
+Verkauft ihn `notverkauf`, steht der Verkauf im Journal ohne Kauf, und der Abgleich hält danach
+dauerhaft an. Umgekehrt gilt für eigene Käufe: nur mit `notverkauf` verkaufen, nie im Dashboard.
+
 ## Noch offen
 
 Auf dem Paper-Konto zu messen:

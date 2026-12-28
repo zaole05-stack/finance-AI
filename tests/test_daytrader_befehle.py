@@ -3,14 +3,18 @@
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal as D
 
 import pytest
 from daytrader_welt import T0, balken, sichtung
 
+from finance_ai.broker.alpaca import Kurs
+from finance_ai.broker.fake import FakeBroker
 from finance_ai.daytrader import __main__ as befehle
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.__main__ import main
 from finance_ai.daytrader.bewertung import bewerten
+from finance_ai.daytrader.paper import PaperHandel, papertrades
 from finance_ai.daytrader.urteil import periode, periode_starten
 from finance_ai.latency import sightings
 
@@ -119,9 +123,133 @@ def test_lauf_entscheidet_im_schattenmodus(tmp_path):
         assert buch.tage(conn)[0].modus == "schatten"
 
 
-def test_paper_modus_gibt_es_noch_nicht(tmp_path):
+def paperwelt(db):
+    """Ein ausgeführter Kauf über 25 Stück ABC in der Datenbank `db`."""
+    broker = FakeBroker(D("5000"), {"ABC": D("20")})
+    broker.letzter_kurs = lambda ticker: Kurs(broker.prices[ticker], T0)
+    with closing(buch.connect(db)) as conn:
+        buch.tag_merken(conn, T0.date(), "paper")
+        handel = PaperHandel(conn, broker, broker)
+        handel.kaufen(sichtung(), T0)
+        handel.schritt(T0)
+    return broker
+
+
+def test_paper_lauf_kauft_ueber_den_broker(tmp_path, monkeypatch):
+    broker = FakeBroker(D("5000"), {"ABC": D("20")})
+    broker.letzter_kurs = lambda ticker: Kurs(broker.prices[ticker], T0)
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    with closing(sightings.connect(tmp_path / "l.sqlite")) as conn:
+        sightings.save_sighting(conn, sichtung())
+    sekunden = iter(range(3))
+    main(lauf_argumente(tmp_path, "--probe", "--modus", "paper", bis="10:00:02"),
+         clock=lambda: T0 + timedelta(seconds=next(sekunden, 3)))
+    assert broker.positions() == {"ABC": D("25")}
+    with closing(buch.connect(tmp_path / "d.sqlite")) as conn:
+        assert buch.tage(conn)[0].modus == "paper"
+        assert papertrades(conn)[0].stueck == D("25")
+
+
+def test_schattenlauf_baut_keinen_broker(tmp_path, monkeypatch):
+    monkeypatch.setattr(befehle, "_broker", lambda: pytest.fail("Broker gebaut"))
+    main(lauf_argumente(tmp_path), clock=lambda: T0 + timedelta(minutes=1))
+
+
+@pytest.mark.parametrize("fehlt", ["ALPACA_API_KEY", "ALPACA_SECRET_KEY"])
+def test_paper_lauf_ohne_schluessel_nennt_nur_die_variable(tmp_path, capsys, monkeypatch, fehlt):
+    for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
+        monkeypatch.setenv(name, "" if name == fehlt else "testwert")
+    monkeypatch.setattr(befehle, "AlpacaBroker", lambda *_: pytest.fail("Broker gebaut"))
     assert abbruch(lauf_argumente(tmp_path, "--modus", "paper")) == 2
+    text = capsys.readouterr().err
+    assert fehlt in text and "testwert" not in text
     assert not (tmp_path / "d.sqlite").exists()
+
+
+def test_notverkauf_ohne_bestaetigung_aendert_nichts(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    monkeypatch.setattr(befehle, "_broker", lambda: pytest.fail("Broker gebaut"))
+    assert abbruch(["notverkauf", "--ticker", "ABC", "--db", str(db)]) == 2
+    assert "--bestaetigen" in capsys.readouterr().err
+    assert broker.positions() == {"ABC": D("25")} and len(broker.received) == 1
+
+
+def test_notverkauf_mit_bestaetigung_verkauft(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    main(["notverkauf", "--ticker", "abc", "--bestaetigen", "--db", str(db)],
+         clock=lambda: T0 + timedelta(minutes=5))
+    assert broker.positions() == {}
+    assert "ABC: 25 von 25 Stück verkauft" in capsys.readouterr().out
+
+
+def test_notverkauf_meldet_brokerfehler_ohne_traceback(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    broker.refuse_next("keine Verbindung")
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    assert abbruch(["notverkauf", "--ticker", "ABC", "--bestaetigen", "--db", str(db)],
+                   T0 + timedelta(minutes=5)) == 2
+    assert "keine Verbindung" in capsys.readouterr().err
+
+
+def test_freigeben_ohne_bestaetigung_aendert_nichts(tmp_path, capsys):
+    db = tmp_path / "d.sqlite"
+    with closing(buch.connect(db)) as conn:
+        buch.sperren(conn, "halt", "Testsperre", T0)
+    assert abbruch(["freigeben", "--db", str(db)]) == 2
+    text = capsys.readouterr().err
+    assert "Testsperre" in text and "--bestaetigen" in text
+    with closing(buch.connect(db)) as conn:
+        assert buch.sperre(conn, "halt") == "Testsperre" and buch.freigegeben_seit(conn) is None
+
+
+def test_freigeben_mit_bestaetigung_hebt_die_sperren_auf(tmp_path):
+    db = tmp_path / "d.sqlite"
+    with closing(buch.connect(db)) as conn:
+        buch.sperren(conn, "halt", "Testsperre", T0)
+        buch.sperren(conn, "abschaltung", "Verlustgrenze erreicht", T0)
+    main(["freigeben", "--bestaetigen", "--db", str(db)], clock=lambda: T0)
+    with closing(buch.connect(db)) as conn:
+        assert buch.sperre(conn, "halt") is None and buch.sperre(conn, "abschaltung") is None
+        assert buch.freigegeben_seit(conn) == T0
+
+
+def test_freigeben_ohne_sperre_setzt_den_verlust_nicht_zurueck(tmp_path, capsys):
+    db = tmp_path / "d.sqlite"
+    buch.connect(db).close()
+    assert abbruch(["freigeben", "--db", str(db)]) == 2
+    main(["freigeben", "--bestaetigen", "--db", str(db)], clock=lambda: T0)
+    assert "Keine Sperre" in capsys.readouterr().out
+    with closing(buch.connect(db)) as conn:
+        assert buch.freigegeben_seit(conn) is None
+
+
+def test_status_im_paper_modus_zeigt_orders_aber_keine_betraege(tmp_path, capsys):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    broker.prices["ABC"] = D("3")  # Erlös 75, Verlust 425
+    with closing(buch.connect(db)) as conn:
+        handel = PaperHandel(conn, broker, broker)
+        handel.schritt(T0 + timedelta(minutes=30))
+        handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+        for nummer in ("2", "3"):
+            handel.kaufen(sichtung(accession=nummer), T0 + timedelta(minutes=31))
+        buch.sperren(conn, "halt", "Testsperre", T0)
+    main(["status", "--db", str(db)], clock=lambda: T0)
+    text = capsys.readouterr().out
+    assert "Käufe: 1" in text and "Verkäufe: 1" in text and "Offene Positionen: 0" in text
+    assert "tagesverlust: 2" in text and "halt: Testsperre" in text
+    assert "75" not in text and "425" not in text
+
+
+def test_status_ohne_paper_zeigt_keine_orders(tmp_path, capsys):
+    db = tmp_path / "d.sqlite"
+    buch.connect(db).close()
+    main(["status", "--db", str(db)], clock=lambda: T0)
+    assert "Paper-Orders" not in capsys.readouterr().out
 
 
 def test_probelauf_braucht_beide_pfade(tmp_path):
@@ -214,7 +342,7 @@ def test_status_zaehlt_nur_handelstage(tmp_path, capsys):
     assert "Gelaufene Tage: 1\n" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("befehl", ["status", "urteil"])
+@pytest.mark.parametrize("befehl", ["status", "urteil", "freigeben"])
 def test_lesebefehle_legen_keine_datenbank_an(tmp_path, capsys, befehl):
     db = tmp_path / "ordner" / "fehlt.sqlite"
     assert abbruch([befehl, "--db", str(db)]) == 2

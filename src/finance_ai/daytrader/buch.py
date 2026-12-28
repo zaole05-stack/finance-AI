@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS minute_bars (
 """
 
 
+_TRENNER = "; "  # zwischen mehreren Gründen einer Sperre
+
+
 @dataclass(frozen=True, slots=True)
 class Schattentrade:
     accession: str
@@ -220,6 +223,24 @@ def sperre(conn: sqlite3.Connection, art: str) -> str | None:
     """Grund der Sperre `art`, None ohne Sperre."""
     row = conn.execute("SELECT grund FROM dt_sperren WHERE art = ?", (art,)).fetchone()
     return row["grund"] if row else None
+
+
+def sperrgrund_ergaenzen(conn: sqlite3.Connection, art: str, grund: str, now: datetime) -> None:
+    """Wie `sperren`, hängt einen neuen Grund aber an eine bestehende Sperre an."""
+    gruende = sperrgruende(conn, art)
+    if not gruende:
+        sperren(conn, art, grund, now)
+    elif grund not in gruende:
+        with conn:
+            conn.execute(
+                "UPDATE dt_sperren SET grund = grund || ? WHERE art = ?", (_TRENNER + grund, art)
+            )
+
+
+def sperrgruende(conn: sqlite3.Connection, art: str) -> list[str]:
+    """Die einzelnen Gründe der Sperre `art`, leer ohne Sperre."""
+    grund = sperre(conn, art)
+    return [] if grund is None else grund.split(_TRENNER)
 
 
 def freigeben(conn: sqlite3.Connection, now: datetime) -> None:

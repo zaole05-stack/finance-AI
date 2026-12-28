@@ -1,5 +1,6 @@
-"""Paper-Käufe und Verlustgrenzen gegen `FakeBroker`."""
+"""Paper-Käufe, Paper-Verkäufe und Verlustgrenzen gegen `FakeBroker`."""
 
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 
@@ -9,6 +10,7 @@ from daytrader_welt import T0, sichtung
 from finance_ai.broker.alpaca import Kurs
 from finance_ai.broker.api import BrokerError, OrderStatus
 from finance_ai.broker.fake import FakeBroker
+from finance_ai.core.models import Side
 from finance_ai.core.storage import to_db_time
 from finance_ai.daytrader import buch, regeln
 from finance_ai.daytrader.paper import PaperHandel, papertrades, stueckzahl, verlust
@@ -197,14 +199,15 @@ def test_ausgefuehrte_kaeufe_zaehlen_mit_den_wirklichen_kosten():
     assert handel.kaufen(weitere(11), morgen) == "budget_erschoepft"
 
 
-def verlusttrade(conn, nummer, tag_zeit, kosten, erloes):
+def verlusttrade(conn, nummer, tag_zeit, kosten, erloes, verkauft=None):
     """Legt einen abgeschlossenen Papertrade direkt in dt_paper an."""
     zeit = to_db_time(tag_zeit)
     with conn:
         conn.execute(
             "INSERT INTO dt_paper (accession, ticker, tag, stueck, kosten, gekauft_at, erloes,"
             " verkauft_at) VALUES (?, 'ABC', ?, '25', ?, ?, ?, ?)",
-            (f"V-{nummer}", regeln.tag(tag_zeit).isoformat(), kosten, zeit, erloes, zeit),
+            (f"V-{nummer}", regeln.tag(tag_zeit).isoformat(), kosten, zeit, erloes,
+             to_db_time(verkauft or tag_zeit)),
         )
 
 
@@ -263,3 +266,461 @@ def test_preis_alter_und_dauer_werden_gespeichert():
     trade = papertrades(conn, date(2027, 1, 6))[0]
     assert trade.preis_alter_s == 600.0 and trade.preis_dauer_s >= 0
     assert papertrades(conn, date(2027, 1, 7)) == []
+
+
+def test_verlust_ueber_nacht_zaehlt_am_verkaufstag():
+    conn, _, handel = welt()
+    morgen = T0 + timedelta(days=1)
+    verlusttrade(conn, 1, T0, "500", "400", verkauft=morgen)
+    assert verlust(conn, tag=date(2027, 1, 6)) == D("0")
+    assert verlust(conn, tag=date(2027, 1, 7)) == D("100")
+    assert handel.kaufen(sichtung(), morgen + timedelta(minutes=1)) == "tagesverlust"
+
+
+def test_halt_verdeckt_die_abschaltung_nicht():
+    conn, _, handel = welt()
+    buch.sperren(conn, "halt", "Prüfen", T0)
+    verlusttrade(conn, 1, T0, "500", "0")
+    assert handel.kaufen(sichtung(), T0 + timedelta(minutes=1)) == "abgeschaltet"
+    assert buch.sperre(conn, "abschaltung") is not None
+
+
+def zaehle_stornos(monkeypatch, broker, ersatz=None):
+    """Zählt die Aufrufe von `cancel_order`, auf Wunsch mit anderer Antwort."""
+    stornos, echt = [], broker.cancel_order
+
+    def cancel_order(client_order_id):
+        stornos.append(client_order_id)
+        return (ersatz or echt)(client_order_id)
+
+    monkeypatch.setattr(broker, "cancel_order", cancel_order)
+    return stornos
+
+
+def test_ungeklaerter_kauf_wird_hoechstens_alle_5_sekunden_storniert(monkeypatch):
+    conn, broker, handel = welt()
+    broker.drop_next()
+    handel.kaufen(sichtung(), T0)
+    stornos = zaehle_stornos(monkeypatch, broker)
+    for sekunde in range(20, 31):
+        handel.schritt(T0 + timedelta(seconds=sekunde))
+    assert len(stornos) == 3  # bei 20, 25 und 30 s
+
+
+def test_kein_zweiter_abgleich_der_orders_wenn_der_broker_die_id_nicht_kennt(monkeypatch):
+    conn, broker, handel = welt()
+    broker.drop_next()
+    handel.kaufen(sichtung(), T0)
+    abfragen, echt = [], handel.journal.sync
+
+    def sync(now):
+        abfragen.append(now)
+        return echt(now)
+
+    monkeypatch.setattr(handel.journal, "sync", sync)
+    handel.schritt(T0 + timedelta(seconds=19))
+    ohne_storno = len(abfragen)
+    handel.schritt(T0 + timedelta(seconds=20))
+    assert len(abfragen) == 2 * ohne_storno
+
+
+def test_kauf_der_beim_stornieren_ausgefuehrt_wird_ist_ein_trade(monkeypatch):
+    conn, broker, handel = welt()
+    broker.hold_next()
+    handel.kaufen(sichtung(), T0)
+
+    def zu_spaet(client_order_id):
+        broker.fill_rest(client_order_id)
+        return broker.order_status(client_order_id)
+
+    zaehle_stornos(monkeypatch, broker, zu_spaet)
+    handel.schritt(T0 + timedelta(seconds=20))
+    trade = papertrades(conn)[0]
+    assert (trade.stueck, trade.kosten) == (D("25"), D("500"))
+
+
+def test_spaeter_gemeldete_ablehnung_ergibt_keinen_trade():
+    conn, broker, handel = welt()
+    broker.hold_next()
+    handel.kaufen(sichtung(), T0)
+    kauf = broker.received[0]
+    broker._orders[kauf] = replace(broker._orders[kauf], status=OrderStatus.REJECTED)
+    handel.schritt(T0 + timedelta(seconds=1))
+    trade = papertrades(conn)[0]
+    assert trade.gekauft_at is None and trade.ohne_order == "nicht ausgeführt"
+
+
+# --- Verkäufe ---------------------------------------------------------------------------
+
+
+def gekauft(preise=None):
+    conn, broker, handel = welt(preise)
+    buch.tag_merken(conn, date(2027, 1, 6), "paper")
+    handel.kaufen(sichtung(), T0)
+    handel.schritt(T0)
+    return conn, broker, handel
+
+
+def test_verkauf_nach_30_minuten():
+    conn, broker, handel = gekauft()
+    handel.schritt(T0 + timedelta(minutes=29, seconds=59))
+    assert broker.positions() == {"ABC": D("25")}
+    broker.prices["ABC"] = D("21")
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+    trade = papertrades(conn)[0]
+    assert broker.positions() == {} and trade.erloes == D("525")
+
+
+def test_abgelehnter_verkauf_geht_nach_einer_minute_mit_neuer_id_hinaus():
+    conn, broker, handel = gekauft()
+    broker.reject_next("gestört")
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=59))
+    assert broker.positions() == {"ABC": D("25")}
+    handel.schritt(T0 + timedelta(minutes=31))
+    assert broker.positions() == {}
+    assert len(set(broker.received)) == 3  # Kauf und zwei Verkäufe
+
+
+def test_haengender_verkauf_wird_storniert_und_der_rest_neu_gesendet():
+    conn, broker, handel = gekauft()
+    broker.fill_next_partially(D("10"))
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=31))        # 60 s offen: Storno
+    handel.schritt(T0 + timedelta(minutes=32))        # Rest neu
+    handel.schritt(T0 + timedelta(minutes=32, seconds=1))
+    assert broker.positions() == {} and papertrades(conn)[0].erloes == D("500")
+
+
+def test_unbekannter_ausgang_haelt_an_und_sendet_nichts_mehr():
+    conn, broker, handel = gekauft()
+    broker.drop_next()
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=32))
+    assert "Notverkauf prüfen" in buch.sperre(conn, "halt")
+    assert len(broker.received) == 1
+    assert handel.kaufen(sichtung(accession="0001-27-000009", ticker="XYZ"), T0) == "angehalten"
+
+
+def test_raeumen_zehn_minuten_vor_schluss():
+    conn, broker, handel = gekauft()
+    broker.reject_next("gestört")
+    handel.schritt(T0 + timedelta(hours=5, minutes=49, seconds=30))   # 15:49:30 ET
+    handel.schritt(T0 + timedelta(hours=5, minutes=50))               # 15:50 ET, keine Minute Wartezeit
+    assert broker.positions() == {}
+
+
+def test_neustart_verkauft_ueberfaellige_position_sofort():
+    conn, broker, _ = gekauft()
+    neu = PaperHandel(conn, broker, Kurse(broker))
+    neu.schritt(T0 + timedelta(minutes=40))
+    assert broker.positions() == {}
+
+
+def test_neustart_kauft_nicht_noch_einmal():
+    conn, broker, _ = gekauft()
+    neu = PaperHandel(conn, broker, Kurse(broker))
+    neu.kaufen(sichtung(), T0 + timedelta(seconds=5))
+    assert broker.positions() == {"ABC": D("25")}
+
+
+def test_bestand_ueber_nacht_wird_zur_eroeffnung_verkauft_und_gemeldet():
+    conn, broker, handel = gekauft()
+    morgen_offen = T0 + timedelta(days=1) - timedelta(minutes=25)     # 09:35 ET
+    buch.tag_merken(conn, date(2027, 1, 7), "paper")
+    handel.schritt(morgen_offen)
+    assert broker.positions() == {}
+    assert "Bestand über Nacht" in buch.tage(conn)[-1].stoerungen
+
+
+def test_verkauf_laeuft_trotz_abschaltung():
+    conn, broker, handel = gekauft()
+    buch.sperren(conn, "abschaltung", "Verlust", T0)
+    handel.schritt(T0 + timedelta(minutes=30))
+    assert broker.positions() == {}
+
+
+def test_fremder_bestand_haelt_an():
+    conn, broker, handel = welt({"ABC": D("20"), "XYZ": D("5")})
+    broker.place_order("fremd", "XYZ", Side.BUY, D("1"))
+    handel.schritt(T0)
+    assert buch.sperre(conn, "halt") is not None
+
+
+def test_brokerfehler_im_schritt_ist_eine_stoerung_kein_absturz(monkeypatch):
+    conn, broker, handel = gekauft()
+    monkeypatch.setattr(broker, "positions", lambda: (_ for _ in ()).throw(BrokerError("503")))
+    handel.schritt(T0 + timedelta(minutes=1))
+    assert "Alpaca nicht erreichbar" in buch.tage(conn)[0].stoerungen
+
+
+def test_notverkauf_verkauft_trotz_halt_und_laesst_ihn_stehen():
+    conn, broker, handel = gekauft()
+    buch.sperren(conn, "halt", "Notverkauf prüfen: ABC", T0)
+    handel.notverkauf("ABC", T0 + timedelta(minutes=5))
+    assert broker.positions() == {} and buch.sperre(conn, "halt") is not None
+
+
+def test_ueberfaelliger_verkauf_wartet_auf_die_offene_boerse():
+    conn, broker, handel = gekauft()
+    buch.tag_merken(conn, date(2027, 1, 7), "paper")
+    handel.schritt(T0 + timedelta(days=1) - timedelta(minutes=26))  # 09:34 ET
+    assert broker.positions() == {"ABC": D("25")}
+    assert "Bestand über Nacht" in buch.tage(conn)[-1].stoerungen
+
+
+def test_kauf_von_gestern_der_erst_heute_geklaert_wird_gilt_als_ueber_nacht():
+    conn, broker, handel = welt()
+    broker.timeout_next()
+    handel.kaufen(sichtung(), T0)
+    buch.tag_merken(conn, date(2027, 1, 7), "paper")
+    handel.schritt(T0 + timedelta(days=1) - timedelta(minutes=25))
+    assert broker.positions() == {}
+    assert "Bestand über Nacht" in buch.tage(conn)[-1].stoerungen
+
+
+def test_teilverkauf_setzt_erloes_und_zeit_erst_zum_schluss():
+    conn, broker, handel = gekauft()
+    broker.fill_next_partially(D("10"))
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=30))
+    trade = papertrades(conn)[0]
+    assert trade.erloes is None and trade.verkauft_at is None
+    broker.prices["ABC"] = D("30")
+    handel.schritt(T0 + timedelta(minutes=31))
+    handel.schritt(T0 + timedelta(minutes=31, seconds=1))
+    trade = papertrades(conn)[0]
+    assert trade.erloes == D("650") and trade.verkauft_at == T0 + timedelta(minutes=31, seconds=1)
+
+
+def test_verkauf_der_beim_stornieren_ausgefuehrt_wird_geht_nicht_noch_einmal(monkeypatch):
+    conn, broker, handel = gekauft()
+    broker.hold_next()
+    handel.schritt(T0 + timedelta(minutes=30))
+
+    def zu_spaet(client_order_id):
+        broker.fill_rest(client_order_id)
+        return broker.order_status(client_order_id)
+
+    zaehle_stornos(monkeypatch, broker, zu_spaet)
+    handel.schritt(T0 + timedelta(minutes=31))
+    handel.schritt(T0 + timedelta(minutes=31, seconds=1))
+    assert len(broker.received) == 2 and papertrades(conn)[0].erloes == D("500")
+
+
+def test_ohne_bestaetigtes_storno_geht_kein_zweiter_verkauf_hinaus(monkeypatch):
+    conn, broker, handel = gekauft()
+    broker.hold_next()
+    handel.schritt(T0 + timedelta(minutes=30))
+    stornos = zaehle_stornos(monkeypatch, broker, broker.order_status)  # nur angenommen
+    for sekunde in range(11):
+        handel.schritt(T0 + timedelta(minutes=31, seconds=sekunde))
+    assert len(broker.received) == 2
+    assert len(stornos) == 3  # bei 0, 5 und 10 s
+
+
+def test_nicht_gesendeter_verkauf_wartet_eine_minute():
+    conn, broker, handel = gekauft()
+    broker.refuse_next("keine Verbindung")
+    handel.schritt(T0 + timedelta(minutes=30))
+    assert "Alpaca nicht erreichbar" in buch.tage(conn)[0].stoerungen
+    handel.schritt(T0 + timedelta(minutes=30, seconds=59))
+    assert broker.positions() == {"ABC": D("25")}
+    handel.schritt(T0 + timedelta(minutes=31))
+    assert broker.positions() == {}
+
+
+def test_gescheiterter_verkauf_haelt_die_anderen_nur_einen_schritt_auf():
+    conn, broker, handel = welt({"ABC": D("20"), "XYZ": D("10")})
+    handel.kaufen(sichtung(), T0)
+    handel.kaufen(weitere(2, "XYZ"), T0)
+    handel.schritt(T0)
+    broker.refuse_next("keine Verbindung")
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+    assert broker.positions() == {"ABC": D("25")}
+
+
+def test_verlorene_antwort_beim_verkauf_haelt_nicht_an():
+    conn, broker, handel = gekauft()
+    broker.timeout_next()
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+    assert papertrades(conn)[0].erloes == D("500") and buch.sperre(conn, "halt") is None
+
+
+@pytest.mark.parametrize("spaeter", [timedelta(minutes=61), timedelta(hours=5, minutes=50)])
+def test_verlorener_verkauf_geht_erst_nach_der_freigabe_neu_hinaus(spaeter):
+    conn, broker, handel = gekauft()
+    broker.drop_next()
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+    handel.schritt(T0 + spaeter)  # im Journal längst LOST
+    handel.schritt(T0 + spaeter + timedelta(seconds=1))
+    assert broker.positions() == {"ABC": D("25")}
+    buch.freigeben(conn, T0 + spaeter + timedelta(seconds=2))
+    handel.schritt(T0 + spaeter + timedelta(seconds=2))
+    assert broker.positions() == {}
+
+
+def test_unklarer_verkauf_sperrt_seinen_ticker_auch_neben_einem_anderen_halt():
+    conn, broker, handel = welt({"ABC": D("20"), "XYZ": D("10")})
+    handel.kaufen(sichtung(), T0)
+    handel.kaufen(weitere(2, "XYZ"), T0)
+    handel.schritt(T0)
+    buch.sperren(conn, "halt", "Bestand weicht ab: TEU", T0)
+    broker.drop_next()
+    handel.schritt(T0 + timedelta(minutes=30))  # ABC verloren, XYZ verkauft
+    handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=2))
+    assert buch.sperre(conn, "halt") == "Bestand weicht ab: TEU; Notverkauf prüfen: ABC"
+    handel.schritt(T0 + timedelta(minutes=61))
+    assert broker.positions() == {"ABC": D("25")}
+
+
+def test_raeumen_storniert_offenen_verkauf_sofort_und_verkauft_neu():
+    conn, broker, handel = gekauft()
+    broker.hold_next()
+    handel.schritt(T0 + timedelta(hours=5, minutes=49, seconds=50))
+    handel.schritt(T0 + timedelta(hours=5, minutes=50))
+    assert broker.positions() == {} and len(broker.received) == 3
+
+
+def test_raeumen_verkauft_auch_vor_ablauf_der_haltezeit():
+    conn, broker, handel = welt()
+    spaet = T0 + timedelta(hours=5, minutes=40)
+    handel.kaufen(sichtung(), spaet)
+    handel.schritt(spaet)
+    handel.schritt(spaet + timedelta(minutes=9, seconds=59))
+    assert broker.positions() == {"ABC": D("25")}
+    handel.schritt(spaet + timedelta(minutes=10))
+    assert broker.positions() == {}
+
+
+def test_raeumen_am_verkuerzten_tag():
+    conn, broker, handel = welt()
+    mittag = T0.replace(month=11, day=26, hour=17, minute=45)  # 12:45 ET, Schluss 13:00
+    handel.kaufen(sichtung(), mittag)
+    handel.schritt(mittag)
+    handel.schritt(mittag + timedelta(minutes=5))
+    assert broker.positions() == {}
+
+
+def test_abgelehnter_verkauf_beim_raeumen_wird_nicht_jede_sekunde_wiederholt():
+    conn, broker, handel = gekauft()
+    schluss = T0 + timedelta(hours=5, minutes=50)
+    broker.reject_next("gestört")
+    handel.schritt(schluss)
+    handel.schritt(schluss + timedelta(seconds=4))
+    assert broker.positions() == {"ABC": D("25")}
+    handel.schritt(schluss + timedelta(seconds=5))
+    assert broker.positions() == {}
+
+
+def test_abschaltung_steht_gleich_nach_dem_verkauf_auch_bei_halt():
+    conn, broker, handel = gekauft()
+    buch.sperren(conn, "halt", "Prüfen", T0)
+    broker.prices["ABC"] = D("0")
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+    assert buch.sperre(conn, "abschaltung") == "Verlustgrenze erreicht"
+
+
+def test_laufende_order_gilt_nicht_als_abweichung(monkeypatch):
+    conn, broker, handel = welt()
+    broker.drop_next()
+    handel.kaufen(sichtung(), T0)
+    # Die Ausführung steht schon im Bestand, die Order lässt sich noch nicht abfragen.
+    monkeypatch.setattr(broker, "positions", lambda: {"ABC": D("25")})
+    handel.schritt(T0 + timedelta(seconds=1))
+    assert buch.sperre(conn, "halt") is None
+
+
+def test_absturz_vor_dem_senden_des_verkaufs_wird_nach_einer_minute_nachgeholt(monkeypatch):
+    conn, broker, handel = gekauft()
+
+    def absturz(*args):
+        raise RuntimeError("Absturz")
+
+    with monkeypatch.context() as m:
+        m.setattr(handel.journal, "send", absturz)
+        with pytest.raises(RuntimeError):
+            handel.schritt(T0 + timedelta(minutes=30))
+    neu = PaperHandel(conn, broker, Kurse(broker))
+    neu.schritt(T0 + timedelta(minutes=31))
+    assert broker.positions() == {} and len(broker.received) == 2
+
+
+def test_notverkauf_traegt_erloes_und_zeit_ein():
+    conn, broker, handel = gekauft()
+    text = handel.notverkauf("ABC", T0 + timedelta(minutes=5))
+    trade = papertrades(conn)[0]
+    assert trade.erloes == D("500") and trade.verkauft_at == T0 + timedelta(minutes=5)
+    assert text == "ABC: 25 von 25 Stück verkauft"
+
+
+def test_notverkauf_storniert_erst_die_offene_order_und_verkauft_den_rest():
+    conn, broker, handel = gekauft()
+    broker.fill_next_partially(D("10"))
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.notverkauf("ABC", T0 + timedelta(minutes=30, seconds=10))
+    assert broker.positions() == {} and papertrades(conn)[0].erloes == D("500")
+
+
+def test_notverkauf_verkauft_den_schon_ausgefuehrten_teil_eines_laufenden_kaufs():
+    conn, broker, handel = welt()
+    broker.fill_next_partially(D("10"))
+    handel.kaufen(sichtung(), T0)
+    handel.notverkauf("ABC", T0 + timedelta(seconds=5))
+    trade = papertrades(conn)[0]
+    assert broker.positions() == {}
+    assert (trade.stueck, trade.kosten, trade.erloes) == (D("10"), D("200"), D("200"))
+
+
+def test_notverkauf_sendet_nichts_solange_ein_ausgang_unbekannt_ist():
+    conn, broker, handel = gekauft()
+    broker.drop_next()
+    handel.schritt(T0 + timedelta(minutes=30))
+    text = handel.notverkauf("ABC", T0 + timedelta(minutes=31))
+    assert "Nichts gesendet" in text and len(broker.received) == 1
+    handel.notverkauf("ABC", T0 + timedelta(minutes=60))  # jetzt LOST, der Ausgang steht fest
+    assert broker.positions() == {}
+
+
+def test_notverkauf_und_lauf_verkaufen_dieselbe_position_nicht_doppelt(monkeypatch):
+    conn, broker, handel = gekauft()
+    zweiter = PaperHandel(conn, broker, Kurse(broker))
+    echt = broker.positions
+
+    def positions():
+        bestand = echt()
+        monkeypatch.setattr(broker, "positions", echt)
+        broker.hold_next()
+        zweiter.schritt(T0 + timedelta(minutes=30))  # der Lauf ist schneller
+        return bestand
+
+    monkeypatch.setattr(broker, "positions", positions)
+    text = handel.notverkauf("ABC", T0 + timedelta(minutes=30))
+    assert len(broker.received) == 2 and "0 von 25 Stück verkauft (gerade ging schon" in text
+
+
+def test_notverkauf_verkauft_auch_fremden_bestand():
+    conn, broker, handel = welt()
+    broker.place_order("fremd", "ABC", Side.BUY, D("3"))
+    assert handel.notverkauf("ABC", T0) == "ABC: 3 von 3 Stück verkauft"
+    assert broker.positions() == {}
+
+
+def test_notverkauf_ohne_bestand():
+    _, broker, handel = welt()
+    assert handel.notverkauf("ABC", T0) == "Kein Bestand in ABC"
+    assert broker.received == []
+
+
+def test_notverkauf_nennt_die_ablehnung():
+    conn, broker, handel = gekauft()
+    broker.reject_next("gestört")
+    text = handel.notverkauf("ABC", T0 + timedelta(minutes=5))
+    assert text == "ABC: 0 von 25 Stück verkauft (rejected: gestört)"
+    assert papertrades(conn)[0].verkauft_at is None
