@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS dt_paper (
     verkauft_at    TEXT,
     ohne_order     TEXT,
     preis_alter_s  REAL,
-    preis_dauer_s  REAL
+    preis_dauer_s  REAL,
+    ausgebucht_at  TEXT
 );
 CREATE TABLE IF NOT EXISTS dt_verkaeufe (
     order_id       TEXT PRIMARY KEY,
@@ -114,6 +115,9 @@ def connect(path: str | PathLike[str] = ":memory:") -> sqlite3.Connection:
     """`core.storage.connect` (für das Order-Journal) plus die Tabellen des Daytraders."""
     conn = storage.connect(path)
     conn.executescript(_SCHEMA)
+    # Datenbanken aus der Zeit vor `ausbuchen`, etwa von einem Probelauf.
+    if not any(r["name"] == "ausgebucht_at" for r in conn.execute("PRAGMA table_info(dt_paper)")):
+        conn.execute("ALTER TABLE dt_paper ADD COLUMN ausgebucht_at TEXT")
     return conn
 
 

@@ -300,11 +300,10 @@ Ertrag auf dem Paper-Konto kann ein WEITER nur verhindern, nie herbeiführen.
 
 WEITER heißt hier: das Urteil des Testlaufs. Es erlaubt nur, über Stufe 1,
 Stufe 2 und ein echtes Budget zu entscheiden. Die Bedingung der Tabelle für
-Stufe 1 und 2 (Stufe 0 ergibt WEITER) bleibt bestehen. Ob der Testlauf
-weiterläuft, wenn Stufe 0 VERWORFEN ergibt, ist offen. Das entscheidet der
-Kontoinhaber. Der Satz oben, dass der Modus bei VERWORFEN ruht, ist für den
-Testlauf damit noch zu klären. Vor echtem Geld gelten die Hürden oben weiter. Der Backtest mit
-Minutenkursen ist nicht gebaut.
+Stufe 1 und 2 (Stufe 0 ergibt WEITER) bleibt bestehen. Oben steht, dass der
+Modus ruht, wenn Stufe 0 VERWORFEN ergibt. Ob das auch für den Testlauf gilt,
+ist offen und Sache des Kontoinhabers. Vor echtem Geld gelten die Hürden oben
+weiter. Der Backtest mit Minutenkursen ist nicht gebaut.
 
 ## Was sich im KONZEPT ändert
 

@@ -29,7 +29,7 @@ Stand: 2026-12-27 · Bereich A (@zaole05-stack)
 
 ## Abweichungen vom Entwurf
 
-Sechs Stellen legt der Plan anders oder genauer fest als der Entwurf. Bitte beim Lesen prüfen.
+Neun Stellen legt der Plan anders oder genauer fest als der Entwurf. Bitte beim Lesen prüfen.
 
 | Stelle | Entwurf | Plan | Grund |
 |---|---|---|---|
@@ -39,6 +39,9 @@ Sechs Stellen legt der Plan anders oder genauer fest als der Entwurf. Bitte beim
 | Zahl der Trades | Schattentrades | bewertete Schattentrades (mit Kurs) | ein Trade ohne Kurs hat keinen Ertrag |
 | `freigeben` | hebt die Abschaltung auf | hebt alle Sperren auf und zählt den Verlust nur nach einer Abschaltung ab dann neu | sonst schaltet der nächste Lauf sofort wieder ab; nach einem bloßen Halt zählt der Verlust weiter |
 | Probelauf | gegen eine Kopie | Schalter `--probe`, ohne ihn kein Start vor dem 06.01.2027 | verhindert einen versehentlichen gewerteten Start |
+| `ausbuchen` | nicht vorgesehen | neuer Befehl: schließt Trades, deren Bestand bei Alpaca fehlt, ohne Erlös (`ausgebucht_at` in `dt_paper`) | sonst bliebe der Trade für immer offen und sperrte das Urteil |
+| Fehlender Bestand | nicht vorgesehen | Halt „Bestand fehlt: <Ticker>“, kein Verkaufsversuch, solange er fehlt | sonst ginge jede Minute ein Verkauf hinaus, der abgelehnt wird |
+| Bestandsabgleich | in jedem Schritt (Aufgabe 9) | alle 5 s; jede Sekunde nur bei laufender Order oder neuer Abweichung; jede Order höchstens einmal je Schritt abgefragt | Alpaca begrenzt die Abfragen, ein 429 ließe den ganzen Schritt ausfallen |
 
 ## Worauf die Prüfung achten soll
 
@@ -1022,4 +1025,4 @@ In `tests/test_daytrader_befehle.py`: `notverkauf --ticker ABC` und `freigeben` 
 - [ ] **Schritt 2 (Kontoinhaber):** Bei Alpaca ein „Paper Only Account“ mit 5.000 USD Startguthaben anlegen, die beiden Schlüssel selbst in `.env` im Worktree und im Hauptordner eintragen. Nicht in den Chat schreiben.
 - [ ] **Schritt 3:** `.venv\Scripts\python -m pytest -m network tests/test_broker_alpaca.py` im Worktree: Das Konto antwortet.
 - [ ] **Schritt 4:** Probetag, der nicht zählt: `python -m finance_ai.daytrader lauf --modus paper --probe --db <Kopie> --latenz-db <Kopie>` während der Handelszeit, danach `bewerten` und `status`. Prüfen: Orders im Journal, Bestand am Ende leer, keine Sperre. Der Kontoinhaber schaut dabei nicht auf Gewinn und Verlust im Alpaca-Dashboard der gewerteten Periode; am Probetag ist es unschädlich.
-- [ ] **Schritt 5 (ab 06.01.2027):** Nach dem Ende der Latenz-Messung den Hauptordner auf `main` stellen (die nicht eingecheckten Kopien von Entwurf und Plan dort vorher löschen), `scripts\register-daytrader-task.ps1` vom Kontoinhaber ausführen lassen. Der erste Lauf ohne `--probe` startet die Periode und speichert das Enddatum.
+- [ ] **Schritt 5 (ab 06.01.2027):** Nach dem Ende der Latenz-Messung den Hauptordner auf `main` stellen (die nicht eingecheckten Kopien von Entwurf und Plan dort vorher löschen), `scripts\register-daytrader-task.ps1 -Modus paper` vom Kontoinhaber ausführen lassen. Der erste Lauf ohne `--probe` startet die Periode und speichert das Enddatum.

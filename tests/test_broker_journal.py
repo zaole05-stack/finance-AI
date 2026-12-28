@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -303,3 +304,23 @@ def test_journal_ueberlebt_das_schliessen_der_datenbank(tmp_path, broker):
     assert journal.get(order.id).status is OrderStatus.FILLED
     assert broker.received == [order.id]
     conn.close()
+
+
+def test_record_uebernimmt_eine_antwort_ohne_neue_abfrage(journal, broker):
+    order = make_order()
+    broker.hold_next()
+    journal.send(order, T0)
+    antwort = broker.cancel_order(order.id)
+    broker.order_status = lambda *_, **__: pytest.fail("abgefragt")
+
+    assert journal.record(antwort, LATER).status is OrderStatus.CANCELLED
+    assert journal.get(order.id).updated_at == LATER
+
+
+def test_record_laesst_eine_abgeschlossene_order_wie_sie_ist(journal, broker):
+    order = make_order()
+    journal.send(order, T0)
+    offen = replace(broker.order_status(order.id), status=OrderStatus.OPEN, filled_quantity=Decimal(0))
+
+    assert journal.record(offen, LATER) is None
+    assert journal.get(order.id).status is OrderStatus.FILLED

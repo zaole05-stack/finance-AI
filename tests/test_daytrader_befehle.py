@@ -9,6 +9,7 @@ import pytest
 from daytrader_welt import T0, balken, sichtung
 
 from finance_ai.broker.alpaca import Kurs
+from finance_ai.broker.api import BrokerError
 from finance_ai.broker.fake import FakeBroker
 from finance_ai.daytrader import __main__ as befehle
 from finance_ai.daytrader import buch
@@ -374,10 +375,10 @@ def test_status_zaehlt_nur_handelstage(tmp_path, capsys):
     assert "Gelaufene Tage: 1\n" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("befehl", ["status", "urteil", "freigeben"])
+@pytest.mark.parametrize("befehl", ["status", "urteil", "freigeben", "ausbuchen --ticker ABC"])
 def test_lesebefehle_legen_keine_datenbank_an(tmp_path, capsys, befehl):
     db = tmp_path / "ordner" / "fehlt.sqlite"
-    assert abbruch([befehl, "--db", str(db)]) == 2
+    assert abbruch([*befehl.split(), "--db", str(db)]) == 2
     assert f"Datenbank nicht gefunden: {db}" in capsys.readouterr().err
     assert not db.parent.exists()
 
@@ -399,3 +400,50 @@ def test_probelauf_nimmt_nicht_die_gewertete_datenbank(tmp_path, capsys, monkeyp
     assert abbruch(argv) == 2
     assert "Probelauf" in capsys.readouterr().err
     assert not db.exists()
+
+
+def test_ausbuchen_ohne_bestaetigung_aendert_nichts(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    paperwelt(db)
+    monkeypatch.setattr(befehle, "_broker", lambda: pytest.fail("Broker gebaut"))
+    assert abbruch(["ausbuchen", "--ticker", "abc", "--db", str(db)]) == 2
+    text = capsys.readouterr().err
+    assert "Würde 1 offene Papertrades in ABC" in text and "--bestaetigen" in text
+    with closing(buch.connect(db)) as conn:
+        assert papertrades(conn)[0].ausgebucht_at is None
+
+
+def test_ausbuchen_mit_bestaetigung_steht_im_status(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    broker._positions.clear()
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    argumente = ["ausbuchen", "--ticker", "abc", "--bestaetigen", "--db", str(db)]
+    main(argumente, clock=lambda: T0 + timedelta(minutes=5))
+    main(argumente, clock=lambda: T0 + timedelta(minutes=6))
+    assert "Kein offener Papertrade in ABC" in capsys.readouterr().out
+    main(["status", "--db", str(db)], clock=lambda: T0)
+    text = capsys.readouterr().out
+    assert "Offene Positionen: 0" in text and "Ausgebucht: 1 (ABC)" in text
+    assert "2027-01-06 Ausgebucht: ABC" in text and "500" not in text
+
+
+def test_ausbuchen_mit_bestand_endet_mit_2_und_verweist_auf_notverkauf(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    assert abbruch(["ausbuchen", "--ticker", "ABC", "--bestaetigen", "--db", str(db)]) == 2
+    assert "notverkauf" in capsys.readouterr().err
+
+
+def test_ausbuchen_meldet_brokerfehler_ohne_traceback(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+
+    def kaputt():
+        raise BrokerError("503")
+
+    monkeypatch.setattr(broker, "positions", kaputt)
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    assert abbruch(["ausbuchen", "--ticker", "ABC", "--bestaetigen", "--db", str(db)]) == 2
+    assert "503" in capsys.readouterr().err

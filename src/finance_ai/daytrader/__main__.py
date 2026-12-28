@@ -5,11 +5,13 @@
     python -m finance_ai.daytrader status   [--db data/daytrader.sqlite]
     python -m finance_ai.daytrader urteil   [--db data/daytrader.sqlite]
     python -m finance_ai.daytrader notverkauf --ticker ABC [--bestaetigen] [--db PFAD]
+    python -m finance_ai.daytrader ausbuchen  --ticker ABC [--bestaetigen] [--db PFAD]
     python -m finance_ai.daytrader freigeben  [--bestaetigen] [--db PFAD]
 
 `bewerten` ohne `--tag` holt alle Tage mit offenen Schattentrades bis heute nach.
 `status` zeigt nur Zahlen. Erträge gibt es erst mit `urteil` nach dem Ende der Periode.
-`notverkauf` und `freigeben` nennen ohne `--bestaetigen` nur, was sie täten (docs/BROKER.md).
+`notverkauf`, `ausbuchen` und `freigeben` nennen ohne `--bestaetigen` nur, was sie täten
+(docs/BROKER.md).
 """
 
 from __future__ import annotations
@@ -36,7 +38,13 @@ from finance_ai.core.models import Side
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.bewertung import bewerten
 from finance_ai.daytrader.lauf import lauf
-from finance_ai.daytrader.paper import KONTO, NichtVerkauft, PaperHandel, papertrades
+from finance_ai.daytrader.paper import (
+    KONTO,
+    NichtAusgebucht,
+    NichtVerkauft,
+    PaperHandel,
+    papertrades,
+)
 from finance_ai.daytrader.regeln import tag
 from finance_ai.daytrader.urteil import (
     FRUEHESTER_START,
@@ -159,8 +167,10 @@ def _status(args: argparse.Namespace, clock: Uhr) -> None:
         print("Paper-Orders:")
         print(f"  Käufe: {orders[Side.BUY]}")
         print(f"  Verkäufe: {orders[Side.SELL]}")
-        offen = sum(t.gekauft_at is not None and t.verkauft_at is None for t in paper)
-        print(f"  Offene Positionen: {offen}")
+        print(f"  Offene Positionen: {sum(t.offen for t in paper)}")
+        ausgebucht = [t.ticker for t in paper if t.ausgebucht_at is not None]
+        if ausgebucht:
+            print(f"  Ausgebucht: {len(ausgebucht)} ({', '.join(ausgebucht)})")
         print("Kein Paper-Trade:")
         for grund, anzahl in Counter(t.ohne_order for t in paper if t.ohne_order).items():
             print(f"  {grund}: {anzahl}")
@@ -204,6 +214,32 @@ def _notverkauf(args: argparse.Namespace, clock: Uhr) -> None:
             fehler = str(err)
         except BrokerError as err:
             fehler = f"Notverkauf nicht abgeschlossen: {err}"
+        for art, grund in _sperren(conn).items():
+            print(f"Sperre bleibt, {art}: {grund}")
+    if fehler is not None:
+        _abbruch(fehler)
+
+
+def _ausbuchen(args: argparse.Namespace, clock: Uhr) -> None:
+    ticker = args.ticker.strip().upper()
+    db = _vorhanden(args.db)
+    if not args.bestaetigen:
+        with _buch(db) as conn:
+            offen = sum(t.offen and t.ticker == ticker for t in papertrades(conn))
+        _abbruch(
+            f"Würde {offen} offene Papertrades in {ticker} ohne Erlös ausbuchen, falls Alpaca den"
+            " Bestand nicht mehr hält und keine Order offen ist. Es geht keine Order hinaus."
+            " Rückgängig machen lässt es sich nicht. Ausführen mit --bestaetigen"
+        )
+    broker = _broker()
+    fehler = None
+    with _buch(db) as conn:
+        try:
+            print(PaperHandel(conn, broker, kurse=broker).ausbuchen(ticker, clock()))
+        except NichtAusgebucht as err:
+            fehler = str(err)
+        except BrokerError as err:
+            fehler = f"Nichts ausgebucht: {err}"
         for art, grund in _sperren(conn).items():
             print(f"Sperre bleibt, {art}: {grund}")
     if fehler is not None:
@@ -254,9 +290,14 @@ def main(argv: list[str] | None = None, *, clock: Uhr = lambda: datetime.now(UTC
     p_notverkauf = sub.add_parser("notverkauf", help="Bestand eines Tickers sofort verkaufen")
     p_notverkauf.add_argument("--ticker", required=True)
     p_notverkauf.set_defaults(handler=_notverkauf)
+    p_ausbuchen = sub.add_parser(
+        "ausbuchen", help="Trades schließen, deren Bestand bei Alpaca fehlt"
+    )
+    p_ausbuchen.add_argument("--ticker", required=True)
+    p_ausbuchen.set_defaults(handler=_ausbuchen)
     p_freigeben = sub.add_parser("freigeben", help="Halt und Abschaltung aufheben")
     p_freigeben.set_defaults(handler=_freigeben)
-    for p in (p_notverkauf, p_freigeben):
+    for p in (p_notverkauf, p_ausbuchen, p_freigeben):
         p.add_argument("--bestaetigen", action="store_true", help="ohne: nur anzeigen")
         p.add_argument("--db", type=Path, default=DEFAULT_DB)
     args = parser.parse_args(argv)

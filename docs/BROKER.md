@@ -134,14 +134,20 @@ Schattenbuch, auch im Tagesskript `scripts/daytrader-day.ps1`. Im Schattenmodus 
 Programm nichts: Wer mit offenen Positionen zurückwechselt, verkauft sie vorher mit
 `notverkauf`.
 
-Jede Sekunde klärt der Lauf offene Orders, gleicht den Bestand ab und verkauft, was fällig ist:
+Jede Sekunde klärt der Lauf offene Orders und verkauft, was fällig ist. Den Bestand gleicht er
+alle 5 Sekunden ab, jede Sekunde nur, solange eine Order läuft oder eine Abweichung neu ist.
+Alpaca begrenzt die Zahl der Abfragen.
 
-- 30 Minuten nach dem Kauf, ab 10 Minuten vor Börsenschluss alles.
+- Verkauft wird 30 Minuten nach dem Kauf, ab 10 Minuten vor Börsenschluss alles. Die letzten
+  Verkäufe gehen 5 Minuten vor Schluss hinaus. Was dann nicht verkauft ist, bleibt über Nacht
+  liegen.
 - Ein Bestand vom Vortag geht 5 Minuten nach der Eröffnung hinaus und steht als Störung
   „Bestand über Nacht“ im `status`.
 - Ein gescheiterter Verkauf geht nach einer Minute mit neuer ID neu hinaus, beim Räumen nach
   5 Sekunden. Ein Verkauf, der 60 Sekunden offen ist, wird storniert. Erst wenn das Storno
   bestätigt ist, geht der Rest neu hinaus.
+- Solange der Ausgang eines Verkaufs in ABC unbekannt ist, kauft der Lauf ABC nicht
+  (`verkauf_ungeklaert` im `status`).
 - Ist Alpaca nicht erreichbar, fällt der Schritt aus und der Tag gilt als gestört.
 
 | Sperre | Auslöser | Wirkung |
@@ -149,11 +155,19 @@ Jede Sekunde klärt der Lauf offene Orders, gleicht den Bestand ab und verkauft,
 | `abschaltung` | 500 USD Verlust seit dem Start oder der letzten Freigabe nach einer Abschaltung | keine Käufe |
 | `halt`: „Bestand weicht ab: ABC“ | Bestand bei Alpaca passt seit 10 Sekunden nicht zum Journal | keine Käufe |
 | `halt`: „Notverkauf prüfen: ABC“ | Ausgang eines Verkaufs ist seit über 15 Sekunden unbekannt | keine Käufe, kein automatischer Verkauf von ABC, auch nicht beim Räumen |
+| `halt`: „Bestand fehlt: ABC“ | Ein Verkauf ist fällig, aber Alpaca hält seit 10 Sekunden weniger ABC, als die offenen Trades brauchen, und keine Order in ABC läuft | keine Käufe. ABC wird nicht verkauft, solange der Bestand fehlt, auch nicht versuchsweise |
+
+„Bestand weicht ab“ meldet jeden Unterschied, auch zu viel Bestand, und lässt Verkäufe laufen.
+„Bestand fehlt“ kommt dazu, wenn deshalb ein fälliger Verkauf nicht hinausgehen kann. Beide
+können nebeneinander stehen. „Bestand fehlt“ steht auch als Störung im `status`.
 
 Alle anderen Verkäufe laufen trotz Sperre weiter. Der Tagesverlust (100 USD) ist keine Sperre,
 er stoppt Käufe nur bis zum nächsten Tag.
 
-Von Hand (ohne `--bestaetigen` sagen beide Befehle nur, was sie täten):
+Beide Verlustgrenzen stoppen nur neue Käufe, sie begrenzen den Verlust nicht. Zehn offene
+Positionen können an einem Tag mehr verlieren, denn einen Stop-Loss gibt es nicht.
+
+Von Hand (ohne `--bestaetigen` sagen die Befehle nur, was sie täten):
 
 - `notverkauf --ticker ABC --bestaetigen` storniert die offenen Orders in ABC und verkauft den
   ganzen Bestand laut Alpaca, auch bei gesetzter Sperre. Ist der Ausgang einer Order unbekannt,
@@ -161,13 +175,26 @@ Von Hand (ohne `--bestaetigen` sagen beide Befehle nur, was sie täten):
   Order nicht, gilt sie nach 30 Minuten als verloren, dann geht es. Exitcode 0 heißt: Der
   Verkauf ging hinaus, oder es gibt keinen Bestand. Exitcode 2: Mindestens eine Order ging
   nicht hinaus, wurde abgelehnt oder ist ungeklärt.
+- `ausbuchen --ticker ABC --bestaetigen` schließt die offenen Trades in ABC, deren Bestand bei
+  Alpaca fehlt, etwa nach einem Verkauf im Dashboard, einem Reverse-Split oder einem Delisting.
+  Der Befehl sendet keine Order und lässt sich nicht rückgängig machen. Er weigert sich, solange
+  eine Order in ABC läuft oder der Bestand noch für einen der Trades reicht, dann ist `notverkauf`
+  richtig. Hält Alpaca nur noch einen Teil, erst `notverkauf`, dann `ausbuchen`. Danach hebt
+  `freigeben` den Halt auf. Exitcode 0 heißt: ausgebucht, oder es gibt keinen offenen Trade.
+  Exitcode 2: abgelehnt.
 - `freigeben --bestaetigen` hebt alle Sperren auf. War die Abschaltung gesetzt, zählt der
   Verlust bis zur nächsten ab dann neu, nach einem bloßen Halt zählt er weiter. Vorher die
   Ursache klären: Besteht sie weiter, steht die Sperre gleich wieder.
 
+Ein ausgebuchter Trade hat keinen Erlös. Er zählt nicht als Verkauf, nicht für die
+Verlustgrenzen und nicht im Paper-Ertrag, und er sperrt das `urteil` nicht. Der wirkliche Verlust
+kann darum höher sein als der gezählte. `status` und der Bericht nennen die Zahl der ausgebuchten
+Trades, am Tag des Ausbuchens steht eine Störung.
+
 Bestand, den der Daytrader nicht selbst gekauft hat, besser im Dashboard von Alpaca verkaufen.
 Verkauft ihn `notverkauf`, steht der Verkauf im Journal ohne Kauf, und der Abgleich hält danach
 dauerhaft an. Umgekehrt gilt für eigene Käufe: nur mit `notverkauf` verkaufen, nie im Dashboard.
+Ist es doch passiert, hilft `ausbuchen`.
 
 Ein Probelauf mit `--probe --modus paper` handelt auf demselben Paper-Konto, schreibt sein
 Journal aber in die Kopie der Datenbank. Der gewertete Lauf kennt diese Orders nicht und hielte

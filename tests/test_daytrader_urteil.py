@@ -61,11 +61,6 @@ def paper_anlegen(
 ):
     """Papertrades über 500 USD in `dt_paper`, Spalten wie im Plan."""
     with conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS dt_paper (accession TEXT PRIMARY KEY, ticker, tag,"
-            " kauf_id, stueck, kosten, gekauft_at, erloes, verkauft_at, ohne_order,"
-            " preis_alter_s, preis_dauer_s)"
-        )
         for tag in tage_liste:
             zeit = (T0 + (tag - START)).isoformat()
             conn.execute(
@@ -283,4 +278,35 @@ def test_tag_ohne_lauf_hebt_das_paper_veto_nicht_auf(conn):
     trades_anlegen(conn)
     laeufe_anlegen(conn, "paper", HANDELSTAGE[1:])
     paper_anlegen(conn, "490")
+    assert "OFFEN, verlängert bis" in bericht(conn, DANACH)
+
+
+def ausbuchen(conn, name):
+    with conn:
+        conn.execute(
+            "UPDATE dt_paper SET ausgebucht_at = gekauft_at WHERE accession = ?",
+            (f"{name}-{START}",),
+        )
+
+
+@pytest.mark.parametrize("modus", ["schatten", "paper"])
+def test_ausgebuchter_papertrade_sperrt_nicht_und_steht_im_bericht(conn, modus):
+    periode_starten(conn, START)
+    trades_anlegen(conn)
+    laeufe_anlegen(conn, modus)
+    paper_anlegen(conn, "510")
+    paper_anlegen(conn, None, [START], name="weg", verkauft=False)
+    ausbuchen(conn, "weg")
+    text = bericht(conn, DANACH)
+    assert text.startswith("Urteil: WEITER")
+    assert "(20 Trades), 1 Paper-Trades ausgebucht" in text  # ohne erfundenen Ertrag
+    assert "noch offen" not in text
+
+
+def test_nur_ausgebuchte_papertrades_erlauben_kein_weiter(conn):
+    periode_starten(conn, START)
+    trades_anlegen(conn)
+    laeufe_anlegen(conn, "paper")
+    paper_anlegen(conn, None, [START], name="weg", verkauft=False)
+    ausbuchen(conn, "weg")
     assert "OFFEN, verlängert bis" in bericht(conn, DANACH)

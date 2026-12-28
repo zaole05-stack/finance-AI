@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -120,3 +121,13 @@ def test_tage_mit_offenen_trades_bis_heute():
         conn.execute("UPDATE dt_schatten SET stand = 'ohne_kurs' WHERE tag = '2027-01-07'")
     assert buch.tage_mit_offenen(conn, date(2027, 1, 8)) == [date(2027, 1, 6), date(2027, 1, 8)]
     conn.close()
+
+
+def test_datenbank_ohne_ausgebucht_at_bekommt_die_spalte(tmp_path):
+    db = tmp_path / "alt.sqlite"
+    with closing(buch.connect(db)) as conn, conn:
+        conn.execute("ALTER TABLE dt_paper DROP COLUMN ausgebucht_at")
+        conn.execute("INSERT INTO dt_paper (accession, ticker, tag) VALUES ('1', 'ABC', '2027-01-06')")
+    for _ in range(2):
+        with closing(buch.connect(db)) as conn:
+            assert conn.execute("SELECT ausgebucht_at FROM dt_paper").fetchone()[0] is None

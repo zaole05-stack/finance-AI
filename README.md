@@ -108,7 +108,7 @@ Vorher machst du als Kontoinhaber selbst:
 .venv\Scripts\python -m pytest tests/test_broker_alpaca.py -m network
 ```
 
-Dann die Messdatenbank kopieren. Kopiere vor 14:00 Uhr, bevor die Messung am Nachmittag startet. Während sie schreibt, kann die Kopie kaputt sein.
+Dann die Messdatenbank kopieren. Kopiere vor 14:00 Uhr (deutsche Ortszeit), bevor die Messung am Nachmittag startet. Während sie schreibt, kann die Kopie kaputt sein.
 
 ```powershell
 New-Item -ItemType Directory -Force data
@@ -134,7 +134,7 @@ Probelauf während der US-Handelszeit (`--bis` ist die Uhrzeit in New York), dan
 
 ### Start (Kontoinhaber), erst ab 06.01.2027
 
-Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Dann entscheide vor dem Umstellen, ob sie mit dem Code aus `main` weiterlaufen darf. Bis dahin starte nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
+Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Dann entscheide vor dem Umstellen, ob sie mit dem Code aus `main` weiterlaufen darf. Bis zu dieser Entscheidung startest du den Daytrader nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
 
 ```powershell
 Set-Location ..\finance-AI
@@ -152,6 +152,8 @@ git pull
 powershell -ExecutionPolicy Bypass -File scripts\register-daytrader-task.ps1 -Modus paper
 ```
 
+Starte `scripts\daytrader-day.ps1` im Testzeitraum nie von Hand. Ein zweiter Prozess kann den Tag zuerst eintragen, und ohne `-Modus paper` gilt der Tag dann als Schattentag. Schon ein solcher Tag schaltet die Paper-Bedingung des Urteils für den ganzen Testzeitraum ab.
+
 Stand ansehen, und nach dem Ende des Testzeitraums das Urteil:
 
 ```powershell
@@ -164,10 +166,14 @@ Stand ansehen, und nach dem Ende des Testzeitraums das Urteil:
 
 ### Nur im Störfall
 
-Im gewerteten Lauf startest du diese Befehle im Hauptordner `finance-AI`, bei einem Probelauf im Ordner `finance-AI-daytrader`. Beide Befehle zeigen so nur, was sie täten. Sieh dir das zuerst an und kläre die Ursache. Dann wiederholst du den Befehl mit `--bestaetigen`. `ABC` steht für das Kürzel der Aktie. Nach einem Probelauf brauchen beide Befehle zusätzlich `--db data\probe-daytrader.sqlite`. Verkaufe Käufe des Daytraders nie von Hand im Alpaca-Dashboard: Das Programm kann das noch nicht ausbuchen.
+Im gewerteten Lauf startest du diese Befehle im Hauptordner `finance-AI`, bei einem Probelauf im Ordner `finance-AI-daytrader`. Die Befehle zeigen so nur, was sie täten. Sieh dir das zuerst an und kläre die Ursache. Dann wiederholst du den Befehl mit `--bestaetigen`. `ABC` steht für das Kürzel der Aktie. Nach einem Probelauf brauchen die Befehle zusätzlich `--db data\probe-daytrader.sqlite`. Verkaufe Käufe des Daytraders nie von Hand im Alpaca-Dashboard. Fehlt der Bestand dort trotzdem (Halt „Bestand fehlt: ABC“), schließt `ausbuchen` den Trade ohne Erlös. Danach hebt `freigeben` den Halt auf.
 
 ```powershell
 .venv\Scripts\python -m finance_ai.daytrader notverkauf --ticker ABC
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader ausbuchen --ticker ABC
 ```
 
 ```powershell

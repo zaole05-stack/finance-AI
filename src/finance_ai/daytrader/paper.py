@@ -4,7 +4,8 @@ Jede Sichtung bekommt höchstens eine Zeile in `dt_paper`, und die entsteht vor 
 Senden: Auch nach einem Absturz geht für sie keine zweite Order hinaus. Orders
 laufen nur über das `OrderJournal`. Ein Verkauf geht erst neu hinaus, wenn der
 Ausgang des vorigen feststeht, und nur über die Stück, die noch da sind. Verluste
-zählen nur aus den eigenen Ausführungen, nie aus dem Kontowert.
+zählen nur aus den eigenen Ausführungen, nie aus dem Kontowert. Ein ausgebuchter Trade
+hat keinen Erlös und zählt darum weder als Verkauf noch als Verlust.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from finance_ai.boersenzeiten import boerse_offen, sitzung
-from finance_ai.broker.abgleich import Difference, reconcile_journal
+from finance_ai.broker.abgleich import Difference, reconcile
 from finance_ai.broker.alpaca import Kurs
 from finance_ai.broker.api import ZERO, BrokerError, KuendbarerBroker, NotSent, OrderStatus
 from finance_ai.broker.journal import JournalEntry, OrderJournal
@@ -36,6 +37,8 @@ MINDESTABSTAND = timedelta(seconds=5)
 UNGEKLAERT_WARTEN = timedelta(seconds=15)
 # Die Bestandsliste des Brokers kann einer Ausführung nachhinken.
 ABWEICHUNG_WARTEN = timedelta(seconds=10)
+# Ohne laufende Order und ohne neue Abweichung. Schont die Abfragegrenze des Brokers.
+ABGLEICH_ABSTAND = timedelta(seconds=5)
 
 _NICHT_ERREICHBAR = "broker_nicht_erreichbar"
 _NIE = datetime.min.replace(tzinfo=UTC)
@@ -43,6 +46,10 @@ _NIE = datetime.min.replace(tzinfo=UTC)
 
 class NichtVerkauft(Exception):
     """`notverkauf` hat nichts oder nicht alles verkauft. Der Text sagt, warum."""
+
+
+class NichtAusgebucht(Exception):
+    """`ausbuchen` hat nichts geändert. Der Text sagt, warum."""
 
 
 class Kursquelle(Protocol):
@@ -63,6 +70,16 @@ class Papertrade:
     ohne_order: str | None
     preis_alter_s: float | None  # Alter des Kurses, mit dem die Stückzahl gerechnet wurde
     preis_dauer_s: float | None
+    ausgebucht_at: datetime | None  # Bestand fehlt beim Broker, `erloes` bleibt leer
+
+    @property
+    def offen(self) -> bool:
+        """Gekauft und weder ganz verkauft noch ausgebucht."""
+        return (
+            self.gekauft_at is not None
+            and self.verkauft_at is None
+            and self.ausgebucht_at is None
+        )
 
 
 def stueckzahl(preis: Decimal) -> int:
@@ -91,6 +108,7 @@ def papertrades(conn: sqlite3.Connection, tag: date | None = None) -> list[Paper
             ohne_order=r["ohne_order"],
             preis_alter_s=r["preis_alter_s"],
             preis_dauer_s=r["preis_dauer_s"],
+            ausgebucht_at=_zeit(r["ausgebucht_at"]),
         )
         for r in conn.execute(query + " ORDER BY rowid", params)
     ]
@@ -127,6 +145,9 @@ class PaperHandel:
         self.journal = OrderJournal(conn, broker, KONTO)
         self._stornoversuche: dict[str, datetime] = {}  # je Order der letzte
         self._abweichungen: dict[Difference, datetime] = {}  # seit wann sie besteht
+        self._fehlt: dict[str, datetime] = {}  # je Ticker, seit wann Bestand zum Verkauf fehlt
+        self._bestand: dict[str, Decimal] = {}  # beim Broker, Stand von `_bestand_at`
+        self._bestand_at: datetime | None = None
 
     def kaufen(self, s: Sighting, now: datetime) -> str | None:
         """None: Eine Order ging hinaus. Sonst der Grund dagegen."""
@@ -139,6 +160,8 @@ class PaperHandel:
         grund = self._sperrgrund(now)
         if grund is not None:
             return self._ohne_order(s, now, grund)
+        if self._verkauf_ungeklaert(s.ticker):
+            return self._ohne_order(s, now, "verkauf_ungeklaert")
 
         begonnen = time.monotonic()
         try:
@@ -189,10 +212,12 @@ class PaperHandel:
 
     def _schritt(self, now: datetime) -> None:
         raeumen = _wird_geraeumt(now)
+        lief = bool(self.journal.running())
         self.journal.sync(now)
         for trade in self._offene_kaeufe():
             self._kauf_abschliessen(trade, now, timedelta(0) if raeumen else KAUF_WARTEN)
-        self._abgleichen(now)
+        if lief or self._abgleich_faellig(now):
+            self._abgleichen(now)
         self._haengende_verkaeufe(now, raeumen)
         self._verkaeufe_abschliessen(now)
         self._faellige_verkaufen(now, raeumen)
@@ -213,11 +238,7 @@ class PaperHandel:
                 " Gleich noch einmal versuchen. Kennt Alpaca die Order nicht, geht es"
                 f" {OrderJournal.LOST_AFTER.seconds // 60} Minuten nach ihrem Senden."
             )
-        for trade in self._offene_kaeufe():
-            # Ohne Eintrag im Journal kann der Lauf den Kauf gerade erst anlegen.
-            if trade.ticker == ticker and self.journal.get(trade.kauf_id) is not None:
-                self._kauf_abschliessen(trade, now, KAUF_WARTEN)
-        self._verkaeufe_abschliessen(now)
+        self._ticker_abschliessen(ticker, now)
 
         # Vor dem Bestand lesen: Was der Lauf inzwischen verkauft, fehlt dann dort.
         trades = [t for t in self._positionen() if t.ticker == ticker]
@@ -263,9 +284,70 @@ class PaperHandel:
             raise NichtVerkauft(text)
         return text
 
+    def ausbuchen(self, ticker: str, now: datetime) -> str:
+        """Schließt die offenen Papertrades in `ticker`, deren Bestand beim Broker fehlt.
+
+        Sendet und storniert nichts, Sperren bleiben. Wirft `NichtAusgebucht`, solange eine
+        Order läuft oder der Bestand noch für einen der Trades reicht, und `BrokerError`,
+        wenn der Broker nicht erreichbar ist.
+        """
+        self.journal.sync(now)
+        if self._laufende(ticker):
+            raise NichtAusgebucht(
+                f"Nichts ausgebucht: Der Ausgang einer Order in {ticker} ist noch offen."
+                " Später noch einmal versuchen."
+            )
+        self._ticker_abschliessen(ticker, now)
+        # Die Zahl der Verkäufe vor dem Bestand lesen: Sendet der Lauf danach einen, stimmt
+        # sie nicht mehr, und der Trade bleibt offen.
+        trades = [(t, len(self._verkaeufe(t))) for t in self._positionen() if t.ticker == ticker]
+        if not trades:
+            return f"Kein offener Papertrade in {ticker}"
+        bestand = self.broker.positions().get(ticker, ZERO)
+        if bestand >= min(self._rest(t) for t, _ in trades):
+            raise NichtAusgebucht(
+                f"Nichts ausgebucht: Alpaca hält noch {bestand} Stück {ticker}."
+                f" Dafür ist notverkauf --ticker {ticker} da."
+            )
+        with self.conn:
+            ausgebucht = sum(
+                self.conn.execute(
+                    "UPDATE dt_paper SET ausgebucht_at = ? WHERE accession = ?"
+                    " AND verkauft_at IS NULL AND ausgebucht_at IS NULL"
+                    " AND (SELECT COUNT(*) FROM dt_verkaeufe WHERE accession = ?) = ?",
+                    (to_db_time(now), t.accession, t.accession, bisher),
+                ).rowcount
+                for t, bisher in trades
+            )
+        if ausgebucht:
+            buch.stoerung(self.conn, regeln.tag(now), f"Ausgebucht: {ticker}")
+        if ausgebucht < len(trades):
+            raise NichtAusgebucht(
+                f"{ausgebucht} von {len(trades)} Papertrades in {ticker} ausgebucht: Ein Verkauf"
+                " kam dazwischen. Später noch einmal versuchen."
+            )
+        text = f"{ticker}: {ausgebucht} Papertrade(s) ohne Erlös ausgebucht"
+        if bestand > 0:
+            text += (
+                f". Alpaca hält noch {bestand} Stück: im Dashboard von Alpaca verkaufen, sonst"
+                " hält der Abgleich wieder an"
+            )
+        return text
+
+    def _ticker_abschliessen(self, ticker: str, now: datetime) -> None:
+        """Trägt für die Befehle ein, was beim Broker schon feststeht."""
+        for trade in self._offene_kaeufe():
+            # Ohne Eintrag im Journal kann der Lauf den Kauf gerade erst anlegen.
+            if trade.ticker == ticker and self.journal.get(trade.kauf_id) is not None:
+                self._kauf_abschliessen(trade, now, KAUF_WARTEN)
+        self._verkaeufe_abschliessen(now)
+
     def _warum_nicht(self, trade: Papertrade) -> str:
         """Grund, aus dem `_verkaufen` gerade nichts gesendet hat."""
-        letzter = self._verkaeufe(trade)[-1][1]
+        verkaeufe = self._verkaeufe(trade)
+        if not verkaeufe:
+            return "Der Trade wurde gerade ausgebucht"
+        letzter = verkaeufe[-1][1]
         if letzter is not None and not letzter.status.is_final:
             return "Ein anderer Verkauf läuft schon"
         stand = "ohne Order" if letzter is None else letzter.status.value
@@ -319,21 +401,39 @@ class PaperHandel:
         if letzter is not None and now - letzter < MINDESTABSTAND:
             return
         self._stornoversuche[order_id] = now
-        # None: Der Broker kennt die Order nicht, eine neue Abfrage brächte nichts.
-        if self.broker.cancel_order(order_id) is not None:
-            self.journal.sync(now)
+        # None: Der Broker kennt die Order nicht.
+        stand = self.broker.cancel_order(order_id)
+        if stand is not None:
+            self.journal.record(stand, now)
 
     # --- Abgleich -----------------------------------------------------------------------
+
+    def _abgleich_faellig(self, now: datetime) -> bool:
+        """Ohne laufende Order: alle `ABGLEICH_ABSTAND`, bei neuer Abweichung jeden Schritt."""
+        if self._bestand_at is None or now - self._bestand_at >= ABGLEICH_ABSTAND:
+            return True
+        # Neu heißt: Beim letzten Abgleich reichte die Zeit noch nicht zum Anhalten.
+        return any(
+            self._bestand_at - seit < ABWEICHUNG_WARTEN
+            for seit in (*self._abweichungen.values(), *self._fehlt.values())
+        )
+
+    def _bestand_holen(self, now: datetime) -> None:
+        self._bestand = self.broker.positions()
+        self._bestand_at = now
 
     def _abgleichen(self, now: datetime) -> None:
         """Hält an, wenn ein Bestand `ABWEICHUNG_WARTEN` lang gleich abweicht.
 
-        Abweichungen, die eine laufende Order erklären kann, zählen nicht.
+        Abweichungen, die eine laufende Order erklären kann, zählen nicht. Die Orders hat
+        `_schritt` schon abgefragt.
         """
-        ergebnis = reconcile_journal(self.journal, now)
-        if ergebnis.differences:
-            # Eine Order kann zwischen den beiden Abfragen ausgeführt worden sein.
-            ergebnis = reconcile_journal(self.journal, now)
+        erwartet = self.journal.expected_positions()
+        for trade in papertrades(self.conn):
+            if trade.ausgebucht_at is not None:
+                erwartet[trade.ticker] = erwartet.get(trade.ticker, ZERO) - self._rest(trade)
+        self._bestand_holen(now)
+        ergebnis = reconcile(erwartet, self._bestand)
         self.journal.close_forgotten(now)
         laufend = {e.ticker for e in self.journal.running()}
         self._abweichungen = {
@@ -353,10 +453,18 @@ class PaperHandel:
         return [e for e in self.journal.running() if e.ticker == ticker]
 
     def _positionen(self) -> list[Papertrade]:
-        """Gekauft und noch nicht ganz verkauft."""
-        return [
-            t for t in papertrades(self.conn) if t.gekauft_at is not None and t.verkauft_at is None
-        ]
+        return [t for t in papertrades(self.conn) if t.offen]
+
+    def _rest(self, trade: Papertrade) -> Decimal:
+        """Gekaufte Stück, die nicht verkauft sind."""
+        return trade.stueck - sum(
+            (e.filled_quantity for _, e in self._verkaeufe(trade) if e is not None), ZERO
+        )
+
+    def _verkauf_ungeklaert(self, ticker: str) -> bool:
+        return any(
+            e.side is Side.SELL and e.ticker == ticker for e in self.journal.unresolved()
+        )
 
     def _verkaeufe(self, trade: Papertrade) -> list[tuple[datetime, JournalEntry | None]]:
         """Sendezeit und Journaleintrag je Verkauf. Ohne Eintrag ging nichts hinaus."""
@@ -402,33 +510,65 @@ class PaperHandel:
             if raeumen or trade.tag < heute or trade.gekauft_at + regeln.HALTEN <= now:
                 faellig.append(trade)
         if not boerse_offen(now):
+            self._fehlt.clear()
             return
+        # Ein anderer Prozess kann den Trade ausgebucht oder verkauft haben.
+        ticker = {t.ticker for t in faellig}
+        self._fehlt = {t: seit for t, seit in self._fehlt.items() if t in ticker}
         gesperrt = set(buch.sperrgruende(self.conn, "halt"))
         # Nie versucht zuerst: Ein `NotSent` beendet den Schritt und träfe sonst immer dieselbe.
         faellig.sort(key=lambda t: max((zeit for zeit, _ in self._verkaeufe(t)), default=_NIE))
+        abstand = MINDESTABSTAND if raeumen else VERKAUF_NEU
         for trade in faellig:
             # Auch vor dem Halt geht neben einem ungeklärten Verkauf kein zweiter hinaus.
-            ungeklaert = any(
-                e.side is Side.SELL and e.ticker == trade.ticker for e in self.journal.unresolved()
-            )
-            if not ungeklaert and _notverkauf_pruefen(trade.ticker) not in gesperrt:
-                self._verkaufen(trade, now, MINDESTABSTAND if raeumen else VERKAUF_NEU)
+            if (
+                not self._verkauf_ungeklaert(trade.ticker)
+                and _notverkauf_pruefen(trade.ticker) not in gesperrt
+                and self._darf_senden(trade, now, abstand)
+                and not self._bestand_fehlt(trade.ticker, now)
+            ):
+                self._verkaufen(trade, now, abstand)
+
+    def _bestand_fehlt(self, ticker: str, now: datetime) -> bool:
+        """Ob der Bestand nicht für alle offenen Trades in `ticker` reicht.
+
+        Der Verkauf unterbleibt sofort, der Halt folgt wie beim Abgleich erst nach
+        `ABWEICHUNG_WARTEN`: Die Liste des Brokers kann nachhinken.
+        """
+        if self._laufende(ticker):  # verändert den Bestand noch
+            self._fehlt.pop(ticker, None)
+            return False
+        noetig = sum((self._rest(t) for t in self._positionen() if t.ticker == ticker), ZERO)
+        # Ein älterer Stand genügt, um nicht zu verkaufen, aber nicht, um zu verkaufen.
+        if self._bestand.get(ticker, ZERO) >= noetig and self._bestand_at != now:
+            self._bestand_holen(now)
+        if self._bestand.get(ticker, ZERO) >= noetig:
+            self._fehlt.pop(ticker, None)
+            return False
+        if now - self._fehlt.setdefault(ticker, now) >= ABWEICHUNG_WARTEN:
+            grund = f"Bestand fehlt: {ticker}"
+            self._anhalten(grund, now)
+            buch.stoerung(self.conn, regeln.tag(now), grund)
+        return True
+
+    def _darf_senden(self, trade: Papertrade, now: datetime, abstand: timedelta) -> bool:
+        """Kein Verkauf läuft mehr, und der letzte ist mindestens `abstand` her."""
+        return all(
+            (e is None or e.status.is_final) and now - zeit >= abstand
+            for zeit, e in self._verkaeufe(trade)
+        )
 
     def _verkaufen(
         self, trade: Papertrade, now: datetime, abstand: timedelta,
         hoechstens: Decimal | None = None,
     ) -> JournalEntry | None:
         """Sendet den Rest der Position. None: Ein Verkauf läuft noch oder ist zu frisch."""
-        verkaeufe = self._verkaeufe(trade)
-        if any(e is not None and not e.status.is_final for _, e in verkaeufe) or any(
-            now - zeit < abstand for zeit, _ in verkaeufe
-        ):
+        bisher = len(self._verkaeufe(trade))  # zuerst: Ein späterer Verkauf fällt so auf
+        if not self._darf_senden(trade, now, abstand):
             return None
-        rest = trade.stueck - sum((e.filled_quantity for _, e in verkaeufe if e is not None), ZERO)
+        rest = self._rest(trade)
         stueck = rest if hoechstens is None else min(rest, hoechstens)
-        return self._verkauf_senden(
-            trade.ticker, stueck, trade.accession, now, bisher=len(verkaeufe)
-        )
+        return self._verkauf_senden(trade.ticker, stueck, trade.accession, now, bisher=bisher)
 
     def _verkauf_senden(
         self, ticker: str, stueck: Decimal, signal: str, now: datetime, *, bisher: int | None = None
@@ -440,12 +580,14 @@ class PaperHandel:
         )
         if bisher is not None:
             # Lauf und `notverkauf` sind zwei Prozesse. Kam der andere zuvor, stimmt die Zahl
-            # nicht mehr, und es geht nichts hinaus.
+            # nicht mehr, und es geht nichts hinaus. Ebenso nach `ausbuchen`.
             with self.conn:
                 angelegt = self.conn.execute(
                     "INSERT INTO dt_verkaeufe (order_id, accession, gesendet_at) SELECT ?, ?, ?"
-                    " WHERE (SELECT COUNT(*) FROM dt_verkaeufe WHERE accession = ?) = ?",
-                    (order.id, signal, to_db_time(now), signal, bisher),
+                    " WHERE (SELECT COUNT(*) FROM dt_verkaeufe WHERE accession = ?) = ?"
+                    " AND NOT EXISTS (SELECT 1 FROM dt_paper"
+                    " WHERE accession = ? AND ausgebucht_at IS NOT NULL)",
+                    (order.id, signal, to_db_time(now), signal, bisher, signal),
                 ).rowcount
             if not angelegt:
                 return None
@@ -477,7 +619,7 @@ class PaperHandel:
         summe = Decimal(0)
         for t in papertrades(self.conn):
             if t.gekauft_at is not None:
-                if t.verkauft_at is None or regeln.tag(t.gekauft_at) == regeln.tag(now):
+                if t.offen or regeln.tag(t.gekauft_at) == regeln.tag(now):
                     summe += t.kosten
             elif t.kauf_id is not None and t.ohne_order is None:
                 summe += regeln.JE_KAUF
