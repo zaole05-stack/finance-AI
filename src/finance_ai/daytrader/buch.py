@@ -52,6 +52,12 @@ CREATE TABLE IF NOT EXISTS dt_sperren (
 CREATE TABLE IF NOT EXISTS dt_freigaben (
     freigegeben_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dt_periode (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    start          TEXT NOT NULL,
+    ende           TEXT NOT NULL,
+    verlaengert    INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS minute_bars (
     ticker         TEXT NOT NULL,
     bar_start      TEXT NOT NULL,

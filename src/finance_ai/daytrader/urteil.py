@@ -1,0 +1,196 @@
+"""Periode, Sperre und Urteil. Die Regeln stehen vor dem ersten gewerteten Trade fest."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
+from enum import StrEnum
+
+from finance_ai.boersenzeiten import ist_handelstag, kalender_bis
+from finance_ai.daytrader import buch
+from finance_ai.latency.analysis import bootstrap_mean_ci
+
+FRUEHESTER_START = date(2027, 1, 6)  # davor läuft die Latenz-Messung
+PERIODE = 20  # Handelstage
+MIN_TRADES = 100
+
+Ertraege = Mapping[date, Sequence[float]]  # je Handelstag
+
+
+class Urteil(StrEnum):
+    WEITER = "WEITER"
+    VERWORFEN = "VERWORFEN"
+    OFFEN = "OFFEN"
+
+
+@dataclass(frozen=True, slots=True)
+class Periode:
+    start: date
+    ende: date
+    verlaengert: bool
+
+
+class Gesperrt(Exception):
+    """Vor dem Ende der Periode gibt es keine Erträge zu sehen."""
+
+
+def handelstag_nach(start: date, n: int) -> date:
+    """Der `n`-te Handelstag, `start` mitgezählt."""
+    if not ist_handelstag(start):
+        raise ValueError(f"{start} ist kein Handelstag")
+    tag, gezaehlt = start, 1
+    while gezaehlt < n:
+        tag += timedelta(days=1)
+        if tag > kalender_bis():
+            raise ValueError(f"Der Kalender endet am {kalender_bis()}, vor {n} Handelstagen")
+        gezaehlt += ist_handelstag(tag)
+    return tag
+
+
+def periode_starten(conn: sqlite3.Connection, start: date) -> Periode:
+    if start < FRUEHESTER_START:
+        raise ValueError(f"Kein gewerteter Start vor dem {FRUEHESTER_START}")
+    if periode(conn) is not None:
+        raise ValueError("Es läuft schon eine Periode")
+    neu = Periode(start, handelstag_nach(start, PERIODE), False)
+    with conn:
+        conn.execute(
+            "INSERT INTO dt_periode VALUES (1, ?, ?, 0)",
+            (neu.start.isoformat(), neu.ende.isoformat()),
+        )
+    return neu
+
+
+def periode(conn: sqlite3.Connection) -> Periode | None:
+    row = conn.execute("SELECT start, ende, verlaengert FROM dt_periode").fetchone()
+    if row is None:
+        return None
+    return Periode(
+        date.fromisoformat(row["start"]),
+        date.fromisoformat(row["ende"]),
+        bool(row["verlaengert"]),
+    )
+
+
+def urteilen(schatten: Ertraege, paper: Ertraege | None = None) -> Urteil:
+    """`paper` kann ein WEITER nur verhindern, nie herbeiführen."""
+    if len(_alle(schatten)) < MIN_TRADES:
+        return Urteil.OFFEN
+    unten, oben = bootstrap_mean_ci(schatten)
+    if oben < 0:
+        return Urteil.VERWORFEN
+    if unten > 0 and (paper is None or (_alle(paper) and bootstrap_mean_ci(paper)[0] > 0)):
+        return Urteil.WEITER
+    return Urteil.OFFEN
+
+
+def bericht(conn: sqlite3.Connection, heute: date) -> str:
+    """Urteil der Periode mit Nebenzahlen. Beim ersten OFFEN verlängert er sie."""
+    p = periode(conn)
+    if p is None:
+        raise Gesperrt("Noch keine Periode gestartet")
+    if heute <= p.ende:
+        raise Gesperrt(f"Gesperrt bis einschließlich {p.ende}")
+
+    def zaehlt(tag: date) -> bool:
+        return p.start <= tag <= p.ende and ist_handelstag(tag)
+
+    trades = [t for t in buch.schattentrades(conn) if zaehlt(t.tag)]
+    offen = sum(t.stand == "offen" for t in trades)
+    if offen:
+        raise Gesperrt(f"{offen} Trades der Periode sind noch nicht bewertet")
+
+    bewertet = [t for t in trades if t.stand == "bewertet"]
+    schatten = _je_tag((t.tag, t.ertrag) for t in bewertet)
+    paper = _je_tag((tag, ertrag) for tag, ertrag in _paper_ertraege(conn) if zaehlt(tag))
+    laeufe = [t for t in buch.tage(conn) if zaehlt(t.tag)]
+    paper_zaehlt = bool(laeufe) and all(t.modus == "paper" for t in laeufe)
+    urteil = urteilen(schatten, paper if paper_zaehlt else None)
+
+    if urteil is Urteil.OFFEN and not p.verlaengert:
+        # ende ist selbst ein Handelstag, daher einer mehr
+        ende = handelstag_nach(p.ende, PERIODE + 1)
+        with conn:
+            conn.execute(
+                "UPDATE dt_periode SET ende = ?, verlaengert = 1", (ende.isoformat(),)
+            )
+        return f"OFFEN, verlängert bis {ende}"
+
+    gestoert = {t.tag for t in laeufe if t.stoerungen}
+    ohne_gestoerte = urteilen(
+        _ohne(schatten, gestoert), _ohne(paper, gestoert) if paper_zaehlt else None
+    )
+    paper_rolle = "zählt für das Urteil" if paper_zaehlt else "Nebenzahl"
+    soll = sum(
+        ist_handelstag(p.start + timedelta(days=i)) for i in range((p.ende - p.start).days + 1)
+    )
+    return "\n".join([
+        f"Urteil: {urteil}",
+        f"Zeitraum: {p.start} bis {p.ende}" + (" (verlängert)" if p.verlaengert else ""),
+        f"Gelaufen an {len(laeufe)} von {soll} Handelstagen, {len(gestoert)} davon gestört",
+        f"Trades: {len(bewertet)} bewertet, {len(trades) - len(bewertet)} ohne Kurs",
+        f"Schatten-Ertrag: {_kennzahl(schatten)}",
+        f"Paper-Ertrag ({paper_rolle}): {_kennzahl(paper)}",
+        f"Ohne gestörte Tage (Nebenzahl): {ohne_gestoerte}",
+        _etf_vergleich(bewertet),
+    ])
+
+
+def _alle(ertraege: Ertraege) -> list[float]:
+    return [wert for werte in ertraege.values() for wert in werte]
+
+
+def _je_tag(paare) -> dict[date, list[float]]:
+    je_tag: dict[date, list[float]] = {}
+    for tag, ertrag in paare:
+        je_tag.setdefault(tag, []).append(float(ertrag))
+    return je_tag
+
+
+def _ohne(ertraege: Ertraege, gestrichen: set[date]) -> Ertraege:
+    return {tag: werte for tag, werte in ertraege.items() if tag not in gestrichen}
+
+
+def _paper_ertraege(conn: sqlite3.Connection) -> list[tuple[date, Decimal]]:
+    """(Tag, Erlös / Kosten − 1) der verkauften Papertrades."""
+    # dt_paper legt erst der Paper-Modus an.
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dt_paper'").fetchone():
+        return []
+    rows = conn.execute(
+        "SELECT tag, kosten, erloes FROM dt_paper WHERE erloes IS NOT NULL ORDER BY tag"
+    )
+    return [
+        (date.fromisoformat(r["tag"]), Decimal(r["erloes"]) / Decimal(r["kosten"]) - 1)
+        for r in rows
+    ]
+
+
+def _prozent(anteil: float | Decimal) -> str:
+    return f"{anteil * 100:+.2f} %"
+
+
+def _kennzahl(ertraege: Ertraege) -> str:
+    werte = _alle(ertraege)
+    if not werte:
+        return "keine bewerteten Trades"
+    unten, oben = bootstrap_mean_ci(ertraege)
+    return (
+        f"{_prozent(sum(werte) / len(werte))} je Trade,"
+        f" 90-%-Intervall {_prozent(unten)} bis {_prozent(oben)}"
+        f" ({len(werte)} Trades)"
+    )
+
+
+def _etf_vergleich(bewertet: Sequence[buch.Schattentrade]) -> str:
+    kopf = "ETF-Vergleich (Nebenzahl):"
+    etf = [t.etf_ertrag for t in bewertet if t.etf_ertrag is not None]
+    if not etf:
+        return f"{kopf} kein Trade hat einen ETF-Wert"
+    schatten = sum(t.ertrag for t in bewertet) / len(bewertet)
+    return (
+        f"{kopf} Schatten {_prozent(schatten)}, ETF {_prozent(sum(etf) / len(etf))} je Trade"
+        f" (ETF-Wert für {len(etf)} von {len(bewertet)} Trades, ETF ohne Kosten)"
+    )
