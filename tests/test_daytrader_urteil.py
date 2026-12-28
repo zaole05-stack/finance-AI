@@ -56,18 +56,30 @@ def laeufe_anlegen(conn, modus, tage_liste=HANDELSTAGE):
         buch.tag_merken(conn, tag, modus)
 
 
-def paper_anlegen(conn, erloes, tage_liste=HANDELSTAGE):
-    """Abgeschlossene Papertrades über 500 USD, Spalten wie `dt_paper` im Plan."""
+def paper_anlegen(
+    conn, erloes, tage_liste=HANDELSTAGE, *, name="p", gekauft=True, verkauft=True, ohne_order=None
+):
+    """Papertrades über 500 USD in `dt_paper`, Spalten wie im Plan."""
     with conn:
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS dt_paper"
-            " (accession TEXT PRIMARY KEY, ticker TEXT, tag TEXT, kosten TEXT, erloes TEXT)"
+            "CREATE TABLE IF NOT EXISTS dt_paper (accession TEXT PRIMARY KEY, ticker, tag,"
+            " kauf_id, stueck, kosten, gekauft_at, erloes, verkauft_at, ohne_order,"
+            " preis_alter_s, preis_dauer_s)"
         )
         for tag in tage_liste:
+            zeit = (T0 + (tag - START)).isoformat()
             conn.execute(
-                "INSERT INTO dt_paper (accession, ticker, tag, kosten, erloes)"
-                " VALUES (?, 'ABC', ?, '500', ?)",
-                (f"p-{tag}", tag.isoformat(), erloes),
+                "INSERT INTO dt_paper (accession, ticker, tag, kosten, gekauft_at, erloes,"
+                " verkauft_at, ohne_order) VALUES (?, 'ABC', ?, ?, ?, ?, ?, ?)",
+                (
+                    f"{name}-{tag}",
+                    tag.isoformat(),
+                    "500" if gekauft else "0",
+                    zeit if gekauft else None,
+                    erloes,
+                    zeit if verkauft else None,
+                    ohne_order,
+                ),
             )
 
 
@@ -224,3 +236,51 @@ def test_trades_nach_dem_ende_und_ohne_kurs_zaehlen_nicht(conn):
     text = bericht(conn, date(2027, 2, 5))
     assert "Trades: 100 bewertet, 1 ohne Kurs" in text
     assert "+2.00 %" in text
+
+
+def test_offene_paperposition_sperrt_wenn_paper_zaehlt(conn):
+    periode_starten(conn, START)
+    trades_anlegen(conn)
+    laeufe_anlegen(conn, "paper")
+    paper_anlegen(conn, "510")
+    paper_anlegen(conn, None, [START], name="offen", verkauft=False)
+    with pytest.raises(Gesperrt, match="1 Paper-Positionen"):
+        bericht(conn, DANACH)
+    assert periode(conn) == Periode(START, ENDE, False)
+
+
+def test_offene_paperposition_steht_im_gemischten_modus_im_text(conn):
+    periode_starten(conn, START)
+    trades_anlegen(conn)
+    buch.tag_merken(conn, START, "schatten")
+    laeufe_anlegen(conn, "paper")
+    paper_anlegen(conn, "510")
+    # Teilerlös ohne verkauft_at: offen, kein Ertrag
+    paper_anlegen(conn, "10", [START], name="offen", verkauft=False)
+    text = bericht(conn, DANACH)
+    assert text.startswith("Urteil: WEITER")
+    assert "(20 Trades), 1 Paper-Positionen noch offen" in text
+    assert "Paper-Ertrag (Nebenzahl): +2.00 %" in text
+
+
+def test_nie_ausgefuehrter_kauf_sperrt_nicht_und_zaehlt_nicht(conn):
+    periode_starten(conn, START)
+    trades_anlegen(conn)
+    laeufe_anlegen(conn, "paper")
+    paper_anlegen(conn, "510")
+    paper_anlegen(
+        conn, None, [START], name="leer",
+        gekauft=False, verkauft=False, ohne_order="nicht ausgeführt",
+    )
+    text = bericht(conn, DANACH)
+    assert text.startswith("Urteil: WEITER")
+    assert "(20 Trades)" in text
+    assert "noch offen" not in text
+
+
+def test_tag_ohne_lauf_hebt_das_paper_veto_nicht_auf(conn):
+    periode_starten(conn, START)
+    trades_anlegen(conn)
+    laeufe_anlegen(conn, "paper", HANDELSTAGE[1:])
+    paper_anlegen(conn, "490")
+    assert "OFFEN, verlängert bis" in bericht(conn, DANACH)

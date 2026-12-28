@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -45,7 +45,9 @@ def handelstag_nach(start: date, n: int) -> date:
     while gezaehlt < n:
         tag += timedelta(days=1)
         if tag > kalender_bis():
-            raise ValueError(f"Der Kalender endet am {kalender_bis()}, vor {n} Handelstagen")
+            raise ValueError(
+                f"Der Kalender endet am {kalender_bis()}, zu früh für {n} Handelstage ab {start}"
+            )
         gezaehlt += ist_handelstag(tag)
     return tag
 
@@ -108,6 +110,9 @@ def bericht(conn: sqlite3.Connection, heute: date) -> str:
     paper = _je_tag((tag, ertrag) for tag, ertrag in _paper_ertraege(conn) if zaehlt(tag))
     laeufe = [t for t in buch.tage(conn) if zaehlt(t.tag)]
     paper_zaehlt = bool(laeufe) and all(t.modus == "paper" for t in laeufe)
+    paper_offen = sum(zaehlt(tag) for tag in _offene_papertage(conn))
+    if paper_zaehlt and paper_offen:
+        raise Gesperrt(f"{paper_offen} Paper-Positionen der Periode sind noch nicht verkauft")
     urteil = urteilen(schatten, paper if paper_zaehlt else None)
 
     if urteil is Urteil.OFFEN and not p.verlaengert:
@@ -133,7 +138,8 @@ def bericht(conn: sqlite3.Connection, heute: date) -> str:
         f"Gelaufen an {len(laeufe)} von {soll} Handelstagen, {len(gestoert)} davon gestört",
         f"Trades: {len(bewertet)} bewertet, {len(trades) - len(bewertet)} ohne Kurs",
         f"Schatten-Ertrag: {_kennzahl(schatten)}",
-        f"Paper-Ertrag ({paper_rolle}): {_kennzahl(paper)}",
+        f"Paper-Ertrag ({paper_rolle}): {_kennzahl(paper)}"
+        + (f", {paper_offen} Paper-Positionen noch offen" if paper_offen else ""),
         f"Ohne gestörte Tage (Nebenzahl): {ohne_gestoerte}",
         _etf_vergleich(bewertet),
     ])
@@ -143,7 +149,7 @@ def _alle(ertraege: Ertraege) -> list[float]:
     return [wert for werte in ertraege.values() for wert in werte]
 
 
-def _je_tag(paare) -> dict[date, list[float]]:
+def _je_tag(paare: Iterable[tuple[date, Decimal]]) -> dict[date, list[float]]:
     je_tag: dict[date, list[float]] = {}
     for tag, ertrag in paare:
         je_tag.setdefault(tag, []).append(float(ertrag))
@@ -156,16 +162,25 @@ def _ohne(ertraege: Ertraege, gestrichen: set[date]) -> Ertraege:
 
 def _paper_ertraege(conn: sqlite3.Connection) -> list[tuple[date, Decimal]]:
     """(Tag, Erlös / Kosten − 1) der verkauften Papertrades."""
+    return [
+        (date.fromisoformat(r["tag"]), Decimal(r["erloes"]) / Decimal(r["kosten"]) - 1)
+        for r in _paper_zeilen(conn, "verkauft_at IS NOT NULL")
+    ]
+
+
+def _offene_papertage(conn: sqlite3.Connection) -> list[date]:
+    """Tag jeder gekauften, noch nicht verkauften Paper-Position."""
+    zeilen = _paper_zeilen(conn, "gekauft_at IS NOT NULL AND verkauft_at IS NULL")
+    return [date.fromisoformat(r["tag"]) for r in zeilen]
+
+
+def _paper_zeilen(conn: sqlite3.Connection, bedingung: str) -> list[sqlite3.Row]:
     # dt_paper legt erst der Paper-Modus an.
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dt_paper'").fetchone():
         return []
-    rows = conn.execute(
-        "SELECT tag, kosten, erloes FROM dt_paper WHERE erloes IS NOT NULL ORDER BY tag"
-    )
-    return [
-        (date.fromisoformat(r["tag"]), Decimal(r["erloes"]) / Decimal(r["kosten"]) - 1)
-        for r in rows
-    ]
+    # `bedingung` ist nur fester Text aus diesem Modul.
+    query = f"SELECT tag, kosten, erloes FROM dt_paper WHERE {bedingung} ORDER BY tag"
+    return conn.execute(query).fetchall()
 
 
 def _prozent(anteil: float | Decimal) -> str:
