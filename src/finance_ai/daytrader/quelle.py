@@ -18,7 +18,8 @@ def neue_sichtungen(pfad: Path, bekannt: set[str], seit: datetime) -> list[Sight
     """Sichtungen ab `seit`, über die noch nicht entschieden ist."""
     try:
         # mode=ro legt eine fehlende Datei nicht an. Kurzer Timeout: Die nächste Runde kommt gleich.
-        uri = f"file:{pfad.as_posix()}?mode=ro"
+        # as_uri maskiert #, ? und %: Sonst fiele mode=ro weg.
+        uri = pfad.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=1)) as conn:
             conn.row_factory = sqlite3.Row
             sichtungen = list_sightings(conn, since=seit)

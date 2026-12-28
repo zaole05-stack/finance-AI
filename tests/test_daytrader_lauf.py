@@ -119,6 +119,19 @@ def test_quelle_bleibt_unveraendert(tmp_path):
     assert pfad.read_bytes() == vorher
 
 
+def test_sonderzeichen_im_pfad_hebeln_nur_lesen_nicht_aus(tmp_path):
+    ordner = tmp_path / "a#b"  # unmaskiert beginnt am # der Fragmentteil der URI
+    ordner.mkdir()
+    pfad = latenz(ordner, sichtung())
+    vorher = pfad.read_bytes()
+    conn = buch.connect()
+    assert runde(conn, pfad, T0 + timedelta(seconds=5)) is True
+    assert buch.bekannt(conn) == {sichtung().accession}
+    assert pfad.read_bytes() == vorher
+    assert runde(conn, ordner / "fehlt.sqlite", T0) is False
+    assert sorted(tmp_path.rglob("*")) == [ordner, pfad]
+
+
 def test_lauf_meldet_lange_unlesbare_quelle(tmp_path):
     conn = buch.connect()
     laufen(conn, tmp_path / "fehlt.sqlite", time(10, 2))
