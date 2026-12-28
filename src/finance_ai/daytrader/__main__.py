@@ -5,6 +5,7 @@
     python -m finance_ai.daytrader status   [--db data/daytrader.sqlite]
     python -m finance_ai.daytrader urteil   [--db data/daytrader.sqlite]
 
+`bewerten` ohne `--tag` holt alle Tage mit offenen Schattentrades bis heute nach.
 `status` zeigt nur Zahlen. Erträge gibt es erst mit `urteil` nach dem Ende der Periode.
 """
 
@@ -23,6 +24,7 @@ from datetime import time as uhrzeit
 from pathlib import Path
 from typing import NoReturn
 
+from finance_ai.boersenzeiten import ist_handelstag
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.bewertung import bewerten
 from finance_ai.daytrader.lauf import lauf
@@ -47,6 +49,13 @@ def _abbruch(text: str) -> NoReturn:
     raise SystemExit(2)
 
 
+def _vorhanden(pfad: Path) -> Path:
+    """Wer nur liest, legt keine Datenbank an."""
+    if not pfad.exists():
+        _abbruch(f"Datenbank nicht gefunden: {pfad}")
+    return pfad
+
+
 @contextmanager
 def _buch(pfad: Path) -> Iterator[sqlite3.Connection]:
     pfad.parent.mkdir(parents=True, exist_ok=True)
@@ -64,7 +73,14 @@ def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
     elif heute < FRUEHESTER_START:
         _abbruch(f"Kein gewerteter Lauf vor dem {FRUEHESTER_START}. Zum Ausprobieren: --probe")
 
-    with _buch(args.db or DEFAULT_DB) as conn:
+    db = args.db or DEFAULT_DB
+    latenz_db = args.latenz_db or DEFAULT_LATENZ_DB
+    if db.resolve() == latenz_db.resolve():
+        _abbruch("--db und --latenz-db zeigen auf dieselbe Datei")
+    if args.probe and db.resolve() == DEFAULT_DB.resolve():
+        _abbruch(f"Ein Probelauf schreibt nicht in {DEFAULT_DB}, bitte eine Kopie angeben")
+
+    with _buch(db) as conn:
         if not args.probe and periode(conn) is None:
             try:
                 periode_starten(conn, heute)
@@ -73,7 +89,7 @@ def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
         try:
             lauf(
                 conn,
-                args.latenz_db or DEFAULT_LATENZ_DB,
+                latenz_db,
                 modus=args.modus,
                 handel=None,
                 clock=clock,
@@ -87,18 +103,21 @@ def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
 
 def _bewerten(args: argparse.Namespace, clock: Uhr) -> None:
     now = clock()
-    handelstag = args.tag or tag(now)
     with _buch(args.db) as conn:
-        # Mit `now` bleibt offen, was noch läuft.
-        zahlen = bewerten(conn, handelstag, fetch_yahoo_minutes, now=now)
-    print(
-        f"{handelstag}: bewertet: {zahlen['bewertet']}, ohne_kurs: {zahlen['ohne_kurs']},"
-        f" offen: {zahlen['offen']}"
-    )
+        handelstage = [args.tag] if args.tag else buch.tage_mit_offenen(conn, tag(now))
+        if not handelstage:
+            print(f"Keine offenen Schattentrades bis {tag(now)}")
+        for handelstag in handelstage:
+            # Mit `now` bleibt offen, was noch läuft.
+            zahlen = bewerten(conn, handelstag, fetch_yahoo_minutes, now=now)
+            print(
+                f"{handelstag}: bewertet: {zahlen['bewertet']},"
+                f" ohne_kurs: {zahlen['ohne_kurs']}, offen: {zahlen['offen']}"
+            )
 
 
 def _status(args: argparse.Namespace, clock: Uhr) -> None:
-    with _buch(args.db) as conn:
+    with _buch(_vorhanden(args.db)) as conn:
         p = periode(conn)
         tage = buch.tage(conn)
         gruende = buch.entscheidungen_je_grund(conn)
@@ -111,7 +130,7 @@ def _status(args: argparse.Namespace, clock: Uhr) -> None:
     else:
         verlaengert = " (verlängert)" if p.verlaengert else ""
         print(f"Periode: {p.start} bis {p.ende}{verlaengert}")
-    print(f"Gelaufene Tage: {len(tage)}")
+    print(f"Gelaufene Tage: {sum(ist_handelstag(t.tag) for t in tage)}")
     print("Entscheidungen:")
     for grund, anzahl in gruende.items():
         print(f"  {grund or 'Kauf'}: {anzahl}")
@@ -129,7 +148,7 @@ def _status(args: argparse.Namespace, clock: Uhr) -> None:
 
 
 def _urteil(args: argparse.Namespace, clock: Uhr) -> None:
-    with _buch(args.db) as conn:
+    with _buch(_vorhanden(args.db)) as conn:
         try:
             print(bericht(conn, tag(clock())))
         except (Gesperrt, ValueError) as err:  # ValueError: Der Kalender endet zu früh.
@@ -149,9 +168,9 @@ def main(argv: list[str] | None = None, *, clock: Uhr = lambda: datetime.now(UTC
     p_lauf.add_argument("--latenz-db", type=Path, default=None,
                         help=f"nur gelesen, Standard: {DEFAULT_LATENZ_DB}")
     p_lauf.set_defaults(handler=_lauf)
-    p_bewerten = sub.add_parser("bewerten", help="Schattentrades eines Tages bewerten")
+    p_bewerten = sub.add_parser("bewerten", help="Offene Schattentrades bewerten")
     p_bewerten.add_argument("--tag", type=date.fromisoformat, default=None,
-                            help="Standard: heute in New York")
+                            help="nur dieser Tag; Standard: alle offenen bis heute")
     p_bewerten.add_argument("--db", type=Path, default=DEFAULT_DB)
     p_bewerten.set_defaults(handler=_bewerten)
     p_status = sub.add_parser("status", help="Zahlen zum Betrieb, ohne Erträge")

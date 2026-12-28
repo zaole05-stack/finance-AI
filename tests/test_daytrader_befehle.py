@@ -73,6 +73,7 @@ def test_urteil_meldet_das_ende_des_kalenders_ohne_traceback(tmp_path, capsys, m
         raise ValueError("Der Kalender endet am 2028-12-31")
 
     monkeypatch.setattr(befehle, "bericht", zu_kurz)
+    buch.connect(tmp_path / "d.sqlite").close()
     assert abbruch(["urteil", "--db", str(tmp_path / "d.sqlite")]) == 2
     assert "Der Kalender endet" in capsys.readouterr().err
 
@@ -157,3 +158,84 @@ def test_bewerten_nimmt_die_uhr_des_befehls(tmp_path, capsys, monkeypatch, minut
 def test_bewerten_nimmt_den_genannten_tag(tmp_path, capsys):
     main(["bewerten", "--tag", "2027-01-05", "--db", str(tmp_path / "d.sqlite")], clock=lambda: T0)
     assert "2027-01-05" in capsys.readouterr().out
+
+
+def offene_trades(db, *tage_spaeter):
+    with closing(buch.connect(db)) as conn:
+        for n in tage_spaeter:
+            buch.entscheidung_speichern(conn, sichtung(accession=str(n)), T0 + timedelta(days=n), None)
+
+
+def kurse_je_tag(abrufe):
+    """Ersatz-Fetcher: Balken ab 10:00 ET (30 Minuten nach Eröffnung) des abgefragten Tages."""
+
+    def fetcher(ticker, start, end):
+        abrufe.append((ticker, start.date()))
+        versatz = start + timedelta(minutes=30) - T0
+        return [replace(b, ticker=ticker, start=b.start + versatz, end=b.end + versatz)
+                for b in KURSE]
+
+    return fetcher
+
+
+def staende(db):
+    with closing(buch.connect(db)) as conn:
+        return [t.stand for t in buch.schattentrades(conn)]
+
+
+def test_bewerten_holt_offene_tage_nach_aelteste_zuerst(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    offene_trades(db, 2, 0, 1)
+    abrufe = []
+    monkeypatch.setattr(befehle, "fetch_yahoo_minutes", kurse_je_tag(abrufe))
+    main(["bewerten", "--db", str(db)], clock=lambda: T0 + timedelta(days=2, minutes=36))
+    assert staende(db) == ["bewertet"] * 3
+    tage = [date(2027, 1, 6), date(2027, 1, 7), date(2027, 1, 8)]
+    assert [t for ticker, t in abrufe if ticker == "ABC"] == tage
+    text = capsys.readouterr().out
+    assert [zeile[:10] for zeile in text.splitlines()] == [str(t) for t in tage]
+
+
+def test_bewerten_mit_tag_bewertet_nur_diesen(tmp_path, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    offene_trades(db, 0, 1)
+    monkeypatch.setattr(befehle, "fetch_yahoo_minutes", kurse_je_tag([]))
+    main(["bewerten", "--tag", "2027-01-07", "--db", str(db)],
+         clock=lambda: T0 + timedelta(days=2))
+    assert staende(db) == ["offen", "bewertet"]
+
+
+def test_status_zaehlt_nur_handelstage(tmp_path, capsys):
+    db = tmp_path / "d.sqlite"
+    with closing(buch.connect(db)) as conn:
+        for tag in (date(2027, 1, 6), date(2027, 1, 9), date(2027, 1, 18)):  # Sa, Feiertag
+            buch.tag_merken(conn, tag, "schatten")
+    main(["status", "--db", str(db)], clock=lambda: T0)
+    assert "Gelaufene Tage: 1\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("befehl", ["status", "urteil"])
+def test_lesebefehle_legen_keine_datenbank_an(tmp_path, capsys, befehl):
+    db = tmp_path / "ordner" / "fehlt.sqlite"
+    assert abbruch([befehl, "--db", str(db)]) == 2
+    assert f"Datenbank nicht gefunden: {db}" in capsys.readouterr().err
+    assert not db.parent.exists()
+
+
+@pytest.mark.parametrize("probe", [[], ["--probe"]])
+def test_lauf_lehnt_dieselbe_datei_fuer_beide_datenbanken_ab(tmp_path, capsys, probe):
+    db = tmp_path / "d.sqlite"
+    argv = ["lauf", "--bis", "00:00", "--db", str(db),
+            "--latenz-db", str(tmp_path / "x" / ".." / "d.sqlite"), *probe]
+    assert abbruch(argv) == 2
+    assert "dieselbe Datei" in capsys.readouterr().err
+    assert not db.exists()
+
+
+def test_probelauf_nimmt_nicht_die_gewertete_datenbank(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    db = tmp_path / "data" / "daytrader.sqlite"  # absolut angegeben, Standard ist relativ
+    argv = ["lauf", "--probe", "--bis", "00:00", "--db", str(db), "--latenz-db", "l.sqlite"]
+    assert abbruch(argv) == 2
+    assert "Probelauf" in capsys.readouterr().err
+    assert not db.exists()

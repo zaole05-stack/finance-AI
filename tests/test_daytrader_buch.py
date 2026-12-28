@@ -103,3 +103,15 @@ def test_ohne_freigabe_kein_zeitpunkt():
 def test_unbekannte_sperrart_scheitert():
     with pytest.raises(sqlite3.IntegrityError):
         buch.sperren(buch.connect(), "Halt", "Tippfehler", T0)
+
+
+def test_tage_mit_offenen_trades_bis_heute():
+    conn = buch.connect()
+    for n in (2, 0, 1, 0, 5):
+        buch.entscheidung_speichern(
+            conn, sichtung(accession=f"{n}-{len(buch.bekannt(conn))}"), T0 + timedelta(days=n), None
+        )
+    with conn:
+        conn.execute("UPDATE dt_schatten SET stand = 'ohne_kurs' WHERE tag = '2027-01-07'")
+    assert buch.tage_mit_offenen(conn, date(2027, 1, 8)) == [date(2027, 1, 6), date(2027, 1, 8)]
+    conn.close()

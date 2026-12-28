@@ -4,6 +4,7 @@ Das Tagesskript läuft gegen ein Ersatz-Python (eine .cmd-Datei). Die Aufgabe wi
 eingerichtet: scripts/register-daytrader-task.ps1 wird nur gelesen.
 """
 
+import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -126,3 +127,21 @@ def test_aufgabe_ohne_hoechste_rechte():
     text = REGISTER.read_text(encoding="utf-8-sig")
     assert "'finance-AI Daytrader'" in text and "daytrader-day.ps1" in text
     assert "-RunLevel" not in text
+
+
+@windows_only
+def test_abgelehnter_lauf_wird_nicht_neu_gestartet(tmp_path):
+    """Exitcode 2 bleibt: falsche Argumente, Start vor dem 06.01.2027, Kalender."""
+    fake = '@echo fake %*\r\n@if "%3"=="lauf" exit /b 2\r\n@exit /b 0\r\n'
+    code, log = tag_laufen(tmp_path, lambda _: fake)
+    assert log.count("lauf bis") == 1 and log.count("kein neuer Versuch") == 1, log
+    assert reihenfolge(log) == ["lauf", "status"], log
+    assert "Ende, lauf NICHT vollständig" in log
+    assert code == 1
+
+
+def test_aufgabe_reicht_den_modus_durch_standard_schatten():
+    text = REGISTER.read_text(encoding="utf-8-sig")
+    assert re.search(r"param\(\s*\[ValidateSet\('schatten', 'paper'\)\]\s*"
+                     r"\[string\]\$Modus = 'schatten'\s*\)", text)
+    assert '-File `"$script`" -Modus $Modus"' in text

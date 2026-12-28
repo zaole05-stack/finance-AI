@@ -2,12 +2,18 @@
 # Montag bis Freitag um 14:00 Ortszeit startet scripts/daytrader-day.ps1; das Skript wartet
 # selbst auf 09:25 ET. Läuft nur, wenn du angemeldet bist (kein Passwort nötig).
 # Ohne höchste Rechte: Das Skript stellt keine Uhr.
+# Standard ist der Schattenmodus. Paper-Orders erst mit: register-daytrader-task.ps1 -Modus paper
 # Wieder entfernen: Unregister-ScheduledTask -TaskName 'finance-AI Daytrader'
+
+param(
+    [ValidateSet('schatten', 'paper')]
+    [string]$Modus = 'schatten'
+)
 
 $repo = Split-Path -Parent $PSScriptRoot
 $script = Join-Path $repo 'scripts\daytrader-day.ps1'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $repo `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`" -Modus $Modus"
 $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At '14:00'
 # Zweiter Auslöser bei der Anmeldung: Nach einem Neustart am Nachmittag läuft der Tag weiter
 # (oder bewerten und status laufen nach). Ist der Tag schon fertig, beendet sich das Skript sofort.

@@ -142,6 +142,15 @@ def schattentrades(conn: sqlite3.Connection, tag: date | None = None) -> list[Sc
     ]
 
 
+def tage_mit_offenen(conn: sqlite3.Connection, bis: date) -> list[date]:
+    """Tage bis `bis` mit noch offenen Schattentrades, älteste zuerst."""
+    rows = conn.execute(
+        "SELECT DISTINCT tag FROM dt_schatten WHERE stand = 'offen' AND tag <= ? ORDER BY tag",
+        (bis.isoformat(),),
+    )
+    return [date.fromisoformat(r["tag"]) for r in rows]
+
+
 def gekauft(conn: sqlite3.Connection, tag: date) -> list[str]:
     """Ticker der Schattentrades des Tages."""
     return [t.ticker for t in schattentrades(conn, tag)]
