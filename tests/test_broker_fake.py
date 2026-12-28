@@ -1,8 +1,16 @@
 from decimal import Decimal
+from decimal import Decimal as D
 
 import pytest
 
-from finance_ai.broker import Broker, BrokerOrder, FakeBroker, OrderStatus, OutcomeUnknown
+from finance_ai.broker import (
+    Broker,
+    BrokerOrder,
+    FakeBroker,
+    KuendbarerBroker,
+    OrderStatus,
+    OutcomeUnknown,
+)
 from finance_ai.core.models import Side
 
 
@@ -121,3 +129,64 @@ def test_dieselbe_id_zweimal_wird_zweimal_ausgefuehrt(broker):
 
     assert broker.positions() == {"ABCD": Decimal(40)}
     assert broker.received == ["c1", "c1"]
+
+
+def test_storno_beendet_teilausfuehrung_und_behaelt_die_stuecke():
+    broker = FakeBroker(D("1000"), {"ABC": D("10")})
+    broker.fill_next_partially(D("4"))
+    broker.place_order("a", "ABC", Side.BUY, D("10"))
+    stand = broker.cancel_order("a")
+    assert (stand.status, stand.filled_quantity) == (OrderStatus.CANCELLED, D("4"))
+    assert broker.positions() == {"ABC": D("4")}
+
+
+def test_storno_einer_offenen_order_ohne_ausfuehrung():
+    broker = FakeBroker(D("1000"), {"ABC": D("10")})
+    broker.hold_next()
+    assert broker.place_order("a", "ABC", Side.BUY, D("10")).status is OrderStatus.OPEN
+    assert broker.cancel_order("a").status is OrderStatus.CANCELLED
+    assert broker.positions() == {} and broker.cash() == D("1000")
+
+
+def test_storno_aendert_abgeschlossene_order_nicht():
+    broker = FakeBroker(D("1000"), {"ABC": D("10")})
+    broker.place_order("a", "ABC", Side.BUY, D("10"))
+    assert broker.cancel_order("a").status is OrderStatus.FILLED
+
+
+def test_storno_unbekannter_id():
+    assert FakeBroker(D("1"), {}).cancel_order("x") is None
+
+
+def test_fake_erfuellt_das_neue_protokoll():
+    assert isinstance(FakeBroker(D("1"), {}), KuendbarerBroker)
+
+
+def test_zurueckgehaltene_order_wird_mit_dem_rest_ausgefuehrt():
+    broker = FakeBroker(D("1000"), {"ABC": D("10")})
+    broker.hold_next()
+    broker.place_order("a", "ABC", Side.BUY, D("10"))
+    broker.fill_rest("a")
+    stand = broker.order_status("a")
+    assert (stand.status, stand.filled_quantity, stand.avg_price) == (
+        OrderStatus.FILLED, D("10"), D("10")
+    )
+    assert broker.positions() == {"ABC": D("10")} and broker.cash() == D("900")
+
+
+def test_nach_dem_storno_wird_nichts_mehr_ausgefuehrt():
+    broker = FakeBroker(D("1000"), {"ABC": D("10")})
+    broker.hold_next()
+    broker.place_order("a", "ABC", Side.BUY, D("10"))
+    broker.cancel_order("a")
+    broker.fill_rest("a")
+    assert broker.order_status("a").status is OrderStatus.CANCELLED
+    assert broker.positions() == {} and broker.cash() == D("1000")
+
+
+def test_zurueckgehaltene_order_ohne_deckung_wird_abgelehnt():
+    broker = FakeBroker(D("50"), {"ABC": D("10")})
+    broker.hold_next()
+    assert broker.place_order("a", "ABC", Side.BUY, D("10")).status is OrderStatus.REJECTED
+    # Die Störung galt nur für diese Order.
+    assert broker.place_order("b", "ABC", Side.BUY, D("1")).status is OrderStatus.FILLED

@@ -117,3 +117,16 @@ class Broker(Protocol):
         Auskunft des Brokers nicht bis `seit` (Zeitpunkt des Sendens) zurück, muss
         er stattdessen `BrokerError` werfen. `stueck` ist die bestellte Menge.
         """
+
+
+@runtime_checkable
+class KuendbarerBroker(Broker, Protocol):
+    """Broker, der offene Orders auch stornieren kann."""
+
+    def cancel_order(self, client_order_id: str) -> BrokerOrder | None:
+        """Storniert den offenen Rest. Gibt den Stand danach zurück.
+
+        Der Stand kann noch offen sein, wenn der Broker die Stornierung erst
+        annimmt. Eine abgeschlossene Order bleibt, wie sie ist. None: Der
+        Broker kennt die ID nicht.
+        """
