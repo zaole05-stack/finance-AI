@@ -291,11 +291,19 @@ mit eigenem, vorab festgelegtem Urteil.
 Testlauf) wird vor das Urteil der Stufe 0 gezogen. Er läuft auf einem
 Paper-Konto bei Alpaca, also auf einem Übungskonto ohne echtes Geld. Die
 Latenz-Messung läuft unverändert weiter und behält ihr eigenes Urteil. Der
-erste gewertete Lauf beginnt frühestens am 06.01.2027. Das Urteil des Testlaufs
-richtet sich nach dem Ertrag nach Kosten, der ETF-Vergleich steht nur als
-Nebenzahl im Bericht. WEITER erlaubt nur, über Stufe 1, Stufe 2 und ein echtes
-Budget zu entscheiden. Vor echtem Geld gelten die Hürden oben weiter. Der
-Backtest mit Minutenkursen ist nicht gebaut.
+erste gewertete Lauf beginnt frühestens am 06.01.2027. Die Regeln stehen fest im
+[Entwurf](plans/2026-12-27-daytrader-entwurf.md).
+
+Abweichend von Hürde 2 richtet sich das Urteil dieses Testlaufs nach dem Ertrag
+nach Kosten. Der Vergleich mit dem ETF steht nur als Nebenzahl im Bericht. Der
+Ertrag auf dem Paper-Konto kann ein WEITER nur verhindern, nie herbeiführen.
+
+WEITER heißt hier: das Urteil des Testlaufs. Es erlaubt nur, über Stufe 1,
+Stufe 2 und ein echtes Budget zu entscheiden. Die Bedingung der Tabelle für
+Stufe 1 und 2 (Stufe 0 ergibt WEITER) bleibt bestehen. Ob der Testlauf
+weiterläuft, wenn Stufe 0 VERWORFEN ergibt, ist offen. Das entscheidet der
+Kontoinhaber. Vor echtem Geld gelten die Hürden oben weiter. Der Backtest mit
+Minutenkursen ist nicht gebaut.
 
 ## Was sich im KONZEPT ändert
 

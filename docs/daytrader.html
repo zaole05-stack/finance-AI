@@ -98,9 +98,9 @@ footer{padding:28px 0 44px;font-size:15px;color:var(--mute)}
 <tr><td>Insider zuordnen (<code>owners</code>, <code>history</code>)</td><td>Trennt Routinekäufe von Gelegenheitskäufen. Das ist eine Nebenauswertung und ändert das Urteil nicht.</td><td><span class="tag ist">gebaut</span>, Daten bis Q3 2026 geladen</td></tr>
 <tr><td>Urteil fällen (<code>report</code>)</td><td>Berechnet die Bewegung nach dem Einstieg und schreibt WEITER, VERWORFEN oder OFFEN.</td><td><span class="tag ist">gebaut</span>, gesperrt bis 06.01.</td></tr>
 <tr><td>Schnellere Quellen, Server in den USA</td><td>Stufe 1 und 2. Offen. Bedingung: Das Urteil der Latenz-Messung lautet WEITER.</td><td><span class="tag">bedingt geplant</span></td></tr>
-<tr><td>Eigener Testlauf und Backtest</td><td>Stufe 3, vorgezogen am 27.12.2026. Der Testlauf hat eine eigene Datenbank, 5.000 USD Übungsbudget und eine eigene Grenze zum Abschalten. Gewertet wird frühestens ab 06.01.2027. Nach 20 Handelstagen und mindestens 100 bewerteten Trades lautet das Urteil WEITER, VERWORFEN oder OFFEN. Ein Backtest (Nachrechnen mit alten Kursen) ist nicht gebaut und bräuchte bezahlte Minutenkurse.</td><td><span class="tag ist">Testlauf gebaut</span>, nicht gestartet<br><span class="tag fehlt">Backtest nicht vorhanden</span></td></tr>
+<tr><td>Eigener Testlauf und Backtest</td><td>Stufe 3, vorgezogen am 27.12.2026. Der Testlauf hat eine eigene Datenbank, 5.000 USD Übungsbudget und eine eigene Grenze zum Abschalten. Gewertet wird frühestens ab 06.01.2027. Nach 20 Handelstagen kommt das Urteil. WEITER oder VERWORFEN braucht mindestens 100 bewertete Trades, sonst lautet es OFFEN. Beim ersten OFFEN wird der Test einmal um 20 Handelstage verlängert. Ein Backtest (Nachrechnen mit alten Kursen) ist nicht gebaut und bräuchte bezahlte Minutenkurse.</td><td><span class="tag ist">Testlauf gebaut</span>, nicht gestartet<br><span class="tag fehlt">Backtest nicht vorhanden</span></td></tr>
 <tr><td>Nachrichten und Social Media lesen</td><td>Stufe N. Keine gefundene Studie belegt einen Vorteil, der nach unseren Kosten übrig bleibt. Offen. Bedingung: Eine Studie aus einer Fachzeitschrift oder von einer Universität zeigt einen solchen Vorteil. Nächste Suche im März 2027.</td><td><span class="tag">zurückgestellt</span></td></tr>
-<tr><td>Kaufen und verkaufen</td><td>Kauft nach festen Regeln für höchstens 500 USD, höchstens 10-mal am Tag, und verkauft nach 30 Minuten. Ab 100 USD Tagesverlust kauft es bis zum nächsten Tag nicht mehr, ab 500 USD Verlust schaltet es die Käufe ab. Keine KI entscheidet. Bisher nur gegen einen nachgebauten Broker getestet, noch nie am echten Paper-Konto.</td><td><span class="tag ist">gebaut</span>, nur Paper-Konto</td></tr>
+<tr><td>Kaufen und verkaufen</td><td>Kauft nach festen Regeln für höchstens 500 USD, höchstens 10-mal am Tag, und verkauft nach 30 Minuten. Ab 100 USD Tagesverlust kauft es bis zum nächsten Tag nicht mehr, ab 500 USD Verlust schaltet es die Käufe ab. Keine KI entscheidet. Orders gehen nur im Paper-Modus hinaus. Ohne <code>-Modus paper</code> führt das Programm nur das Schattenbuch, also Entscheidungen ohne Order. Bisher nur gegen einen nachgebauten Broker getestet, noch nie am echten Paper-Konto.</td><td><span class="tag ist">gebaut</span>, nur Paper-Konto</td></tr>
 </tbody></table>
 <p>Der Daytrader nutzt den Broker Alpaca. Die Anbindung an Interactive Brokers gehört zum langfristigen Modus.</p>
 </div></section>
@@ -145,6 +145,7 @@ footer{padding:28px 0 44px;font-size:15px;color:var(--mute)}
 <tr><td>07.12.2026</td><td>Day Trading wird in Stufen verfolgt, jede mit vorab festgelegtem Urteil.</td><td>Der Beschluss gilt für die Arbeit, nicht für Geld.</td></tr>
 <tr><td>09.12.2026</td><td>Nachrichten und Social Media sind zurückgestellt. Die nächste Studiensuche ist im März 2027.</td><td>Die stärkste Studie findet im Mittel 0,50 % je Meldung, also halb so viel wie unsere Kosten.</td></tr>
 <tr><td>13.12.2026</td><td>Die Messung endet am 05.01.2027. Lautet das Urteil OFFEN, läuft sie einmalig bis 03.02.2027 weiter.</td><td>Ohne festes Ende könnte man bei einem passenden Ergebnis aufhören.</td></tr>
+<tr><td>27.12.2026</td><td>Der Testlauf auf dem Paper-Konto wird vor das Urteil der Messung gezogen.</td><td>Er soll Erfahrung mit der ganzen Kette bringen. Es wird kein echtes Geld benutzt.</td></tr>
 </tbody></table>
 
 <h3>Von dir zu entscheiden, falls es WEITER heißt</h3>
@@ -191,7 +192,13 @@ footer{padding:28px 0 44px;font-size:15px;color:var(--mute)}
 <div class="two">
 <div><h3>Jetzt noch offen</h3>
 <p><b>Netzteil anschließen.</b> Mehr ist gegen das Einschlafen nicht nötig: Am Netz sind Standby und Zuklappen schon abgeschaltet und Wecken erlaubt.</p>
-<p><b>Paper-Konto für den Daytrader anlegen.</b> Bei Alpaca ein „Paper Only Account“ mit 5.000 USD Übungsguthaben. Die beiden Schlüssel trägst du selbst in <code>.env</code> ein. Das Konto muss vor dem ersten gewerteten Lauf leer sein: keine Positionen, keine offenen Orders.</p>
+<p><b>Paper-Konto für den Daytrader anlegen.</b> Bei Alpaca ein „Paper Only Account“ mit 5.000 USD Übungsguthaben. <code>ALPACA_API_KEY</code> und <code>ALPACA_SECRET_KEY</code> trägst du selbst in die <code>.env</code> ein, und zwar in beiden Ordnern: <code>finance-AI-daytrader</code> (Probelauf) und <code>finance-AI</code> (gewerteter Lauf). Das Konto muss vor dem ersten gewerteten Lauf leer sein: keine Positionen, keine offenen Orders.</p>
+<p><b>Danach, der Reihe nach</b> (Befehle in der <code>README.md</code>):</p>
+<ul class="steps">
+<li>Verbindung zum Konto testen.</li>
+<li>Probetag auf einer Kopie der Messdatenbank. Er prüft, ob das Programm läuft. Käufe entstehen dabei nicht.</li>
+<li>Ab 06.01.2027: die Aufgabe für den Daytrader mit <code>-Modus paper</code> einrichten.</li>
+</ul>
 <p id="vorgeschichte"><b>Vorgeschichte der Insider ergänzen.</b> Sobald die SEC das vierte Quartal 2026 veröffentlicht, außerhalb von 15:25 bis 22:15 an Handelstagen. Schon geladene Quartale überspringt der Befehl:</p>
 <div class="cmd"><pre><code>.venv\Scripts\python -m finance_ai.latency history --from 2023q1 --to 2026q4</code></pre></div>
 <p><b>Läuft die Aufgabe nicht von selbst?</b> So wie am 23.12. startest du sie von Hand, in einer PowerShell als Administrator:</p>
@@ -232,7 +239,7 @@ const calc=()=>{
   const r=`Das Intervall reicht von ${de(lo)} % bis ${de(hi)} %, die Hürde liegt bei 1,0 %.`,e=1e-9;
   const [u,g,f]=n<30?['OFFEN',`Mit ${n} Meldungen sind es weniger als 30.`,'Die Messung läuft einmalig bis 03.02.2027 weiter.']
     :lo>1+e?['WEITER',r,'Stufe 1 und 2 werden untersucht: schnellere Quellen und Server in den USA. Echtes Geld wird nicht gehandelt.']
-    :hi<1-e?['VERWORFEN',r,'Das spricht gegen Day Trading auf Insider-Meldungen. Der Testlauf auf dem Paper-Konto hat sein eigenes Urteil.']
+    :hi<1-e?['VERWORFEN',r,'Das spricht gegen Day Trading auf Insider-Meldungen. Ob der Testlauf auf dem Paper-Konto dann weiterläuft, entscheidest du als Kontoinhaber.']
     :['OFFEN',r+' Sie liegt also im Intervall.','Die Messung läuft einmalig bis 03.02.2027 weiter.'];
   $('urteil').textContent=u;$('grund').textContent=g;$('folge').textContent=f;
 };
