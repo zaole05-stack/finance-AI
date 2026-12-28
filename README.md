@@ -89,6 +89,42 @@ Dashboard:
 
 The database is `data/finance_ai.sqlite`; set `FINANCE_AI_DB` to use another path. The dashboard only goes online when you press "Kurse aktualisieren" (update prices).
 
+## Daytrader (Deutsch)
+
+Der Daytrader handelt nur auf einem Paper-Konto bei Alpaca (Übungskonto ohne echtes Geld). Er ist bisher nur gegen einen nachgebauten Broker getestet. Als Quelle liest er die Datenbank der Latenz-Messung. Der erste gewertete Lauf ist frühestens am 06.01.2027. Vorher gibt es nur Probeläufe (`--probe`) auf Kopien. Mit einer stehenden Kopie entstehen keine Käufe, weil nur höchstens 30 Sekunden alte Meldungen zählen. Befehle der Reihe nach: Kopie anlegen (bis 05.01.2027 liegt die Messdatenbank im Hauptordner, Pfad anpassen), Probelauf während der US-Handelszeit, bewerten, Stand ansehen, Urteil (erst nach 20 Handelstagen), Notverkauf, Sperren aufheben, Windows-Aufgabe einrichten. `notverkauf` und `freigeben` zeigen ohne `--bestaetigen` nur, was sie täten. Die Windows-Aufgabe führt ohne `-Modus paper` nur das Schattenbuch (Entscheidungen ohne Order). Verkaufe Käufe des Daytraders nie von Hand im Alpaca-Dashboard: Das Programm kann das noch nicht ausbuchen. Mehr steht in [docs/BROKER.md](docs/BROKER.md).
+
+```powershell
+Copy-Item data\latency.sqlite data\probe-latency.sqlite
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader lauf --modus paper --probe --bis 16:05 --db data\probe-daytrader.sqlite --latenz-db data\probe-latency.sqlite
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader bewerten --db data\probe-daytrader.sqlite
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader status --db data\probe-daytrader.sqlite
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader urteil
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader notverkauf --ticker ABC --bestaetigen
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader freigeben --bestaetigen
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register-daytrader-task.ps1 -Modus paper
+```
+
 ## Documentation (German)
 
 - [Concept](docs/KONZEPT.md): what is decided and what is open

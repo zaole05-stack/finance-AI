@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daytrader finance-AI</title>
+<meta name="claude:search" content="Übersicht zum Day-Trading-Modus von finance-AI: Stand der Latenz-Messung je Handelstag, Funktionen, automatische und offene Entscheidungen, Zusammenspiel der Bausteine und Einrichtung unter Windows. Enthält einen kleinen Rechner für das vorab festgelegte Urteil.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0d14,#eef1fb);--zone:light-dark(#eef2ff,#141a2e);--mute:light-dark(#4a5168,#aab3cf);--line:light-dark(#c9d2ee,#2c3657);--blue:light-dark(#1240e0,#8ea6ff);--strip:light-dark(#1240e0,#1a2f96);--bad:light-dark(#b3261e,#ff9b92)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Space Grotesk","Segoe UI",sans-serif;font-weight:600;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px);margin:0 0 16px;max-width:20ch}
+h2{font-size:clamp(25px,3.2vw,34px);margin:0 0 14px;max-width:28ch}
+h3{font-size:19px;margin:0 0 8px;line-height:1.25}
+p{margin:0 0 14px;max-width:68ch}a{color:var(--blue)}
+.in{max-width:1240px;margin:auto;padding:0 clamp(16px,3vw,32px)}
+header{background:var(--strip);color:#fff;padding:34px 0 30px}header p{font-size:17px;margin:0}
+nav{background:var(--bg);border-bottom:1px solid var(--line)}
+nav .in{display:flex;gap:4px 22px}nav a{padding:12px 0;min-height:44px;font-weight:600;text-decoration:none}
+@media(min-width:900px){nav{position:sticky;top:0;z-index:2}}
+section{padding:44px 0}section.z{background:var(--zone)}
+.two{display:grid;gap:28px 44px;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+.days{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:4px;margin:20px 0 8px;align-items:end}
+.d{text-align:center;font-size:13px;font-variant-numeric:tabular-nums}
+.box{height:150px;background:var(--bg);border:1px solid var(--line);display:flex;align-items:flex-end;margin:3px 0}
+.box i{display:block;width:100%;background:var(--blue)}
+.none .box{border:2px solid var(--bad)}.none span{color:var(--bad);font-weight:600}
+.open .box{border-style:dashed}.open{color:var(--mute)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:20px;margin-top:24px}
+.num{font-size:38px;color:var(--blue);display:block}
+table{border-collapse:collapse;width:100%;margin:8px 0 26px}
+th,td{text-align:start;vertical-align:top;padding:10px 14px 10px 0;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--mute);font-weight:600}
+td:first-child{font-weight:600}
+.tag{display:inline-block;padding:1px 9px;border:1px solid currentColor;border-radius:3px;font-size:14px;font-weight:600;white-space:nowrap}
+.ist{background:var(--strip);color:#fff;border-color:transparent}.fehlt{color:var(--bad)}
+.steps{list-style:none;padding:0;margin:0 0 22px;counter-reset:none}
+.steps li{padding:12px 0;border-bottom:1px solid var(--line)}
+code{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere}
+pre{background:light-dark(#0b0d14,#050710);color:#eef1fb;padding:14px;margin:0 0 6px;overflow-x:auto;border-radius:3px}
+pre code{overflow-wrap:normal}
+.cmd{margin:0 0 20px}
+button{font:600 15px Inter,"Segoe UI",sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--blue);background:var(--bg);color:var(--blue);border-radius:3px;cursor:pointer}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+figure{margin:20px 0}figcaption{color:var(--mute);font-size:15px;max-width:70ch}
+svg{display:block;width:100%;min-width:760px;height:auto}
+label{display:block;font-weight:600;margin:0 0 14px}output{color:var(--blue);font-variant-numeric:tabular-nums}
+input[type=range]{display:block;width:100%;height:44px;accent-color:var(--strip)}
+.calc{background:var(--bg);border:1px solid var(--line);padding:20px}
+#urteil{font-size:40px;margin:0 0 6px}
+.note{font-size:15px;color:var(--mute)}
+footer{padding:28px 0 44px;font-size:15px;color:var(--mute)}
+@media(max-width:600px){.days{grid-template-columns:repeat(10,minmax(0,1fr))}.box{height:90px}table{font-size:15px}.stack thead{display:none}.stack tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:2px 0}}
+</style>
+</head>
+<body>
+<header><div class="in">
+<h1>Der Daytrader ist gebaut, aber noch nicht gestartet. Gerade wird gemessen, ob er sich lohnen kann.</h1>
+<p>Das Programm beobachtet Insider-Meldungen der US-Börsenaufsicht SEC und rechnet nach, ob nach unserem frühesten Einstieg noch genug Kursbewegung übrig bleibt. Diese Messung sendet keine Order. Der Daytrader kann Orders nur an ein Paper-Konto schicken, also an ein Übungskonto ohne echtes Geld. Stand: 28.12.2026.</p>
+</div></header>
+<nav aria-label="Abschnitte"><div class="in scroll"><a href="#stand">Stand</a><a href="#funktionen">Funktionen</a><a href="#entscheidungen">Entscheidungen</a><a href="#interaktionen">Interaktionen</a><a href="#setup">Setup</a></div></nav>
+<main>
+
+<section class="z" id="stand"><div class="in">
+<h2>Mehr als die Hälfte der Handelszeit ging bisher verloren</h2>
+<p>Jede Säule ist ein Handelstag. Gefüllt ist der Anteil der Börsenzeit, in dem die Messung den SEC-Feed gelesen hat.</p>
+<div class="days" id="days"></div>
+<p class="note">Rot umrandet: kein Lauf. Gestrichelt: steht noch aus. Das Urteil zählt alle Tage, auch die Ausfälle. So ist es vorab festgelegt.</p>
+<div class="facts">
+<div><span class="num">3 von 14</span>Messtagen liefen ungestört, also mit höchstens 5 Minuten ohne Feed. An 4 Tagen lief gar nichts.</div>
+<div><span class="num">45 %</span>der Handelszeit wurden bisher abgedeckt.</div>
+<div><span class="num">58</span>Kaufsignale liegen in der Handelszeit. Für ein Urteil nötig sind 30 mit brauchbarem Kurs. Wie viele einen haben, ist noch nicht geprüft.</div>
+<div><span class="num">06.01.2027</span>Ab dann darf der Bericht laufen. Vorher bricht er ab, damit niemand bei einem passenden Zwischenstand aufhört.</div>
+</div>
+<div class="two" style="margin-top:34px">
+<div><h3>Warum die Tage fehlen</h3>
+<p>Im Akkubetrieb schläft der Laptop nach 3 Minuten oder beim Zuklappen ein, und die Aufgabe darf ihn nicht wecken. Am Netzteil passiert beides nicht. Am 16.12. wurde er um 18:36 zugeklappt. Von da an fehlt der Feed bis etwa 21:22.</p>
+<p>Vom 19. bis 23.12. war er im Ruhezustand, weil der Akku im Standby leer lief. Am 23.12. lief er ab 17:08 wieder, die Aufgabe startete trotzdem nicht. Der Grund dafür ist nicht belegt.</p></div>
+<div><h3>Was du jetzt tun musst</h3>
+<ul class="steps">
+<li><b>Ab Montag, 28.12., 14:00:</b> Laptop ans Netzteil und angemeldet lassen, an allen sechs restlichen Messtagen bis 22:15.</li>
+<li><b>Sobald die SEC das vierte Quartal 2026 veröffentlicht:</b> die Vorgeschichte ergänzen. 2023 bis Q3 2026 sind seit 27.12. geladen. Signale vom 4. und 5. Januar bleiben bis dahin ohne Insider-Typ. Der <a href="#vorgeschichte">Befehl steht im Setup</a>.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section id="funktionen"><div class="in">
+<h2>Funktionen: Handeln ist gebaut, aber nur für ein Übungskonto</h2>
+<table class="stack"><thead><tr><th>Funktion</th><th>Was sie tut</th><th>Stand</th></tr></thead><tbody>
+<tr><td>Feed lesen (<code>poll</code>)</td><td>Fragt den SEC-Feed alle 0,5 Sekunden ab, im Wechsel mit zwei Verbindungen. Hält fest, wann die SEC eine Meldung annahm und wann wir sie sahen.</td><td><span class="tag ist">gebaut</span></td></tr>
+<tr><td>Käufe erkennen</td><td>Prüft jede Form-4-Meldung mit den Regeln des Insider-Experten.</td><td><span class="tag ist">gebaut</span></td></tr>
+<tr><td>Minutenkurse laden (<code>prices</code>)</td><td>Holt nach Börsenschluss die Kurse des Tages von Yahoo.</td><td><span class="tag ist">gebaut</span></td></tr>
+<tr><td>Insider zuordnen (<code>owners</code>, <code>history</code>)</td><td>Trennt Routinekäufe von Gelegenheitskäufen. Das ist eine Nebenauswertung und ändert das Urteil nicht.</td><td><span class="tag ist">gebaut</span>, Daten bis Q3 2026 geladen</td></tr>
+<tr><td>Urteil fällen (<code>report</code>)</td><td>Berechnet die Bewegung nach dem Einstieg und schreibt WEITER, VERWORFEN oder OFFEN.</td><td><span class="tag ist">gebaut</span>, gesperrt bis 06.01.</td></tr>
+<tr><td>Schnellere Quellen, Server in den USA</td><td>Stufe 1 und 2. Offen. Bedingung: Das Urteil der Latenz-Messung lautet WEITER.</td><td><span class="tag">bedingt geplant</span></td></tr>
+<tr><td>Eigener Testlauf und Backtest</td><td>Stufe 3, vorgezogen am 27.12.2026. Der Testlauf hat eine eigene Datenbank, 5.000 USD Übungsbudget und eine eigene Grenze zum Abschalten. Gewertet wird frühestens ab 06.01.2027. Nach 20 Handelstagen und mindestens 100 bewerteten Trades lautet das Urteil WEITER, VERWORFEN oder OFFEN. Ein Backtest (Nachrechnen mit alten Kursen) ist nicht gebaut und bräuchte bezahlte Minutenkurse.</td><td><span class="tag ist">Testlauf gebaut</span>, nicht gestartet<br><span class="tag fehlt">Backtest nicht vorhanden</span></td></tr>
+<tr><td>Nachrichten und Social Media lesen</td><td>Stufe N. Keine gefundene Studie belegt einen Vorteil, der nach unseren Kosten übrig bleibt. Offen. Bedingung: Eine Studie aus einer Fachzeitschrift oder von einer Universität zeigt einen solchen Vorteil. Nächste Suche im März 2027.</td><td><span class="tag">zurückgestellt</span></td></tr>
+<tr><td>Kaufen und verkaufen</td><td>Kauft nach festen Regeln für höchstens 500 USD, höchstens 10-mal am Tag, und verkauft nach 30 Minuten. Ab 100 USD Tagesverlust kauft es bis zum nächsten Tag nicht mehr, ab 500 USD Verlust schaltet es die Käufe ab. Keine KI entscheidet. Bisher nur gegen einen nachgebauten Broker getestet, noch nie am echten Paper-Konto.</td><td><span class="tag ist">gebaut</span>, nur Paper-Konto</td></tr>
+</tbody></table>
+<p>Der Daytrader nutzt den Broker Alpaca. Die Anbindung an Interactive Brokers gehört zum langfristigen Modus.</p>
+</div></section>
+
+<section class="z" id="entscheidungen"><div class="in">
+<h2>Entscheidungen: Die Regeln stehen fest, bevor Ergebnisse da sind</h2>
+<div class="two">
+<div><h3>Zählt diese Meldung für die Messung?</h3>
+<p>Alle Bedingungen müssen erfüllt sein:</p>
+<ul class="steps">
+<li>Kauf mit Code P, keine Zuteilung und keine Optionsausübung</li>
+<li>Käufer gehört zur Führung oder zum Board, nicht nur Großaktionär</li>
+<li>Kein Kauf aus einem vorab festgelegten Plan (10b5-1)</li>
+<li>Mindestens 25.000 USD je Meldung</li>
+<li>Kein Fonds, REIT, Royalty Trust oder SPAC</li>
+<li>Angenommen ab 15:30 und gesehen spätestens 30 Minuten vor Börsenschluss, am selben Tag</li>
+</ul></div>
+<div><h3>Wie wird gerechnet?</h3>
+<ul class="steps">
+<li><b>Einstieg:</b> erster Minutenkurs, nachdem wir die Meldung gesehen haben</li>
+<li><b>Ausstieg:</b> letzter Kurs innerhalb von 30 Minuten danach</li>
+<li><b>Kosten:</b> 1,0 %, je 0,5 % beim Kauf und beim Verkauf</li>
+<li><b>Fehlender Kurs:</b> Ist ein Kurs mehr als 5 Minuten entfernt, zählt die Meldung als „ohne Kurs“.</li>
+<li><b>Unsicherheit:</b> 90-%-Intervall aus 10.000 Ziehungen ganzer Handelstage</li>
+</ul>
+<p class="note">Gebühren, Steuer und die Zeit für KI und Order sind nicht eingerechnet. Die echte Hürde liegt also höher als 1,0 %.</p></div>
+</div>
+
+<h3 style="margin-top:26px">Wie das Urteil entsteht</h3>
+<div class="two calc">
+<div>
+<label for="n">Meldungen mit Kurs: <output id="on"></output><input type="range" id="n" min="5" max="100" value="45"></label>
+<label for="m">Mittlere Bewegung nach dem Einstieg: <output id="om"></output><input type="range" id="m" min="-1" max="3" step="0.1" value="0.4"></label>
+<label for="w">Unsicherheit nach oben und unten: <output id="ow"></output><input type="range" id="w" min="0.1" max="2" step="0.1" value="0.5"></label>
+<p class="note">Die Werte sind frei gewählte Beispiele, keine Messergebnisse.</p>
+</div>
+<div aria-live="polite"><p class="num" id="urteil"></p><p id="grund"></p><p id="folge"></p></div>
+</div>
+
+<h3 style="margin-top:34px">Schon beschlossen</h3>
+<table class="stack"><thead><tr><th>Datum</th><th>Beschluss</th><th>Grund</th></tr></thead><tbody>
+<tr><td>07.12.2026</td><td>Day Trading wird in Stufen verfolgt, jede mit vorab festgelegtem Urteil.</td><td>Der Beschluss gilt für die Arbeit, nicht für Geld.</td></tr>
+<tr><td>09.12.2026</td><td>Nachrichten und Social Media sind zurückgestellt. Die nächste Studiensuche ist im März 2027.</td><td>Die stärkste Studie findet im Mittel 0,50 % je Meldung, also halb so viel wie unsere Kosten.</td></tr>
+<tr><td>13.12.2026</td><td>Die Messung endet am 05.01.2027. Lautet das Urteil OFFEN, läuft sie einmalig bis 03.02.2027 weiter.</td><td>Ohne festes Ende könnte man bei einem passenden Ergebnis aufhören.</td></tr>
+</tbody></table>
+
+<h3>Von dir zu entscheiden, falls es WEITER heißt</h3>
+<p>Für den Testlauf auf dem Paper-Konto stehen Budget und Grenzen fest, das Programm handelt dort allein. Für echtes Geld ist noch offen:</p>
+<ul class="steps">
+<li><b>Budget</b> und die Verlustgrenze, ab der der Modus sich abschaltet</li>
+<li><b>Positionsgröße</b>, Höchstzahl der Trades pro Tag und Ausstieg bei Verlust</li>
+<li><b>Bezahlte Minutenkurse</b>: Das Konzept erlaubt bisher nur kostenlose Daten.</li>
+<li><b>Freigabe</b>: ob jede Order einzeln bestätigt wird oder das Programm allein handelt</li>
+</ul>
+<p>WEITER wäre nur die Erlaubnis, die nächste Stufe zu untersuchen. Die Ausgangslage ist schlecht: In Taiwan erzielte weniger als 1 % der Daytrader verlässlich Gewinn nach Kosten (Barber, Lee, Liu &amp; Odean, <i>Journal of Financial Markets</i>, 2014).</p>
+</div></section>
+
+<section id="interaktionen"><div class="in">
+<h2>Interaktionen: Die Messung läuft über eine eigene Datenbank</h2>
+<figure><div class="scroll" tabindex="0" role="group" aria-label="Schaubild, seitlich scrollbar">
+<svg viewBox="0 0 1000 350" role="img" aria-label="SEC-Feed und Yahoo liefern an das Messprogramm, das in eine eigene Datenbank schreibt. Daraus entsteht der Bericht für dich. Die Messung hat keine Verbindung zum Broker." font-family="Inter,Segoe UI,sans-serif" font-size="15" fill="currentColor">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5">
+<rect x="10" y="40" width="170" height="70"/><rect x="10" y="150" width="170" height="70"/>
+<rect x="320" y="40" width="190" height="180"/><rect x="630" y="95" width="150" height="70"/><rect x="870" y="95" width="120" height="70"/>
+<rect x="320" y="275" width="190" height="60"/><rect x="630" y="275" width="150" height="60" stroke-dasharray="6 5"/>
+<g marker-end="url(#a)"><path d="M180 75H318"/><path d="M180 185H318"/><path d="M510 130H628"/><path d="M780 130H868"/><path d="M415 275V222"/></g></g>
+<g text-anchor="middle"><g font-weight="600"><text x="95" y="71">SEC</text><text x="95" y="181">Yahoo</text><text x="415" y="120">Messprogramm</text><text x="705" y="126">Datenbank</text><text x="930" y="126">Du</text><text x="415" y="301">Windows-Aufgabe</text><text x="705" y="301">Broker</text></g>
+<g font-size="14"><text x="95" y="93">Form-4-Meldungen</text><text x="95" y="203">Minutenkurse</text><text x="415" y="143">poll, prices, owners</text><text x="705" y="148">latency.sqlite</text><text x="930" y="148">liest das Urteil</text><text x="415" y="322">Mo bis Fr, 14:00</text><text x="705" y="322">Messung: keine Order</text>
+<text x="249" y="65">alle 0,5 s</text><text x="249" y="175">nach Schluss</text><text x="569" y="120">schreibt</text><text x="824" y="120">report</text></g></g>
+<text x="427" y="254" font-size="14">startet</text>
+</svg></div>
+<figcaption>Das Bild zeigt die Messung. Der Daytrader liest <code>latency.sqlite</code> nur, führt seine eigene Datenbank <code>daytrader.sqlite</code> und schickt Orders nur im Paper-Modus an Alpaca. Mit dem langfristigen Modus teilt er weder Datenbank noch Portfolio. Gemeinsam sind die Regeln des Insider-Experten.</figcaption></figure>
+
+<h3>So läuft ein Messtag (deutsche Zeit)</h3>
+<table class="stack"><thead><tr><th>Uhrzeit</th><th>Was das Programm tut</th><th>Was du tust</th></tr></thead><tbody>
+<tr><td>14:00</td><td>Aufgabe startet und wartet</td><td>Laptop am Netzteil, angemeldet, online</td></tr>
+<tr><td>15:25</td><td>Stellt die Uhr und beginnt mit dem Feed. Weicht die Uhr mehr als 2 Sekunden ab, bricht es ab und versucht es nach 60 Sekunden neu.</td><td>nichts</td></tr>
+<tr><td>15:30 bis 22:00</td><td>Speichert jede neue Meldung mit Sekundenzeit</td><td>keine großen SEC-Abrufe nebenher</td></tr>
+<tr><td>22:12</td><td>Lädt Minutenkurse und Insider nach</td><td>erst nach etwa 22:15 ausschalten</td></tr>
+<tr><td>danach</td><td>Schreibt „Ende, poll vollständig“ ins Protokoll</td><td>Protokoll und Uhrzeiten kurz prüfen</td></tr>
+</tbody></table>
+<p class="note">„Vollständig“ heißt nur, dass das Programm bis zum Ende lief. Auch der 17.12. trägt diesen Vermerk, obwohl nur 16 % der Handelszeit abgedeckt waren.</p>
+</div></section>
+
+<section class="z" id="setup"><div class="in">
+<h2>Setup: Auf diesem Rechner fehlt nur noch wenig</h2>
+<div class="two">
+<div><h3>Jetzt noch offen</h3>
+<p><b>Netzteil anschließen.</b> Mehr ist gegen das Einschlafen nicht nötig: Am Netz sind Standby und Zuklappen schon abgeschaltet und Wecken erlaubt.</p>
+<p><b>Paper-Konto für den Daytrader anlegen.</b> Bei Alpaca ein „Paper Only Account“ mit 5.000 USD Übungsguthaben. Die beiden Schlüssel trägst du selbst in <code>.env</code> ein. Das Konto muss vor dem ersten gewerteten Lauf leer sein: keine Positionen, keine offenen Orders.</p>
+<p id="vorgeschichte"><b>Vorgeschichte der Insider ergänzen.</b> Sobald die SEC das vierte Quartal 2026 veröffentlicht, außerhalb von 15:25 bis 22:15 an Handelstagen. Schon geladene Quartale überspringt der Befehl:</p>
+<div class="cmd"><pre><code>.venv\Scripts\python -m finance_ai.latency history --from 2023q1 --to 2026q4</code></pre></div>
+<p><b>Läuft die Aufgabe nicht von selbst?</b> So wie am 23.12. startest du sie von Hand, in einer PowerShell als Administrator:</p>
+<div class="cmd"><pre><code>Start-ScheduledTask -TaskName 'finance-AI Latenz-Messung'</code></pre></div>
+<p><b>Protokoll von heute ansehen:</b></p>
+<div class="cmd"><pre><code>Get-Content data\logs\latency-$(Get-Date -Format yyyy-MM-dd).log -Tail 15</code></pre></div>
+<p><b>Ab dem 06.01.2027 das Urteil erzeugen:</b></p>
+<div class="cmd"><pre><code>.venv\Scripts\python -m finance_ai.latency report</code></pre></div>
+<p class="note">Das Ergebnis steht dann in <code>docs/LATENZ-MESSUNG.md</code>.</p></div>
+<div><h3>Neu einrichten, auf einem anderen Rechner</h3>
+<p>Nötig sind Windows und Python 3.12. Alle Befehle laufen im Projektordner. Nur ein Rechner sollte messen.</p>
+<p><b>Umgebung anlegen:</b></p>
+<div class="cmd"><pre><code>py -3.12 -m venv .venv</code></pre></div>
+<div class="cmd"><pre><code>.venv\Scripts\python -m pip install -e ".[dev]"</code></pre></div>
+<p><b>Kennung für die SEC eintragen.</b> Die SEC verlangt Name und Kontaktadresse. Datei kopieren und <code>SEC_USER_AGENT</code> ausfüllen. Die <code>.env</code> gehört nie auf GitHub.</p>
+<div class="cmd"><pre><code>Copy-Item .env.example .env</code></pre></div>
+<p><b>Aufgabe einrichten,</b> in einer PowerShell als Administrator, weil sie die Uhr stellt:</p>
+<div class="cmd"><pre><code>powershell -ExecutionPolicy Bypass -File scripts\register-latency-task.ps1</code></pre></div>
+<p><b>Prüfen,</b> wann sie als Nächstes startet:</p>
+<div class="cmd"><pre><code>Get-ScheduledTaskInfo -TaskName 'finance-AI Latenz-Messung'</code></pre></div>
+<p class="note">Die Messung braucht kein Brokerkonto, keinen KI-Schlüssel und keinen bezahlten Datendienst.</p></div>
+</div>
+</div></section>
+</main>
+<footer><div class="in">
+<p>Quellen im Projekt: <code>docs/LATENZ-BETRIEB.md</code>, <code>docs/plans/2026-12-06-latenz-messung.md</code>, <code>docs/plans/2026-12-07-stufe-n-studienlage.md</code>, <code>docs/WEG-ZUM-ECHTEN-GELD.md</code> (Abschnitt 8), <code>docs/BROKER.md</code>, <code>docs/plans/2026-12-27-daytrader-entwurf.md</code> und <code>src/finance_ai/latency/</code>. Die Studienangaben stammen aus diesen Dokumenten.</p>
+<p>Laufzeiten aus der Messdatenbank und dem Windows-Ereignisprotokoll vom 27.12.2026. Kursergebnisse wurden dafür nicht angesehen. Die Seite aktualisiert sich nicht selbst.</p>
+</div></footer>
+<script>
+{
+const $=i=>document.getElementById(i),de=(x,k=1)=>x.toLocaleString('de-DE',{minimumFractionDigits:k,maximumFractionDigits:k});
+// Tag, abgedeckter Anteil der Handelszeit in % (-1: steht noch aus)
+const T=[['07.',43],['08.',0],['09.',2],['10.',99],['11.',99],['14.',95],['15.',50],['16.',50],['17.',16],['18.',99],['21.',0],['22.',0],['23.',0],['24.',99],['28.',-1],['29.',-1],['30.',-1],['31.',-1],['04.',-1],['05.',-1]];
+$('days').innerHTML=T.map(([d,p])=>`<div class="d ${p<0?'open':p?'':'none'}"><span>${p<0?'–':p+' %'}</span><div class="box"><i style="height:${Math.max(p,0)}%"></i></div>${d}</div>`).join('');
+const calc=()=>{
+  const n=+$('n').value,m=+$('m').value,w=+$('w').value,lo=m-w,hi=m+w;
+  $('on').textContent=n;$('om').textContent=de(m)+' %';$('ow').textContent=de(w)+' Prozentpunkte';
+  const r=`Das Intervall reicht von ${de(lo)} % bis ${de(hi)} %, die Hürde liegt bei 1,0 %.`,e=1e-9;
+  const [u,g,f]=n<30?['OFFEN',`Mit ${n} Meldungen sind es weniger als 30.`,'Die Messung läuft einmalig bis 03.02.2027 weiter.']
+    :lo>1+e?['WEITER',r,'Stufe 1 und 2 werden untersucht: schnellere Quellen und Server in den USA. Echtes Geld wird nicht gehandelt.']
+    :hi<1-e?['VERWORFEN',r,'Das spricht gegen Day Trading auf Insider-Meldungen. Der Testlauf auf dem Paper-Konto hat sein eigenes Urteil.']
+    :['OFFEN',r+' Sie liegt also im Intervall.','Die Messung läuft einmalig bis 03.02.2027 weiter.'];
+  $('urteil').textContent=u;$('grund').textContent=g;$('folge').textContent=f;
+};
+for(const i of['n','m','w'])$(i).addEventListener('input',calc);calc();
+for(const c of document.querySelectorAll('.cmd')){
+  const b=document.createElement('button');b.type='button';b.textContent='Kopieren';c.append(b);
+  b.addEventListener('click',async()=>{const t=c.querySelector('code');try{await navigator.clipboard.writeText(t.textContent);b.textContent='Kopiert'}catch{getSelection().selectAllChildren(t);b.textContent='Markiert, jetzt Strg+C'}setTimeout(()=>b.textContent='Kopieren',2000)});
+}
+}
+</script>
+</body>
+</html>
