@@ -13,6 +13,7 @@ dem Paper-Konto.
 | `api.py` | Schnittstelle `Broker`: Kontowert, Bargeld, Bestände, Market-Order aufgeben, Status über die Client-Order-ID abfragen |
 | `fake.py` | `FakeBroker` für Tests. Kann ablehnen, nicht senden, die Antwort verlieren, die Order verlieren und teilweise ausführen |
 | `ibkr.py` | `IbkrBroker`: Interactive Brokers über IB Gateway oder TWS |
+| `alpaca.py` | `AlpacaBroker`: Alpaca über HTTP, für den Daytrader |
 | `journal.py` | `OrderJournal`: jede Order höchstens einmal zum Broker |
 | `abgleich.py` | Bestände beim Broker gegen die aus dem Journal |
 | `abschaltung.py` | Kaufsperre ab −25 % zur Einzahlung |
@@ -95,6 +96,31 @@ ein Schein-Gateway mit den Datentypen von `ib_async`. Einrichten:
 - **Andere Wertpapiere** im Konto meldet er als `FREMD:…`. Das hält das Konto an,
   bis sie beim Broker aufgelöst sind. `fortsetzen --bestand-uebernehmen` lehnt
   sie ab.
+
+## Alpaca Paper
+
+**Am echten Paper-Konto ist der Adapter noch nie gelaufen.** Getestet ist er gegen
+einen Schein-Transport mit Antworten nach der Doku (docs.alpaca.markets/us/reference,
+gelesen am 28.12.2026). Den ersten Kontakt prüft der Kontoinhaber mit
+`.venv\Scripts\python -m pytest tests/test_broker_alpaca.py -m network`. Der Test
+liest nur Kontowert und Bestand.
+
+- **Nur Paper.** `https://paper-api.alpaca.markets` steht fest im Code und ist nicht
+  einstellbar. Kurse kommen von `https://data.alpaca.markets`, dort gibt es keine Orders.
+- **Schlüssel.** `ALPACA_API_KEY` und `ALPACA_SECRET_KEY` trägt der Kontoinhaber selbst
+  in `.env` ein, und zwar die des Paper-Kontos. Sie stehen in keiner Meldung.
+  Umleitungen befolgt der Adapter nicht, sonst gingen die Schlüssel mit.
+- **Order.** Market, nur für den Tag, nur ganze Stück, `Order.id` ist die
+  `client_order_id`. Bei geschlossener Börse geht nichts hinaus (`NotSent`).
+- **Kein Leerverkauf, kein Kredit.** Ein Verkauf geht nur bis zum Bestand, ein Kauf nur
+  mit Kurs und bis zum Bargeld. Geprüft wird mit dem letzten Handel an der Börse IEX,
+  der Ausführungskurs kann höher liegen. Offene Orders zählt der Adapter nicht mit.
+- **Unklar bleibt unklar.** Zeitüberschreitung, 5xx oder eine unlesbare Antwort nach dem
+  Senden ergibt `OutcomeUnknown`. Nur 429 und eine nie aufgebaute Verbindung gelten als
+  nicht gesendet. Ein unbekannter Status ist ein Fehler.
+- **Storno.** Nach dem Stornieren liest der Adapter den Stand neu. Er kann noch offen
+  sein (`pending_cancel`).
+- **Andere Wertpapiere** im Konto meldet er als `FREMD:…`.
 
 ## Noch offen
 

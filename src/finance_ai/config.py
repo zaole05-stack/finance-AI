@@ -122,6 +122,27 @@ def ibkr_zugang() -> IbkrZugang:
     return IbkrZugang(konto, int(port))
 
 
+@dataclass(frozen=True, slots=True)
+class AlpacaZugang:
+    key: str = field(repr=False)
+    secret: str = field(repr=False)
+
+
+def alpaca_zugang() -> AlpacaZugang:
+    """Schlüssel des Paper-Kontos bei Alpaca.
+
+    Fehlermeldungen nennen nur den Namen der Variablen, nie ihren Wert.
+    """
+    werte = []
+    for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
+        wert = os.environ.get(name, "").strip()
+        # Andere Zeichen wiese `http.client` ab, mit dem Schlüssel in der Meldung.
+        if not wert or not all("!" <= c <= "~" for c in wert):
+            raise MissingSetting(f"{name} fehlt oder ist nicht brauchbar.")
+        werte.append(wert)
+    return AlpacaZugang(*werte)
+
+
 def push_url() -> str | None:
     """Geheime Adresse des Push-Diensts. None: kein Push eingerichtet."""
     value = os.environ.get("FINANCE_AI_PUSH_URL", "").strip()
