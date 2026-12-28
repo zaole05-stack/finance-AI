@@ -147,6 +147,13 @@ def gekauft(conn: sqlite3.Connection, tag: date) -> list[str]:
     return [t.ticker for t in schattentrades(conn, tag)]
 
 
+def entscheidungen_je_grund(conn: sqlite3.Connection) -> dict[str | None, int]:
+    """Zahl der Entscheidungen je Grund, None steht für einen Kauf."""
+    return dict(
+        conn.execute("SELECT grund, COUNT(*) FROM dt_entscheidungen GROUP BY grund ORDER BY grund")
+    )
+
+
 def tag_merken(conn: sqlite3.Connection, tag: date, modus: str) -> None:
     """Hält fest, dass an `tag` gelaufen wurde. Der erste Modus des Tages bleibt."""
     with conn:

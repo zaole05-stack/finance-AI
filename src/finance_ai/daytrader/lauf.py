@@ -57,7 +57,7 @@ def lauf(
     clock: Callable[[], datetime],
     sleep: Callable[[float], None],
     bis: time | None,
-    probe: bool,  # noch ohne Wirkung, ein Probelauf unterscheidet sich erst mit der Periode
+    probe: bool,  # hier ohne Wirkung: Die Periode startet `__main__`
 ) -> None:
     """Jede Sekunde eine Runde, bis es in New York `bis` ist (ohne `bis` endlos)."""
     unlesbar_seit: datetime | None = None

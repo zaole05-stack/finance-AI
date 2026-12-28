@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from daytrader_welt import T0, sichtung
+from daytrader_welt import T0, balken, sichtung
 
 from finance_ai.core.settings import DEFAULT_BENCHMARK
 from finance_ai.daytrader import buch
@@ -14,11 +14,6 @@ from finance_ai.paper_trading.market_data import Bar
 
 ENTSCHIEDEN = T0 + timedelta(seconds=20)
 TAG = date(2027, 1, 6)
-
-
-def balken(minute: int, open_: str, close: str) -> Bar:  # Minuten nach 10:00 ET
-    start = T0 + timedelta(minutes=minute)
-    return Bar("ABC", start, start + timedelta(minutes=1), Decimal(open_), Decimal(close))
 
 
 @pytest.fixture
