@@ -114,10 +114,14 @@ liest nur Kontowert und Bestand.
   `client_order_id`. Bei geschlossener Börse geht nichts hinaus (`NotSent`).
 - **Kein Leerverkauf, kein Kredit.** Ein Verkauf geht nur bis zum Bestand, ein Kauf nur
   mit Kurs und bis zum Bargeld. Geprüft wird mit dem letzten Handel an der Börse IEX,
-  der Ausführungskurs kann höher liegen. Offene Orders zählt der Adapter nicht mit.
+  der Ausführungskurs kann höher liegen. Kennt die Kurs-API den Ticker nicht (400 oder
+  404), wird der Kauf endgültig abgelehnt. Offene Orders zählt der Adapter nicht mit.
 - **Unklar bleibt unklar.** Zeitüberschreitung, 5xx oder eine unlesbare Antwort nach dem
   Senden ergibt `OutcomeUnknown`. Nur 429 und eine nie aufgebaute Verbindung gelten als
   nicht gesendet. Ein unbekannter Status ist ein Fehler.
+- **Ablehnung.** 403 ist endgültig. Nach 422 fragt der Adapter die Order über ihre ID ab,
+  denn es kann sie schon geben: Gefunden zählt ihr Stand, unbekannt heißt abgelehnt,
+  und ohne Antwort bleibt der Ausgang unklar (`OutcomeUnknown`).
 - **Storno.** Nach dem Stornieren liest der Adapter den Stand neu. Er kann noch offen
   sein (`pending_cancel`).
 - **Andere Wertpapiere** im Konto meldet er als `FREMD:…`.

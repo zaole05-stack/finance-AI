@@ -46,7 +46,7 @@ from finance_ai.core.models import Side
 
 PAPER_URL = "https://paper-api.alpaca.markets"
 DATEN_URL = "https://data.alpaca.markets"  # nur Kurse, hier gibt es keine Orders
-TIMEOUT = 5  # Sekunden je Anfrage
+TIMEOUT = 5  # Sekunden je Schritt am Socket (Verbinden, Lesen), nicht je Anfrage
 
 _TICKER = re.compile(r"[A-Z]{1,6}(\.[A-Z]{1,2})?")
 _ORDER_ID = re.compile(r"[A-Za-z0-9-]+")
@@ -145,9 +145,11 @@ class AlpacaBroker:
             raise OutcomeUnknown(self._netzfehler(error)) from None
         if antwort.status == 429:
             raise NotSent(self._meldung(antwort))
-        if antwort.status in (403, 422) and isinstance(antwort.body, dict):
-            return abgelehnt(self._meldung(antwort))
         try:
+            if antwort.status in (403, 422) and isinstance(antwort.body, dict):
+                # 422 kann auch heißen, dass es die Order unter dieser ID schon gibt.
+                bekannt = self.order_status(client_order_id) if antwort.status == 422 else None
+                return bekannt or abgelehnt(self._meldung(antwort))
             return self._stand(antwort, client_order_id)
         except BrokerError as error:
             raise OutcomeUnknown(str(error)) from error
@@ -183,7 +185,8 @@ class AlpacaBroker:
             return None
         antwort = self._abfrage(
             "GET", f"{DATEN_URL}/v2/stocks/{quote(ticker, safe='')}/trades/latest?feed=iex")
-        if _unbekannt(antwort):
+        # 400 heißt hier: Die Kurs-API kennt den Ticker nicht. Das ändert kein neuer Versuch.
+        if antwort.status in (400, 404) and isinstance(antwort.body, dict):
             return None
         if antwort.status != 200 or not isinstance(antwort.body, dict):
             raise self._fehler(antwort)
@@ -257,7 +260,9 @@ class AlpacaBroker:
         if status is OrderStatus.OPEN and ausgefuehrt:
             status = OrderStatus.PARTIALLY_FILLED
         return BrokerOrder(client_order_id, _text(order, "symbol"), Side(seite), stueck, status,
-                           filled_quantity=ausgefuehrt, avg_price=preis, broker_order_id=nummer)
+                           filled_quantity=ausgefuehrt, avg_price=preis, broker_order_id=nummer,
+                           # Einen Grund nennt Alpaca in der Order nicht.
+                           reason="Alpaca meldet rejected" if status is OrderStatus.REJECTED else "")
 
     def _fehler(self, antwort: Antwort) -> BrokerError:
         return BrokerError(self._meldung(antwort))
@@ -272,8 +277,7 @@ class AlpacaBroker:
     def _geschwaerzt(self, text: str) -> str:
         """Für den Fall, dass eine Antwort oder ein Fehler einen Schlüssel wiederholt."""
         for wert in (self._zugang.key, self._zugang.secret):
-            if wert:
-                text = text.replace(wert, "***")
+            text = text.replace(wert, "***")
         return text
 
 

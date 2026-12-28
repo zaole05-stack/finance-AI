@@ -163,6 +163,7 @@ def test_antwort_zu_einer_anderen_order_ist_ein_fehler():
     ("ABC?x=1", "5", [], "Ticker"), ("ABC\n", "5", [], "Ticker"), ("abc", "5", [], "Ticker"),
     ("ABC", "0", [], "ganze"), ("ABC", "-5", [], "ganze"), ("ABC", "NaN", [], "ganze"),
     ("ABC", "5", [Antwort(200, {"symbol": "ABC"})], "Kurs"),
+    ("ABC", "5", [Antwort(400, {"message": "invalid symbol"})], "Kurs"),
 ])
 def test_ablehnung_vor_dem_senden(ticker, stueck, antworten, grund):
     b, leitung = broker(*antworten)
@@ -211,11 +212,40 @@ def test_fehler_beim_senden(antwort, fehler):
         b.place_order("c1", "ABC", Side.BUY, D("25"))
 
 
-@pytest.mark.parametrize("status", [403, 422])
-def test_ablehnung_von_alpaca_ist_rejected_kein_fehler(status):
-    b, _ = broker(KURS, KONTO, beispiel("order_abgelehnt", status))
+@pytest.mark.parametrize("antworten", [
+    [beispiel("order_abgelehnt", 403)],
+    [beispiel("order_abgelehnt", 422), beispiel("order_unbekannt", 404)],
+])
+def test_ablehnung_von_alpaca_ist_rejected_kein_fehler(antworten):
+    b, leitung = broker(KURS, KONTO, *antworten)
     stand = b.place_order("c1", "ABC", Side.BUY, D("25"))
     assert stand.status is OrderStatus.REJECTED and "buying power" in stand.reason
+    assert leitung.antworten == []
+
+
+def test_422_zu_einer_vorhandenen_order_gibt_deren_stand():
+    """Eine doppelte `client_order_id` ist keine Ablehnung: Die Order gibt es schon."""
+    b, leitung = broker(KURS, KONTO, Antwort(422, {"message": "client_order_id must be unique"}),
+                        order("filled", "25", "20.1"))
+    stand = b.place_order("c1", "ABC", Side.BUY, D("25"))
+    assert (stand.status, stand.filled_quantity) == (OrderStatus.FILLED, D(25))
+    assert leitung.anfragen[-1][:2] == (
+        "GET", "https://paper-api.alpaca.markets/v2/orders:by_client_order_id?client_order_id=c1")
+
+
+@pytest.mark.parametrize("nachfrage", [
+    TimeoutError(), Unerreichbar("weg"), Antwort(429, {"message": "rate limit"}),
+    Antwort(404, "<html>"), order("etwas_neues"),
+])
+def test_422_ohne_geklaerten_stand_ist_unklar(nachfrage):
+    b, _ = broker(KURS, KONTO, beispiel("order_abgelehnt", 422), nachfrage)
+    with pytest.raises(OutcomeUnknown):
+        b.place_order("c1", "ABC", Side.BUY, D("25"))
+
+
+def test_status_rejected_hat_einen_grund():
+    b, _ = broker(KURS, KONTO, order("rejected"))
+    assert b.place_order("c1", "ABC", Side.BUY, D("25")).reason == "Alpaca meldet rejected"
 
 
 # --- Storno ----------------------------------------------------------------------------
@@ -279,6 +309,11 @@ def test_unbrauchbarer_kurs_ist_ein_fehler(trade):
     b, _ = broker(Antwort(200, {"symbol": "ABC", "trade": trade}))
     with pytest.raises(BrokerError):
         b.letzter_kurs("ABC")
+
+
+def test_400_ohne_json_ist_kein_fehlender_kurs():
+    with pytest.raises(BrokerError):
+        broker(Antwort(400, "<html>"))[0].letzter_kurs("ABC")
 
 
 @pytest.mark.parametrize("ticker", ["ABC/../../v2/orders", "ABC?feed=sip", "ABC#x", "..", "@x", ""])
@@ -394,6 +429,18 @@ def test_unbrauchbarer_schluessel_nennt_nur_die_variable(monkeypatch, name, wert
     monkeypatch.setenv(name, wert)
     with pytest.raises(MissingSetting) as fehler:
         alpaca_zugang()
+    text = str(fehler.value)
+    assert name in text and "falsch" not in text and "test-" not in text
+
+
+@pytest.mark.parametrize("werte, name", [
+    (("falsch\nwert", "test-secret"), "ALPACA_API_KEY"),
+    (("test-key", "falsch\x00wert"), "ALPACA_SECRET_KEY"),
+    (("", "test-secret"), "ALPACA_API_KEY"),
+])
+def test_auch_direkt_gebauter_zugang_wird_geprueft(werte, name):
+    with pytest.raises(MissingSetting) as fehler:
+        AlpacaZugang(*werte)
     text = str(fehler.value)
     assert name in text and "falsch" not in text and "test-" not in text
 

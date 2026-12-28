@@ -127,20 +127,20 @@ class AlpacaZugang:
     key: str = field(repr=False)
     secret: str = field(repr=False)
 
+    def __post_init__(self) -> None:
+        for name, wert in (("ALPACA_API_KEY", self.key), ("ALPACA_SECRET_KEY", self.secret)):
+            # Andere Zeichen wiese `http.client` ab, mit dem Schlüssel in der Meldung.
+            if not wert or not all("!" <= c <= "~" for c in wert):
+                raise MissingSetting(f"{name} fehlt oder ist nicht brauchbar.")
+
 
 def alpaca_zugang() -> AlpacaZugang:
     """Schlüssel des Paper-Kontos bei Alpaca.
 
     Fehlermeldungen nennen nur den Namen der Variablen, nie ihren Wert.
     """
-    werte = []
-    for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
-        wert = os.environ.get(name, "").strip()
-        # Andere Zeichen wiese `http.client` ab, mit dem Schlüssel in der Meldung.
-        if not wert or not all("!" <= c <= "~" for c in wert):
-            raise MissingSetting(f"{name} fehlt oder ist nicht brauchbar.")
-        werte.append(wert)
-    return AlpacaZugang(*werte)
+    return AlpacaZugang(os.environ.get("ALPACA_API_KEY", "").strip(),
+                        os.environ.get("ALPACA_SECRET_KEY", "").strip())
 
 
 def push_url() -> str | None:
