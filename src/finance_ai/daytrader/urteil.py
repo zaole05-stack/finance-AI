@@ -175,9 +175,6 @@ def _offene_papertage(conn: sqlite3.Connection) -> list[date]:
 
 
 def _paper_zeilen(conn: sqlite3.Connection, bedingung: str) -> list[sqlite3.Row]:
-    # dt_paper legt erst der Paper-Modus an.
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dt_paper'").fetchone():
-        return []
     # `bedingung` ist nur fester Text aus diesem Modul.
     query = f"SELECT tag, kosten, erloes FROM dt_paper WHERE {bedingung} ORDER BY tag"
     return conn.execute(query).fetchall()

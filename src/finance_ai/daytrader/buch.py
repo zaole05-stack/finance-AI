@@ -1,4 +1,4 @@
-"""Schattenbuch, Handelstage und Sperren in `daytrader.sqlite`.
+"""Schattenbuch, Handelstage, Sperren und die Tabellen der Paper-Trades in `daytrader.sqlite`.
 
 Zeiten werden in UTC als Text gespeichert, Beträge als Text (`Decimal`).
 """
@@ -57,6 +57,25 @@ CREATE TABLE IF NOT EXISTS dt_periode (
     start          TEXT NOT NULL,
     ende           TEXT NOT NULL,
     verlaengert    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dt_paper (
+    accession      TEXT PRIMARY KEY,
+    ticker         TEXT NOT NULL,
+    tag            TEXT NOT NULL,
+    kauf_id        TEXT,
+    stueck         TEXT NOT NULL DEFAULT '0',
+    kosten         TEXT NOT NULL DEFAULT '0',
+    gekauft_at     TEXT,
+    erloes         TEXT,
+    verkauft_at    TEXT,
+    ohne_order     TEXT,
+    preis_alter_s  REAL,
+    preis_dauer_s  REAL
+);
+CREATE TABLE IF NOT EXISTS dt_verkaeufe (
+    order_id       TEXT PRIMARY KEY,
+    accession      TEXT NOT NULL,
+    gesendet_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS minute_bars (
     ticker         TEXT NOT NULL,
