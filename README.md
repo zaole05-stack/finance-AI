@@ -13,7 +13,7 @@ Specialised agents watch sources one person has no time to follow (insider purch
 | M2 Insider expert on SEC Form 4 (Atom feed) | done |
 | M3 Decision agent with shadow evaluation per expert | done |
 | M4 Streamlit dashboard | done |
-| Technical test on a broker paper account | order journal, reconciliation, shutdown, alerts and daily mail built and tested against a fake broker ([PILOT.md](docs/PILOT.md)); adapters for Interactive Brokers and Alpaca are built, neither has run against a real paper account yet |
+| Technical test on a broker paper account | order journal, reconciliation, shutdown, alerts and daily mail built and tested against a fake broker ([PILOT.md](docs/PILOT.md)); adapters for Interactive Brokers and Alpaca are built, neither has run against a real paper account yet (as of 2026-12-28) |
 | Continuous paper run | ready, not started (the team still has to settle open rules, which are frozen at the start) |
 | Backtest of the insider expert | built, full run open |
 | Latency measurement (can a day-trading mode work at all?) | running, verdict early January 2027 |
@@ -108,7 +108,7 @@ Vorher machst du als Kontoinhaber selbst:
 .venv\Scripts\python -m pytest tests/test_broker_alpaca.py -m network
 ```
 
-Dann die Messdatenbank kopieren:
+Dann die Messdatenbank kopieren. Kopiere vor 14:00 Uhr, bevor die Messung am Nachmittag startet. Während sie schreibt, kann die Kopie kaputt sein.
 
 ```powershell
 New-Item -ItemType Directory -Force data
@@ -134,7 +134,7 @@ Probelauf während der US-Handelszeit (`--bis` ist die Uhrzeit in New York), dan
 
 ### Start (Kontoinhaber), erst ab 06.01.2027
 
-Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
+Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Dann entscheide vor dem Umstellen, ob sie mit dem Code aus `main` weiterlaufen darf. Bis dahin starte nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
 
 ```powershell
 Set-Location ..\finance-AI
@@ -164,7 +164,7 @@ Stand ansehen, und nach dem Ende des Testzeitraums das Urteil:
 
 ### Nur im Störfall
 
-Im gewerteten Lauf startest du diese Befehle im Hauptordner `finance-AI`, bei einem Probelauf im Ordner `finance-AI-daytrader`. Beide Befehle zeigen so nur, was sie täten. Sieh dir das zuerst an und kläre die Ursache. Dann wiederholst du den Befehl mit `--bestaetigen`. `ABC` steht für das Kürzel der Aktie. Eine Position aus einem Probelauf verkaufst du zusätzlich mit `--db data\probe-daytrader.sqlite`. Verkaufe Käufe des Daytraders nie von Hand im Alpaca-Dashboard: Das Programm kann das noch nicht ausbuchen.
+Im gewerteten Lauf startest du diese Befehle im Hauptordner `finance-AI`, bei einem Probelauf im Ordner `finance-AI-daytrader`. Beide Befehle zeigen so nur, was sie täten. Sieh dir das zuerst an und kläre die Ursache. Dann wiederholst du den Befehl mit `--bestaetigen`. `ABC` steht für das Kürzel der Aktie. Nach einem Probelauf brauchen beide Befehle zusätzlich `--db data\probe-daytrader.sqlite`. Verkaufe Käufe des Daytraders nie von Hand im Alpaca-Dashboard: Das Programm kann das noch nicht ausbuchen.
 
 ```powershell
 .venv\Scripts\python -m finance_ai.daytrader notverkauf --ticker ABC
