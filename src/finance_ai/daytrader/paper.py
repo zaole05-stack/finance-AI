@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from finance_ai.boersenzeiten import boerse_offen, sitzung
-from finance_ai.broker.abgleich import reconcile_journal
+from finance_ai.broker.abgleich import Difference, reconcile_journal
 from finance_ai.broker.alpaca import Kurs
 from finance_ai.broker.api import ZERO, BrokerError, KuendbarerBroker, NotSent, OrderStatus
 from finance_ai.broker.journal import JournalEntry, OrderJournal
@@ -32,9 +32,17 @@ VERKAUF_WARTEN = timedelta(seconds=60)  # so lange darf ein Verkauf offen sein
 VERKAUF_NEU = timedelta(minutes=1)  # nach einem gescheiterten Verkauf, ab dessen Senden
 # Für Wiederholungen, die sonst jede Sekunde liefen: Storno je Order, Verkauf beim Räumen.
 MINDESTABSTAND = timedelta(seconds=5)
+# Ein `notverkauf` im anderen Prozess steht während seiner Abfragen kurz als PENDING da.
+UNGEKLAERT_WARTEN = timedelta(seconds=15)
+# Die Bestandsliste des Brokers kann einer Ausführung nachhinken.
+ABWEICHUNG_WARTEN = timedelta(seconds=10)
 
 _NICHT_ERREICHBAR = "broker_nicht_erreichbar"
 _NIE = datetime.min.replace(tzinfo=UTC)
+
+
+class NichtVerkauft(Exception):
+    """`notverkauf` hat nichts oder nicht alles verkauft. Der Text sagt, warum."""
 
 
 class Kursquelle(Protocol):
@@ -118,6 +126,7 @@ class PaperHandel:
         self.kurse = kurse
         self.journal = OrderJournal(conn, broker, KONTO)
         self._stornoversuche: dict[str, datetime] = {}  # je Order der letzte
+        self._abweichungen: dict[Difference, datetime] = {}  # seit wann sie besteht
 
     def kaufen(self, s: Sighting, now: datetime) -> str | None:
         """None: Eine Order ging hinaus. Sonst der Grund dagegen."""
@@ -191,13 +200,15 @@ class PaperHandel:
     def notverkauf(self, ticker: str, now: datetime) -> str:
         """Verkauft den ganzen Bestand in `ticker` sofort, auch bei Halt. Sperren bleiben.
 
-        Gibt zurück, was geschah. Wirft `BrokerError`, wenn der Broker nicht erreichbar ist.
+        Gibt zurück, was geschah. Wirft `NichtVerkauft`, wenn eine Order nicht hinausging,
+        abgelehnt wurde oder ungeklärt ist, und `BrokerError`, wenn der Broker nicht
+        erreichbar ist.
         """
         for eintrag in self._laufende(ticker):
             self.broker.cancel_order(eintrag.client_order_id)
         self.journal.sync(now)
         if self._laufende(ticker):
-            return (
+            raise NichtVerkauft(
                 f"Nichts gesendet: Der Ausgang einer Order in {ticker} ist noch offen."
                 " Gleich noch einmal versuchen. Kennt Alpaca die Order nicht, geht es"
                 f" {OrderJournal.LOST_AFTER.seconds // 60} Minuten nach ihrem Senden."
@@ -213,31 +224,62 @@ class PaperHandel:
         bestand = rest = self.broker.positions().get(ticker, ZERO)
         if bestand <= 0:
             return f"Kein Bestand in {ticker}"
-        gesendet, ueberholt = [], False
+        gesendet, hindernisse = [], []
         for trade in trades:
             if rest <= 0:
                 break
             eintrag = self._verkaufen(trade, now, MINDESTABSTAND, hoechstens=rest)
             if eintrag is None:
-                ueberholt = True
+                hindernisse.append(self._warum_nicht(trade))
                 continue
             gesendet.append(eintrag)
             rest -= eintrag.quantity
-        if rest > 0 and not ueberholt:  # gehört zu keinem Papertrade
-            gesendet.append(self._verkauf_senden(ticker, rest, "notverkauf", now))
+        if rest > 0 and not hindernisse:  # gehört zu keinem Papertrade
+            if self._neuer_kauf(ticker, trades):
+                hindernisse.append(
+                    "Ein neuer Kauf kam dazwischen, die übrigen Stück können dazugehören"
+                )
+            else:
+                gesendet.append(self._verkauf_senden(ticker, rest, "notverkauf", now))
         self._verkaeufe_abschliessen(now)
 
+        if not gesendet:
+            raise NichtVerkauft(
+                f"Nichts gesendet: {'; '.join(hindernisse)}. Gleich noch einmal versuchen."
+            )
         verkauft = sum((e.filled_quantity for e in gesendet), ZERO)
         offen = [
             f"{e.status.value}: {e.reason}" if e.reason else e.status.value
             for e in gesendet if e.status is not OrderStatus.FILLED
-        ]
-        if ueberholt:
-            offen.append(
-                "gerade ging schon ein anderer Verkauf hinaus, gleich noch einmal versuchen"
-            )
-        return f"{ticker}: {verkauft} von {bestand} Stück verkauft" + (
+        ] + hindernisse
+        text = f"{ticker}: {verkauft} von {bestand} Stück verkauft" + (
             f" ({'; '.join(offen)})" if offen else ""
+        )
+        if hindernisse or any(
+            e.status is OrderStatus.PENDING
+            or (e.status.is_final and e.status is not OrderStatus.FILLED)
+            for e in gesendet
+        ):
+            raise NichtVerkauft(text)
+        return text
+
+    def _warum_nicht(self, trade: Papertrade) -> str:
+        """Grund, aus dem `_verkaufen` gerade nichts gesendet hat."""
+        letzter = self._verkaeufe(trade)[-1][1]
+        if letzter is not None and not letzter.status.is_final:
+            return "Ein anderer Verkauf läuft schon"
+        stand = "ohne Order" if letzter is None else letzter.status.value
+        return (
+            f"Der letzte Verkaufsversuch ({stand}) ist weniger als"
+            f" {MINDESTABSTAND.seconds} Sekunden her"
+        )
+
+    def _neuer_kauf(self, ticker: str, bekannt: list[Papertrade]) -> bool:
+        """Ob der Lauf in `ticker` gekauft hat, seit `bekannt` gelesen wurde."""
+        accessions = {t.accession for t in bekannt}
+        return any(
+            t.ticker == ticker and t.accession not in accessions
+            for t in self._offene_kaeufe() + self._positionen()
         )
 
     # --- Käufe klären -------------------------------------------------------------------
@@ -284,15 +326,22 @@ class PaperHandel:
     # --- Abgleich -----------------------------------------------------------------------
 
     def _abgleichen(self, now: datetime) -> None:
-        """Hält an, wenn ein Bestand abweicht und keine laufende Order das erklärt."""
+        """Hält an, wenn ein Bestand `ABWEICHUNG_WARTEN` lang gleich abweicht.
+
+        Abweichungen, die eine laufende Order erklären kann, zählen nicht.
+        """
         ergebnis = reconcile_journal(self.journal, now)
         if ergebnis.differences:
             # Eine Order kann zwischen den beiden Abfragen ausgeführt worden sein.
             ergebnis = reconcile_journal(self.journal, now)
         self.journal.close_forgotten(now)
         laufend = {e.ticker for e in self.journal.running()}
-        for d in ergebnis.differences:
-            if d.ticker not in laufend:
+        self._abweichungen = {
+            d: self._abweichungen.get(d, now)
+            for d in ergebnis.differences if d.ticker not in laufend
+        }
+        for d, seit in self._abweichungen.items():
+            if now - seit >= ABWEICHUNG_WARTEN:
                 self._anhalten(f"Bestand weicht ab: {d.ticker}", now)
 
     def _anhalten(self, grund: str, now: datetime) -> None:
@@ -325,7 +374,8 @@ class PaperHandel:
             if eintrag.side is not Side.SELL:
                 continue
             if eintrag.status is OrderStatus.PENDING:
-                self._anhalten(_notverkauf_pruefen(eintrag.ticker), now)
+                if now - eintrag.created_at > UNGEKLAERT_WARTEN:
+                    self._anhalten(_notverkauf_pruefen(eintrag.ticker), now)
             elif now - eintrag.created_at >= VERKAUF_WARTEN or (
                 # Beim Räumen gesendete Verkäufe behalten ihre Wartezeit.
                 raeumen and not _wird_geraeumt(eintrag.created_at)
@@ -357,7 +407,11 @@ class PaperHandel:
         # Nie versucht zuerst: Ein `NotSent` beendet den Schritt und träfe sonst immer dieselbe.
         faellig.sort(key=lambda t: max((zeit for zeit, _ in self._verkaeufe(t)), default=_NIE))
         for trade in faellig:
-            if _notverkauf_pruefen(trade.ticker) not in gesperrt:
+            # Auch vor dem Halt geht neben einem ungeklärten Verkauf kein zweiter hinaus.
+            ungeklaert = any(
+                e.side is Side.SELL and e.ticker == trade.ticker for e in self.journal.unresolved()
+            )
+            if not ungeklaert and _notverkauf_pruefen(trade.ticker) not in gesperrt:
                 self._verkaufen(trade, now, MINDESTABSTAND if raeumen else VERKAUF_NEU)
 
     def _verkaufen(

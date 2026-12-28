@@ -93,7 +93,12 @@ def test_sperre_und_freigabe():
     assert buch.sperre(conn, "halt") == "Notverkauf prüfen"
     buch.freigeben(conn, T0 + timedelta(hours=1))
     assert buch.sperre(conn, "halt") is None
-    assert buch.freigegeben_seit(conn) == T0 + timedelta(hours=1)
+    assert buch.freigegeben_seit(conn) is None  # nur ein Halt: Der Verlust zählt weiter
+    buch.sperren(conn, "halt", "Notverkauf prüfen", T0)
+    buch.sperren(conn, "abschaltung", "Verlustgrenze erreicht", T0)
+    buch.freigeben(conn, T0 + timedelta(hours=2))
+    assert buch.sperre(conn, "halt") is None and buch.sperre(conn, "abschaltung") is None
+    assert buch.freigegeben_seit(conn) == T0 + timedelta(hours=2)
 
 
 def test_ohne_freigabe_kein_zeitpunkt():

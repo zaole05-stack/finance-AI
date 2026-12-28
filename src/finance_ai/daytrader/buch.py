@@ -244,14 +244,18 @@ def sperrgruende(conn: sqlite3.Connection, art: str) -> list[str]:
 
 
 def freigeben(conn: sqlite3.Connection, now: datetime) -> None:
-    """Hebt alle Sperren auf und merkt den Zeitpunkt."""
+    """Hebt alle Sperren auf. Nur nach einer Abschaltung zählt der Verlust ab `now` neu."""
     with conn:
+        conn.execute(
+            "INSERT INTO dt_freigaben"
+            " SELECT ? WHERE EXISTS (SELECT 1 FROM dt_sperren WHERE art = 'abschaltung')",
+            (to_db_time(now),),
+        )
         conn.execute("DELETE FROM dt_sperren")
-        conn.execute("INSERT INTO dt_freigaben VALUES (?)", (to_db_time(now),))
 
 
 def freigegeben_seit(conn: sqlite3.Connection) -> datetime | None:
-    """Zeitpunkt der letzten Freigabe."""
+    """Zeitpunkt der letzten Freigabe nach einer Abschaltung."""
     value = conn.execute("SELECT MAX(freigegeben_at) FROM dt_freigaben").fetchone()[0]
     return from_db_time(value) if value else None
 

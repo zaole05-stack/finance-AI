@@ -36,7 +36,7 @@ from finance_ai.core.models import Side
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.bewertung import bewerten
 from finance_ai.daytrader.lauf import lauf
-from finance_ai.daytrader.paper import KONTO, PaperHandel, papertrades
+from finance_ai.daytrader.paper import KONTO, NichtVerkauft, PaperHandel, papertrades
 from finance_ai.daytrader.regeln import tag
 from finance_ai.daytrader.urteil import (
     FRUEHESTER_START,
@@ -196,13 +196,18 @@ def _notverkauf(args: argparse.Namespace, clock: Uhr) -> None:
             " Paper-Konto sofort verkaufen. Ausführen mit --bestaetigen"
         )
     broker = _broker()
+    fehler = None
     with _buch(db) as conn:
         try:
             print(PaperHandel(conn, broker, kurse=broker).notverkauf(ticker, clock()))
+        except NichtVerkauft as err:
+            fehler = str(err)
         except BrokerError as err:
-            _abbruch(f"Notverkauf nicht abgeschlossen: {err}")
+            fehler = f"Notverkauf nicht abgeschlossen: {err}"
         for art, grund in _sperren(conn).items():
             print(f"Sperre bleibt, {art}: {grund}")
+    if fehler is not None:
+        _abbruch(fehler)
 
 
 def _freigeben(args: argparse.Namespace, clock: Uhr) -> None:
@@ -210,12 +215,12 @@ def _freigeben(args: argparse.Namespace, clock: Uhr) -> None:
         sperren = _sperren(conn)
         text = ", ".join(f"{art} ({grund})" for art, grund in sperren.items()) or "keine Sperre"
         if not args.bestaetigen:
+            zaehlung = "ab dann neu" if "abschaltung" in sperren else "weiter"
             _abbruch(
-                f"Würde aufheben: {text}. Der Verlust bis zur Abschaltung zählt ab dann neu."
+                f"Würde aufheben: {text}. Der Verlust bis zur Abschaltung zählt {zaehlung}."
                 " Ausführen mit --bestaetigen"
             )
         if not sperren:
-            # Eine Freigabe ohne Anlass zählte den Verlust bis zur Abschaltung neu.
             print("Keine Sperre gesetzt, nichts geändert")
             return
         buch.freigeben(conn, clock())

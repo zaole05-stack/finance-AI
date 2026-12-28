@@ -146,9 +146,9 @@ Jede Sekunde klärt der Lauf offene Orders, gleicht den Bestand ab und verkauft,
 
 | Sperre | Auslöser | Wirkung |
 |---|---|---|
-| `abschaltung` | 500 USD Verlust seit der letzten Freigabe | keine Käufe |
-| `halt`: „Bestand weicht ab: ABC“ | Bestand bei Alpaca passt nicht zum Journal | keine Käufe |
-| `halt`: „Notverkauf prüfen: ABC“ | Ausgang eines Verkaufs ist unbekannt | keine Käufe, kein automatischer Verkauf von ABC, auch nicht beim Räumen |
+| `abschaltung` | 500 USD Verlust seit dem Start oder der letzten Freigabe nach einer Abschaltung | keine Käufe |
+| `halt`: „Bestand weicht ab: ABC“ | Bestand bei Alpaca passt seit 10 Sekunden nicht zum Journal | keine Käufe |
+| `halt`: „Notverkauf prüfen: ABC“ | Ausgang eines Verkaufs ist seit über 15 Sekunden unbekannt | keine Käufe, kein automatischer Verkauf von ABC, auch nicht beim Räumen |
 
 Alle anderen Verkäufe laufen trotz Sperre weiter. Der Tagesverlust (100 USD) ist keine Sperre,
 er stoppt Käufe nur bis zum nächsten Tag.
@@ -158,14 +158,21 @@ Von Hand (ohne `--bestaetigen` sagen beide Befehle nur, was sie täten):
 - `notverkauf --ticker ABC --bestaetigen` storniert die offenen Orders in ABC und verkauft den
   ganzen Bestand laut Alpaca, auch bei gesetzter Sperre. Ist der Ausgang einer Order unbekannt,
   sendet der Befehl nichts, sonst ginge der Verkauf womöglich doppelt hinaus. Kennt Alpaca die
-  Order nicht, gilt sie nach 30 Minuten als verloren, dann geht es.
-- `freigeben --bestaetigen` hebt alle Sperren auf. Der Verlust bis zur Abschaltung zählt ab
-  dann neu, auch wenn nur ein Halt gesetzt war. Vorher die Ursache klären: Besteht sie weiter,
-  steht die Sperre nach einer Sekunde wieder.
+  Order nicht, gilt sie nach 30 Minuten als verloren, dann geht es. Exitcode 0 heißt: Der
+  Verkauf ging hinaus, oder es gibt keinen Bestand. Exitcode 2: Mindestens eine Order ging
+  nicht hinaus, wurde abgelehnt oder ist ungeklärt.
+- `freigeben --bestaetigen` hebt alle Sperren auf. War die Abschaltung gesetzt, zählt der
+  Verlust bis zur nächsten ab dann neu, nach einem bloßen Halt zählt er weiter. Vorher die
+  Ursache klären: Besteht sie weiter, steht die Sperre gleich wieder.
 
 Bestand, den der Daytrader nicht selbst gekauft hat, besser im Dashboard von Alpaca verkaufen.
 Verkauft ihn `notverkauf`, steht der Verkauf im Journal ohne Kauf, und der Abgleich hält danach
 dauerhaft an. Umgekehrt gilt für eigene Käufe: nur mit `notverkauf` verkaufen, nie im Dashboard.
+
+Ein Probelauf mit `--probe --modus paper` handelt auf demselben Paper-Konto, schreibt sein
+Journal aber in die Kopie der Datenbank. Der gewertete Lauf kennt diese Orders nicht und hielte
+wegen des fremden Bestands an. Vor dem ersten gewerteten Lauf am 06.01.2027 muss das Konto
+darum leer sein: keine Positionen, keine offenen Orders.
 
 ## Noch offen
 

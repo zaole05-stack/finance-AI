@@ -185,6 +185,30 @@ def test_notverkauf_mit_bestaetigung_verkauft(tmp_path, capsys, monkeypatch):
     assert "ABC: 25 von 25 Stück verkauft" in capsys.readouterr().out
 
 
+def test_notverkauf_ohne_bestand_endet_mit_0(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    main(["notverkauf", "--ticker", "XYZ", "--bestaetigen", "--db", str(db)], clock=lambda: T0)
+    assert "Kein Bestand in XYZ" in capsys.readouterr().out
+
+
+def test_abgelehnter_notverkauf_endet_mit_2_und_zeigt_die_sperre(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    with closing(buch.connect(db)) as conn:
+        buch.sperren(conn, "halt", "Testsperre", T0)
+    broker.reject_next("gestört")
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+    argumente = ["notverkauf", "--ticker", "ABC", "--bestaetigen", "--db", str(db)]
+    assert abbruch(argumente, T0 + timedelta(minutes=5)) == 2
+    ausgabe = capsys.readouterr()
+    assert "rejected: gestört" in ausgabe.err and "halt: Testsperre" in ausgabe.out
+    # Zu früh wiederholt: Es geht nichts hinaus.
+    assert abbruch(argumente, T0 + timedelta(minutes=5, seconds=1)) == 2
+    assert "Nichts gesendet" in capsys.readouterr().err
+
+
 def test_notverkauf_meldet_brokerfehler_ohne_traceback(tmp_path, capsys, monkeypatch):
     db = tmp_path / "d.sqlite"
     broker = paperwelt(db)
@@ -201,9 +225,17 @@ def test_freigeben_ohne_bestaetigung_aendert_nichts(tmp_path, capsys):
         buch.sperren(conn, "halt", "Testsperre", T0)
     assert abbruch(["freigeben", "--db", str(db)]) == 2
     text = capsys.readouterr().err
-    assert "Testsperre" in text and "--bestaetigen" in text
+    assert "Testsperre" in text and "--bestaetigen" in text and "zählt weiter" in text
     with closing(buch.connect(db)) as conn:
         assert buch.sperre(conn, "halt") == "Testsperre" and buch.freigegeben_seit(conn) is None
+
+
+def test_freigeben_kuendigt_nach_einer_abschaltung_die_neue_zaehlung_an(tmp_path, capsys):
+    db = tmp_path / "d.sqlite"
+    with closing(buch.connect(db)) as conn:
+        buch.sperren(conn, "abschaltung", "Verlustgrenze erreicht", T0)
+    assert abbruch(["freigeben", "--db", str(db)]) == 2
+    assert "zählt ab dann neu" in capsys.readouterr().err
 
 
 def test_freigeben_mit_bestaetigung_hebt_die_sperren_auf(tmp_path):

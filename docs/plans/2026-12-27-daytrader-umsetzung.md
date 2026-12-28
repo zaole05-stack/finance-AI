@@ -37,7 +37,7 @@ Sechs Stellen legt der Plan anders oder genauer fest als der Entwurf. Bitte beim
 | Alpaca-Zugriff | Bibliothek oder HTTP, offen | HTTP mit `urllib`, wie `data/sec_edgar.py` | sechs Endpunkte, keine neue Abhängigkeit |
 | Tagesmeldung | Mail oder Push, offen | Ausgabe von `status` im Tagesprotokoll | Mail lässt sich später ergänzen |
 | Zahl der Trades | Schattentrades | bewertete Schattentrades (mit Kurs) | ein Trade ohne Kurs hat keinen Ertrag |
-| `freigeben` | hebt die Abschaltung auf | hebt sie auf und zählt den Verlust ab dann neu | sonst schaltet der nächste Lauf sofort wieder ab |
+| `freigeben` | hebt die Abschaltung auf | hebt alle Sperren auf und zählt den Verlust nur nach einer Abschaltung ab dann neu | sonst schaltet der nächste Lauf sofort wieder ab; nach einem bloßen Halt zählt der Verlust weiter |
 | Probelauf | gegen eine Kopie | Schalter `--probe`, ohne ihn kein Start vor dem 06.01.2027 | verhindert einen versehentlichen gewerteten Start |
 
 ## Worauf die Prüfung achten soll
@@ -203,7 +203,7 @@ def test_sperre_und_freigabe():
     assert buch.sperre(conn, "halt") == "Notverkauf prüfen"
     buch.freigeben(conn, T0 + timedelta(hours=1))
     assert buch.sperre(conn, "halt") is None
-    assert buch.freigegeben_seit(conn) == T0 + timedelta(hours=1)
+    assert buch.freigegeben_seit(conn) is None  # zählt nur nach einer Abschaltung neu
 ```
 
 - [ ] **Schritt 2:** `.venv\Scripts\python -m pytest tests/test_daytrader_regeln.py tests/test_daytrader_buch.py -q`, erwartet: Fehler beim Import.
