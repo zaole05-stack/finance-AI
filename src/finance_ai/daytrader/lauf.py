@@ -1,0 +1,76 @@
+"""Eine Runde (neue Sichtungen entscheiden) und die Schleife darum."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from datetime import datetime, time, timedelta
+from pathlib import Path
+from typing import Protocol
+
+from finance_ai.core.insider_history import NEW_YORK
+from finance_ai.daytrader import buch
+from finance_ai.daytrader.quelle import QuelleNichtLesbar, neue_sichtungen
+from finance_ai.daytrader.regeln import kaufgrund, tag
+from finance_ai.latency.sightings import Sighting
+
+TAKT_S = 1
+AUSFALL = timedelta(seconds=60)  # länger am Stück ohne Quelle gilt als Störung
+
+
+class Handel(Protocol):
+    """Die Orders neben dem Schattenbuch."""
+
+    def kaufen(self, s: Sighting, now: datetime) -> str | None: ...
+
+    def schritt(self, now: datetime) -> None: ...
+
+
+def runde(
+    conn: sqlite3.Connection, latenz_db: Path, now: datetime, handel: Handel | None = None
+) -> bool:
+    """Entscheidet jede neue Sichtung des Tages. False, wenn die Quelle nicht lesbar war."""
+    mitternacht = datetime.combine(tag(now), time(), NEW_YORK)
+    try:
+        neue = neue_sichtungen(latenz_db, buch.bekannt(conn), mitternacht)
+        gelesen = True
+    except QuelleNichtLesbar:
+        neue, gelesen = [], False
+    for s in neue:
+        # Je Sichtung neu lesen: Ein Kauf dieser Runde zählt für die nächste Entscheidung.
+        grund = kaufgrund(s, now, buch.gekauft(conn, tag(now)))
+        neu = buch.entscheidung_speichern(conn, s, now, grund)
+        if neu and grund is None and handel is not None:
+            handel.kaufen(s, now)
+    # Auch ohne Quelle: Offene Positionen müssen weiter verkauft werden.
+    if handel is not None:
+        handel.schritt(now)
+    return gelesen
+
+
+def lauf(
+    conn: sqlite3.Connection,
+    latenz_db: Path,
+    *,
+    modus: str,
+    handel: Handel | None,
+    clock: Callable[[], datetime],
+    sleep: Callable[[float], None],
+    bis: time | None,
+    probe: bool,  # noch ohne Wirkung, ein Probelauf unterscheidet sich erst mit der Periode
+) -> None:
+    """Jede Sekunde eine Runde, bis es in New York `bis` ist (ohne `bis` endlos)."""
+    unlesbar_seit: datetime | None = None
+    while True:
+        now = clock()
+        if bis is not None and now.astimezone(NEW_YORK).time() >= bis:
+            return
+        # Vor der Störung: `buch.tage` zeigt sie nur an gemerkten Tagen.
+        buch.tag_merken(conn, tag(now), modus)
+        if runde(conn, latenz_db, now, handel):
+            unlesbar_seit = None
+        else:
+            unlesbar_seit = unlesbar_seit or now
+            if now - unlesbar_seit > AUSFALL:
+                buch.stoerung(conn, tag(now), "Signalquelle nicht lesbar")
+        sleep(TAKT_S)
