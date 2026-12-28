@@ -128,3 +128,35 @@ def test_ohne_kurs_wird_beim_naechsten_lauf_erneut_versucht(conn):
     assert bewerten(conn, TAG, leer) == {"bewertet": 0, "ohne_kurs": 1, "offen": 0}
     assert leer.abrufe == ["ABC"]  # ohne bewerteten Trade braucht es den ETF nicht
     assert bewerten(conn, TAG, Kurse(ABC=AKTIE)) == {"bewertet": 1, "ohne_kurs": 0, "offen": 0}
+
+
+def test_etf_fenster_beginnt_mit_dem_einstiegsbalken_der_aktie(conn):
+    buch.entscheidung_speichern(conn, sichtung(), ENTSCHIEDEN, None)
+    aktie = [balken(4, "10.00", "10.00"), balken(33, "10.25", "10.30")]
+    etf = [balken(1, "100.00", "100.00"), balken(4, "200.00", "200.00"),
+           balken(33, "200.50", "201.00")]
+    bewerten(conn, TAG, Kurse(ABC=aktie, **{DEFAULT_BENCHMARK: etf}))
+    assert buch.schattentrades(conn)[0].etf_ertrag == Decimal("0.005")
+
+
+def test_vor_fensterende_bleibt_der_trade_offen(conn):
+    buch.entscheidung_speichern(conn, sichtung(), ENTSCHIEDEN, None)
+    kurse = Kurse(ABC=[balken(1, "10.00", "10.00"), balken(26, "10.25", "10.30")])
+    ergebnis = bewerten(conn, TAG, kurse, now=ENTSCHIEDEN + timedelta(minutes=20))
+    assert ergebnis == {"bewertet": 0, "ohne_kurs": 0, "offen": 1}
+    trade = buch.schattentrades(conn)[0]
+    assert (trade.stand, trade.ertrag) == ("offen", None)
+
+
+def test_nach_fensterende_wird_bewertet(conn):
+    buch.entscheidung_speichern(conn, sichtung(), ENTSCHIEDEN, None)
+    ergebnis = bewerten(conn, TAG, Kurse(ABC=AKTIE), now=ENTSCHIEDEN + timedelta(minutes=36))
+    assert ergebnis == {"bewertet": 1, "ohne_kurs": 0, "offen": 0}
+
+
+def test_je_ticker_nur_ein_abruf_am_tag(conn):
+    buch.entscheidung_speichern(conn, sichtung(), ENTSCHIEDEN, None)
+    buch.entscheidung_speichern(conn, sichtung(accession="0001-27-000002"), ENTSCHIEDEN, None)
+    kurse = Kurse(ABC=AKTIE)
+    assert bewerten(conn, TAG, kurse) == {"bewertet": 2, "ohne_kurs": 0, "offen": 0}
+    assert kurse.abrufe == ["ABC", DEFAULT_BENCHMARK]

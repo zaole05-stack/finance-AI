@@ -20,26 +20,38 @@ def schatten_ertrag(
     entschieden_at: datetime, bars: Sequence[Bar]
 ) -> tuple[Decimal, Decimal, Decimal] | None:
     """(Einstieg, Ausstieg, Ertrag nach Kosten), None ohne brauchbaren Kurs."""
-    kurse = _kurse(entschieden_at, bars)
-    if kurse is None:
+    fenster = _fenster(entschieden_at, bars)
+    if fenster is None:
         return None
-    einstieg, ausstieg = kurse
+    einstieg, ausstieg = fenster[0].open, fenster[1].close
     return einstieg, ausstieg, _rendite(einstieg, ausstieg) - KOSTEN
 
 
 def bewerten(
-    conn: sqlite3.Connection, tag: date, fetcher: Fetcher = fetch_yahoo_minutes
+    conn: sqlite3.Connection,
+    tag: date,
+    fetcher: Fetcher = fetch_yahoo_minutes,
+    *,
+    now: datetime | None = None,
 ) -> dict[str, int]:
     """Bewertet die noch nicht bewerteten Schattentrades des Tages.
 
+    Mit `now` bleibt ein Trade unberührt, dessen Fenster noch nicht sicher vorbei ist.
     Die Zahlen zählen den Stand dieser Trades nach dem Lauf.
     """
     zahlen = {"bewertet": 0, "ohne_kurs": 0, "offen": 0}
-    ergebnisse = []  # (Trade, Einstieg, Ausstieg, Ertrag)
+    ergebnisse = []  # (Trade, Beginn des Einstiegsbalkens, Einstieg, Ausstieg, Ertrag)
+    je_ticker: dict[str, list[Bar] | None] = {}
     for t in buch.schattentrades(conn, tag):
         if t.stand == "bewertet":
             continue
-        bars = _balken(conn, t.ticker, tag, fetcher)
+        # MAX_STALE: So viel später als die Entscheidung darf der Einstieg liegen.
+        if now is not None and now < t.entschieden_at + HALTEN + MAX_STALE:
+            zahlen[t.stand] += 1
+            continue
+        if t.ticker not in je_ticker:
+            je_ticker[t.ticker] = _balken(conn, t.ticker, tag, fetcher)
+        bars = je_ticker[t.ticker]
         if bars is None:
             zahlen[t.stand] += 1
             continue
@@ -53,13 +65,14 @@ def bewerten(
                 )
         else:
             zahlen["bewertet"] += 1
-            ergebnisse.append((t, *ergebnis))
+            start = _fenster(t.entschieden_at, bars)[0].start
+            ergebnisse.append((t, start, *ergebnis))
     if not ergebnisse:
         return zahlen
     etf = _balken(conn, DEFAULT_BENCHMARK, tag, fetcher) or []
     with conn:
-        for t, einstieg, ausstieg, ertrag in ergebnisse:
-            kurse = _kurse(t.entschieden_at, etf)
+        for t, start, einstieg, ausstieg, ertrag in ergebnisse:
+            vergleich = _fenster(start, etf)
             conn.execute(
                 "UPDATE dt_schatten SET einstieg = ?, ausstieg = ?, ertrag = ?, etf_ertrag = ?,"
                 " stand = 'bewertet' WHERE accession = ?",
@@ -67,18 +80,20 @@ def bewerten(
                     str(einstieg),
                     str(ausstieg),
                     str(ertrag),
-                    None if kurse is None else str(_rendite(*kurse)),
+                    None
+                    if vergleich is None
+                    else str(_rendite(vergleich[0].open, vergleich[1].close)),
                     t.accession,
                 ),
             )
     return zahlen
 
 
-def _kurse(entschieden_at: datetime, bars: Sequence[Bar]) -> tuple[Decimal, Decimal] | None:
-    """Kauf zur ersten Eröffnung nach der Entscheidung, Verkauf zum letzten Schluss bis `HALTEN`."""
-    danach = (b for b in bars if b.start >= entschieden_at)
+def _fenster(ab: datetime, bars: Sequence[Bar]) -> tuple[Bar, Bar] | None:
+    """Einstiegs- und Ausstiegsbalken: erste Eröffnung ab `ab`, letzter Schluss bis `HALTEN`."""
+    danach = (b for b in bars if b.start >= ab)
     einstieg = min(danach, key=lambda b: b.start, default=None)
-    if einstieg is None or einstieg.start - entschieden_at > MAX_STALE:
+    if einstieg is None or einstieg.start - ab > MAX_STALE:
         return None
     ziel = einstieg.start + HALTEN
     ausstieg = max(
@@ -88,7 +103,7 @@ def _kurse(entschieden_at: datetime, bars: Sequence[Bar]) -> tuple[Decimal, Deci
     )
     if ausstieg is None or ziel - ausstieg.end > MAX_STALE:
         return None
-    return einstieg.open, ausstieg.close
+    return einstieg, ausstieg
 
 
 def _rendite(einstieg: Decimal, ausstieg: Decimal) -> Decimal:
@@ -100,7 +115,8 @@ def _balken(
 ) -> list[Bar] | None:
     """Lädt und speichert die Balken der Sitzung, None wenn der Abruf scheitert."""
     try:
-        save_bars(conn, fetcher(ticker, *sitzung(tag)))
+        bars = fetcher(ticker, *sitzung(tag))
     except Exception:  # yfinance wirft je nach Fehler sehr verschiedene Ausnahmen
         return None
+    save_bars(conn, bars)
     return load_bars(conn, ticker, tag)
