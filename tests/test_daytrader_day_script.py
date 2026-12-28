@@ -64,7 +64,7 @@ def test_tag_laeuft_bewertet_und_meldet_den_status(tmp_path):
 
     code, log = tag_laufen(tmp_path, fake)
     assert reihenfolge(log) == ["lauf", "bewerten", "status"], log
-    assert "--modus paper --bis" in log and "x.sqlite" in log, log
+    assert "--modus schatten --bis" in log and "x.sqlite" in log, log
     assert "lauf vorzeitig beendet" not in log
     assert "Ende, lauf vollständig" in log
     assert code == 0
@@ -133,9 +133,10 @@ def test_aufgabe_ohne_hoechste_rechte():
 def test_abgelehnter_lauf_wird_nicht_neu_gestartet(tmp_path):
     """Exitcode 2 bleibt: falsche Argumente, Start vor dem 06.01.2027, Kalender."""
     fake = '@echo fake %*\r\n@if "%3"=="lauf" exit /b 2\r\n@exit /b 0\r\n'
-    code, log = tag_laufen(tmp_path, lambda _: fake)
+    code, log = tag_laufen(tmp_path, lambda _: fake, "-Modus", "paper")
+    assert "--modus paper --bis" in log, log
     assert log.count("lauf bis") == 1 and log.count("kein neuer Versuch") == 1, log
-    assert reihenfolge(log) == ["lauf", "status"], log
+    assert reihenfolge(log) == ["lauf", "bewerten", "status"], log
     assert "Ende, lauf NICHT vollständig" in log
     assert code == 1
 

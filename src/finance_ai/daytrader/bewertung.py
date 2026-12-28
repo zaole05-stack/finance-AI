@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from finance_ai.boersenzeiten import sitzung
 from finance_ai.core.settings import DEFAULT_BENCHMARK
+from finance_ai.data.sec_edgar import EASTERN
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.regeln import HALTEN, KOSTEN
 from finance_ai.latency.analysis import MAX_STALE
 from finance_ai.latency.minute_prices import Fetcher, fetch_yahoo_minutes, load_bars, save_bars
 from finance_ai.paper_trading.market_data import Bar
+
+# So lange nach Tagesende (New York) gilt eine leere Kursantwort noch als vorläufig.
+KURS_FRIST = timedelta(days=5)
 
 
 def schatten_ertrag(
@@ -37,11 +41,15 @@ def bewerten(
     """Bewertet die noch nicht bewerteten Schattentrades des Tages.
 
     Mit `now` bleibt ein Trade unberührt, dessen Fenster noch nicht sicher vorbei ist.
+    Scheitert der Abruf oder liefert er keine Balken, behält der Trade seinen Stand;
+    ab `KURS_FRIST` nach dem Tag wird eine leere Antwort zu `ohne_kurs`.
     Die Zahlen zählen den Stand dieser Trades nach dem Lauf.
     """
     zahlen = {"bewertet": 0, "ohne_kurs": 0, "offen": 0}
     ergebnisse = []  # (Trade, Beginn des Einstiegsbalkens, Einstieg, Ausstieg, Ertrag)
     je_ticker: dict[str, list[Bar] | None] = {}
+    frist_ende = datetime.combine(tag + timedelta(days=1), time(), EASTERN) + KURS_FRIST
+    frist_um = now is not None and now >= frist_ende
     for t in buch.schattentrades(conn, tag):
         if t.stand == "bewertet":
             continue
@@ -52,7 +60,7 @@ def bewerten(
         if t.ticker not in je_ticker:
             je_ticker[t.ticker] = _balken(conn, t.ticker, tag, fetcher)
         bars = je_ticker[t.ticker]
-        if bars is None:
+        if bars is None or (not bars and not frist_um):
             zahlen[t.stand] += 1
             continue
         ergebnis = schatten_ertrag(t.entschieden_at, bars)

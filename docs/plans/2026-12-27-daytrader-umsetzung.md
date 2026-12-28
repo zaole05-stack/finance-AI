@@ -310,7 +310,7 @@ def test_lauf_meldet_lange_unlesbare_quelle(tmp_path):
 
 Rechnung: Einstieg ist der Eröffnungskurs des ersten Balkens mit `start >= entschieden_at`. Ausstieg ist der Schlusskurs des letzten Balkens mit `end <= einstieg.start + HALTEN`. Liegt der Einstiegsbalken mehr als 5 min nach der Entscheidung oder endet der Ausstiegsbalken mehr als 5 min vor dem Ziel, gibt es keinen Kurs. Ertrag = Ausstieg / Einstieg − 1 − 0,01.
 
-`bewerten` nimmt alle Trades des Tages mit Stand `"offen"` oder `"ohne_kurs"`, lädt je Ticker die Balken der Sitzung, speichert sie und trägt das Ergebnis ein. Wirft der Abruf einen Fehler, bleibt der Trade `"offen"`.
+`bewerten` nimmt alle Trades des Tages mit Stand `"offen"` oder `"ohne_kurs"`, lädt je Ticker die Balken der Sitzung, speichert sie und trägt das Ergebnis ein. Wirft der Abruf einen Fehler oder liefert er keine Balken, behält der Trade seinen Stand; erst wenn `now` mindestens 5 Kalendertage nach dem Ende des Handelstags (New York) liegt, wird eine leere Antwort zu `"ohne_kurs"`. Balken ohne brauchbares Fenster ergeben sofort `"ohne_kurs"`.
 
 - [ ] **Schritt 1: Tests schreiben, die scheitern**
 
@@ -470,7 +470,7 @@ def test_erstes_offen_verlaengert_einmal_und_zeigt_keine_ertraege():
   - `bewerten [--tag JJJJ-MM-TT] [--db PFAD]`, Standard: heute in New York.
   - `status [--db PFAD]`: Modus, Periode mit Enddatum, gelaufene Tage, Zahl der Entscheidungen je Grund, Zahl der Schattentrades je Stand, Störungen, Sperren. Bis zum Enddatum kein Ertrag, kein Kurs, kein Gewinn oder Verlust.
   - `urteil [--db PFAD]`: Ausgabe von `bericht`; bei `Gesperrt` Exitcode 2 mit dem Grund.
-- `scripts/daytrader-day.ps1` mit denselben Parametern wie `scripts/latency-day.ps1` (`-Until`, `-NoWait`, `-Db`, `-Python`, `-LogDir`, `-RetrySeconds`) und zusätzlich `-Modus` (Standard `paper`): wartet auf 09:25 ET, startet `lauf --bis 16:05` nach jedem Abbruch neu, danach ab 16:12 ET `bewerten`, danach `status` ins Protokoll `data\logs\daytrader-JJJJ-MM-TT.log`. Exitcode 1, wenn `lauf` nicht bis zum Ende lief.
+- `scripts/daytrader-day.ps1` mit denselben Parametern wie `scripts/latency-day.ps1` (`-Until`, `-NoWait`, `-Db`, `-Python`, `-LogDir`, `-RetrySeconds`) und zusätzlich `-Modus` (Standard `schatten`): wartet auf 09:25 ET, startet `lauf --bis 16:05` nach jedem Abbruch neu, danach ab 16:12 ET `bewerten`, danach `status` ins Protokoll `data\logs\daytrader-JJJJ-MM-TT.log`. Lehnt `lauf` ab (Code 2), folgen `bewerten` und `status` sofort. Exitcode 1, wenn `lauf` nicht bis zum Ende lief.
 - `scripts/register-daytrader-task.ps1`: Aufgabe `finance-AI Daytrader`, Montag bis Freitag 14:00 Ortszeit und bei der Anmeldung, wie `register-latency-task.ps1`, aber ohne höchste Rechte (das Skript stellt keine Uhr).
 
 - [ ] **Schritt 1: Tests schreiben, die scheitern** (`balken` aus Aufgabe 3 zieht dafür nach `tests/daytrader_welt.py` um)
