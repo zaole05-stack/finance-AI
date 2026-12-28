@@ -983,6 +983,63 @@ def test_ausbuchen_kommt_einem_verkauf_des_laufs_nicht_in_die_quere(monkeypatch)
     assert papertrades(conn)[0].ausgebucht_at is None
 
 
+def test_ausbuchen_schluckt_keinen_verkauf_der_gerade_ausgefuehrt_wurde(monkeypatch):
+    """Der Lauf sendet nach der Prüfung auf laufende Orders, Alpaca führt sofort aus."""
+    conn, broker, handel = gekauft()
+    lauf = PaperHandel(conn, broker, Kurse(broker))
+    echt = handel._ticker_abschliessen
+
+    def abschliessen(ticker, now):
+        monkeypatch.setattr(handel, "_ticker_abschliessen", echt)
+        echt(ticker, now)
+        broker.hold_next()
+        lauf.schritt(FAELLIG)
+        (verkauf,) = [e for e in lauf.journal.entries() if e.side is Side.SELL]
+        broker.fill_rest(verkauf.client_order_id)  # das Journal weiß davon noch nichts
+
+    monkeypatch.setattr(handel, "_ticker_abschliessen", abschliessen)
+    with pytest.raises(NichtAusgebucht):
+        handel.ausbuchen("ABC", FAELLIG)
+    trade = papertrades(conn)[0]
+    assert trade.ausgebucht_at is None
+    assert (trade.erloes, trade.verkauft_at) == (D("500"), FAELLIG)
+
+
+def verkauf_ohne_journal(conn, gesendet_at):
+    with conn:
+        conn.execute(
+            "INSERT INTO dt_verkaeufe (order_id, accession, gesendet_at) VALUES (?, ?, ?)",
+            ("unterwegs", papertrades(conn)[0].accession, to_db_time(gesendet_at)),
+        )
+
+
+def test_ausbuchen_wartet_auf_einen_verkauf_der_gerade_angelegt_wird():
+    """Zwischen dem Anlegen und dem Senden steht der Verkauf noch nicht im Journal."""
+    conn, broker, handel, now = ohne_bestand()
+    verkauf_ohne_journal(conn, now - timedelta(seconds=14))
+    with pytest.raises(NichtAusgebucht, match="Verkauf"):
+        handel.ausbuchen("ABC", now)
+    assert papertrades(conn)[0].ausgebucht_at is None
+
+
+def test_ausbuchen_geht_nach_einem_verkauf_der_nie_hinausging():
+    conn, broker, handel, now = ohne_bestand()
+    verkauf_ohne_journal(conn, now - timedelta(seconds=15))
+    handel.ausbuchen("ABC", now)
+    assert papertrades(conn)[0].ausgebucht_at == now
+
+
+def test_ausbuchen_traut_dem_bestand_kurz_nach_dem_kauf_nicht():
+    """Die Bestandsliste kann einer Ausführung nachhinken."""
+    conn, broker, handel = gekauft()
+    broker._positions.clear()
+    with pytest.raises(NichtAusgebucht, match="gekauft"):
+        handel.ausbuchen("ABC", T0 + timedelta(seconds=9))
+    assert papertrades(conn)[0].ausgebucht_at is None
+    handel.ausbuchen("ABC", T0 + timedelta(seconds=10))
+    assert papertrades(conn)[0].ausgebucht_at is not None
+
+
 # --- Zahl der Abfragen ------------------------------------------------------------------
 
 

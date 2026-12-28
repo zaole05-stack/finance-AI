@@ -49,7 +49,7 @@ class NichtVerkauft(Exception):
 
 
 class NichtAusgebucht(Exception):
-    """`ausbuchen` hat nichts geändert. Der Text sagt, warum."""
+    """`ausbuchen` hat nichts oder nicht alles ausgebucht. Der Text sagt, warum."""
 
 
 class Kursquelle(Protocol):
@@ -288,8 +288,8 @@ class PaperHandel:
         """Schließt die offenen Papertrades in `ticker`, deren Bestand beim Broker fehlt.
 
         Sendet und storniert nichts, Sperren bleiben. Wirft `NichtAusgebucht`, solange eine
-        Order läuft oder der Bestand noch für einen der Trades reicht, und `BrokerError`,
-        wenn der Broker nicht erreichbar ist.
+        Order läuft, ein Kauf zu frisch ist oder der Bestand noch für einen der Trades reicht,
+        und `BrokerError`, wenn der Broker nicht erreichbar ist.
         """
         self.journal.sync(now)
         if self._laufende(ticker):
@@ -303,7 +303,23 @@ class PaperHandel:
         trades = [(t, len(self._verkaeufe(t))) for t in self._positionen() if t.ticker == ticker]
         if not trades:
             return f"Kein offener Papertrade in {ticker}"
+        if any(now - t.gekauft_at < ABWEICHUNG_WARTEN for t, _ in trades):
+            raise NichtAusgebucht(
+                f"Nichts ausgebucht: {ticker} wurde erst vor wenigen Sekunden gekauft, die"
+                " Bestandsliste kann noch nachhinken. Später noch einmal versuchen."
+            )
         bestand = self.broker.positions().get(ticker, ZERO)
+        # Der Lauf kann seit der ersten Prüfung verkauft haben, und der Bestand zeigt das schon.
+        self.journal.sync(now)
+        if self._laufende(ticker) or any(
+            eintrag is None and abs(now - zeit) < UNGEKLAERT_WARTEN
+            for t, _ in trades for zeit, eintrag in self._verkaeufe(t)
+        ):
+            raise NichtAusgebucht(
+                f"Nichts ausgebucht: Ein Verkauf in {ticker} ist gerade unterwegs."
+                " Später noch einmal versuchen."
+            )
+        self._verkaeufe_abschliessen(now)
         if bestand >= min(self._rest(t) for t, _ in trades):
             raise NichtAusgebucht(
                 f"Nichts ausgebucht: Alpaca hält noch {bestand} Stück {ticker}."

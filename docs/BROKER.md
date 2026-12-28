@@ -178,8 +178,9 @@ Von Hand (ohne `--bestaetigen` sagen die Befehle nur, was sie täten):
 - `ausbuchen --ticker ABC --bestaetigen` schließt die offenen Trades in ABC, deren Bestand bei
   Alpaca fehlt, etwa nach einem Verkauf im Dashboard, einem Reverse-Split oder einem Delisting.
   Der Befehl sendet keine Order und lässt sich nicht rückgängig machen. Er weigert sich, solange
-  eine Order in ABC läuft oder der Bestand noch für einen der Trades reicht, dann ist `notverkauf`
-  richtig. Hält Alpaca nur noch einen Teil, erst `notverkauf`, dann `ausbuchen`. Danach hebt
+  eine Order in ABC läuft oder gerade hinausgeht, und in den ersten 10 Sekunden nach dem Kauf,
+  weil die Bestandsliste von Alpaca einer Ausführung nachhinken kann. Reicht der Bestand noch
+  für einen der Trades, weigert er sich auch, dann ist `notverkauf` richtig. Hält Alpaca nur noch einen Teil, erst `notverkauf`, dann `ausbuchen`. Danach hebt
   `freigeben` den Halt auf. Exitcode 0 heißt: ausgebucht, oder es gibt keinen offenen Trade.
   Exitcode 2: abgelehnt.
 - `freigeben --bestaetigen` hebt alle Sperren auf. War die Abschaltung gesetzt, zählt der

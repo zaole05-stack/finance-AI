@@ -432,7 +432,8 @@ def test_ausbuchen_mit_bestand_endet_mit_2_und_verweist_auf_notverkauf(tmp_path,
     db = tmp_path / "d.sqlite"
     broker = paperwelt(db)
     monkeypatch.setattr(befehle, "_broker", lambda: broker)
-    assert abbruch(["ausbuchen", "--ticker", "ABC", "--bestaetigen", "--db", str(db)]) == 2
+    argumente = ["ausbuchen", "--ticker", "ABC", "--bestaetigen", "--db", str(db)]
+    assert abbruch(argumente, T0 + timedelta(minutes=5)) == 2
     assert "notverkauf" in capsys.readouterr().err
 
 
@@ -445,5 +446,6 @@ def test_ausbuchen_meldet_brokerfehler_ohne_traceback(tmp_path, capsys, monkeypa
 
     monkeypatch.setattr(broker, "positions", kaputt)
     monkeypatch.setattr(befehle, "_broker", lambda: broker)
-    assert abbruch(["ausbuchen", "--ticker", "ABC", "--bestaetigen", "--db", str(db)]) == 2
+    argumente = ["ausbuchen", "--ticker", "ABC", "--bestaetigen", "--db", str(db)]
+    assert abbruch(argumente, T0 + timedelta(minutes=5)) == 2
     assert "503" in capsys.readouterr().err
