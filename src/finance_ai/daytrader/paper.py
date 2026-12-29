@@ -25,6 +25,7 @@ from finance_ai.broker.journal import JournalEntry, OrderJournal
 from finance_ai.core.models import Order, Side
 from finance_ai.core.storage import from_db_time, to_db_time
 from finance_ai.daytrader import buch, regeln
+from finance_ai.daytrader.bremse import Bremse, GebremsterBroker
 from finance_ai.latency.sightings import Sighting
 
 KONTO = "daytrader-paper"
@@ -140,9 +141,10 @@ class PaperHandel:
 
     def __init__(self, conn: sqlite3.Connection, broker: KuendbarerBroker, kurse: Kursquelle):
         self.conn = conn
-        self.broker = broker
+        self._bremse = Bremse()
+        self.broker = GebremsterBroker(broker, self._bremse)
         self.kurse = kurse
-        self.journal = OrderJournal(conn, broker, KONTO)
+        self.journal = OrderJournal(conn, self.broker, KONTO)
         self._stornoversuche: dict[str, datetime] = {}  # je Order der letzte
         self._abweichungen: dict[Difference, datetime] = {}  # seit wann sie besteht
         self._fehlt: dict[str, datetime] = {}  # je Ticker, seit wann Bestand zum Verkauf fehlt
@@ -162,18 +164,21 @@ class PaperHandel:
             return self._ohne_order(s, now, grund)
         if self._verkauf_ungeklaert(s.ticker):
             return self._ohne_order(s, now, "verkauf_ungeklaert")
+        if any(t.ticker == s.ticker for t in self._positionen()):  # etwa vom Vortag
+            return self._ohne_order(s, now, "bestand_offen")
 
         begonnen = time.monotonic()
         try:
-            kurs = self.kurse.letzter_kurs(s.ticker)
-        except BrokerError:
-            self._nicht_erreichbar(now)
+            kurs = self._bremse.rufen(1, self.kurse.letzter_kurs, s.ticker)
+        except BrokerError as error:
+            self._brokerfehler(error, now)
             return self._ohne_order(s, now, _NICHT_ERREICHBAR)
         dauer = time.monotonic() - begonnen
         if kurs is None:
             return self._ohne_order(s, now, "kein_kurs", dauer=dauer)
-        messung = {"alter": (now - kurs.zeit).total_seconds(), "dauer": dauer}
-        if now - kurs.zeit > regeln.KURS_ALTER:
+        alter = now + timedelta(seconds=dauer) - kurs.zeit  # beim Eintreffen des Kurses
+        messung = {"alter": alter.total_seconds(), "dauer": dauer}
+        if alter > regeln.KURS_ALTER:
             return self._ohne_order(s, now, "kurs_zu_alt", **messung)
         stueck = stueckzahl(kurs.preis)
         if not stueck:
@@ -188,13 +193,13 @@ class PaperHandel:
         self._anlegen(s, now, kauf_id=order.id, **messung)
         try:
             eintrag = self.journal.send(order, now)
-        except NotSent:
-            self._nicht_erreichbar(now)
+        except NotSent as error:
+            self._brokerfehler(error, now)
             self._aendern(s.accession, kauf_id=None, ohne_order=_NICHT_ERREICHBAR)
             return _NICHT_ERREICHBAR
-        except BrokerError:
+        except BrokerError as error:
             # Die Absicht steht im Journal, der Ausgang ist offen: `schritt` klärt ihn.
-            self._nicht_erreichbar(now)
+            self._brokerfehler(error, now)
             return _NICHT_ERREICHBAR
         if eintrag.status is OrderStatus.REJECTED:
             grund = f"abgelehnt: {eintrag.reason}"
@@ -205,12 +210,15 @@ class PaperHandel:
     def schritt(self, now: datetime) -> None:
         """Klärt offene Orders, gleicht den Bestand ab und verkauft, was fällig ist.
 
-        Ein `BrokerError` beendet nur diesen Schritt, der nächste fängt von vorn an.
+        Ein `BrokerError` beendet nur diesen Schritt, der nächste fängt von vorn an. Ist die
+        Abfragegrenze nah, fällt der Schritt aus.
         """
+        if not self._bremse.frei(now):
+            return
         try:
             self._schritt(now)
-        except BrokerError:
-            self._nicht_erreichbar(now)
+        except BrokerError as error:
+            self._brokerfehler(error, now)
 
     def _schritt(self, now: datetime) -> None:
         raeumen = _wird_geraeumt(now)
@@ -450,6 +458,8 @@ class PaperHandel:
         for trade in papertrades(self.conn):
             if trade.ausgebucht_at is not None:
                 erwartet[trade.ticker] = erwartet.get(trade.ticker, ZERO) - self._rest(trade)
+        for verkauf in self._fremde_verkaeufe():
+            erwartet[verkauf.ticker] = erwartet.get(verkauf.ticker, ZERO) + verkauf.filled_quantity
         self._bestand_holen(now)
         ergebnis = reconcile(erwartet, self._bestand)
         self.journal.close_forgotten(now)
@@ -461,6 +471,14 @@ class PaperHandel:
         for d, seit in self._abweichungen.items():
             if now - seit >= ABWEICHUNG_WARTEN:
                 self._anhalten(f"Bestand weicht ab: {d.ticker}", now)
+
+    def _fremde_verkaeufe(self) -> list[JournalEntry]:
+        """Verkäufe von `notverkauf` ohne Papertrade: Ihren Kauf kennt das Journal nicht."""
+        eigene = {r["order_id"] for r in self.conn.execute("SELECT order_id FROM dt_verkaeufe")}
+        return [
+            e for e in self.journal.entries()
+            if e.side is Side.SELL and e.client_order_id not in eigene
+        ]
 
     def _anhalten(self, grund: str, now: datetime) -> None:
         buch.sperrgrund_ergaenzen(self.conn, "halt", grund, now)
@@ -643,8 +661,9 @@ class PaperHandel:
                 summe += regeln.JE_KAUF
         return summe
 
-    def _nicht_erreichbar(self, now: datetime) -> None:
-        buch.stoerung(self.conn, regeln.tag(now), "Alpaca nicht erreichbar")
+    def _brokerfehler(self, error: BrokerError, now: datetime) -> None:
+        """Der Text sagt, ob Schlüssel, Abfragegrenze, Börse oder Netz schuld sind."""
+        buch.stoerung(self.conn, regeln.tag(now), str(error) or "Alpaca nicht erreichbar")
 
     def _ohne_order(
         self, s: Sighting, now: datetime, grund: str,

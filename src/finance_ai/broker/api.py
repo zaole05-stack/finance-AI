@@ -62,6 +62,10 @@ class BrokerError(Exception):
     """Der Broker ist nicht erreichbar oder antwortet mit einem Fehler."""
 
 
+class AbfrageLimit(BrokerError):
+    """Zu viele Abfragen je Minute. Wer weiter fragt, bleibt gesperrt."""
+
+
 class OutcomeUnknown(BrokerError):
     """Die Order ging hinaus, die Antwort fehlt: unklar, ob der Broker sie hat.
 

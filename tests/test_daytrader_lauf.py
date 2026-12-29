@@ -90,6 +90,41 @@ def test_handel_bekommt_nur_kaeufe_und_jede_runde_einen_schritt(tmp_path):
     assert handel.schritte == [T0 + timedelta(seconds=5), T0 + timedelta(seconds=6)]
 
 
+def test_jede_sichtung_bekommt_die_uhrzeit_ihrer_entscheidung(tmp_path):
+    """Ein langsamer Kauf macht die nächste Sichtung derselben Runde älter als 30 s."""
+    pfad = latenz(tmp_path, sichtung(), sichtung(accession="0001-27-000002", ticker="XYZ"))
+    conn = buch.connect()
+    zeit = [T0 + timedelta(seconds=5)]
+
+    class Langsam(Merker):
+        def kaufen(self, s, now):
+            super().kaufen(s, now)
+            zeit[0] += timedelta(seconds=40)
+
+    handel = Langsam()
+    runde(conn, pfad, zeit[0], handel, clock=lambda: zeit[0])
+    assert handel.gekauft == ["ABC"]
+    assert handel.schritte == [T0 + timedelta(seconds=45)]
+
+
+def test_die_schleife_gibt_ihre_uhr_weiter(tmp_path):
+    pfad = latenz(tmp_path, sichtung(), sichtung(accession="0001-27-000002", ticker="XYZ"))
+    zeit = [T0 + timedelta(seconds=5)]
+
+    class Langsam(Merker):
+        def kaufen(self, s, now):
+            super().kaufen(s, now)
+            zeit[0] += timedelta(seconds=40)
+
+    def schlafen(_):
+        zeit[0] += timedelta(hours=8)
+
+    handel = Langsam()
+    lauf(buch.connect(), pfad, modus="paper", handel=handel, clock=lambda: zeit[0],
+         sleep=schlafen, bis=time(16, 5), probe=True)
+    assert handel.gekauft == ["ABC"]
+
+
 def test_handel_bekommt_seinen_schritt_auch_ohne_quelle(tmp_path):
     handel = Merker()
     assert runde(buch.connect(), tmp_path / "fehlt.sqlite", T0, handel) is False

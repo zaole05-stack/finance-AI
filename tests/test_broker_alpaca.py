@@ -32,6 +32,7 @@ from finance_ai.broker import (
     alpaca,
 )
 from finance_ai.broker.alpaca import AlpacaBroker, Antwort, Kurs, Unerreichbar
+from finance_ai.broker.api import AbfrageLimit
 from finance_ai.broker.journal import OrderJournal
 from finance_ai.config import AlpacaZugang, MissingSetting, alpaca_zugang
 from finance_ai.core import storage
@@ -86,6 +87,56 @@ def test_kauf_geht_als_tagesgueltige_market_order_ans_paper_konto():
     assert (methode, url) == ("POST", "https://paper-api.alpaca.markets/v2/orders")
     assert body == {"symbol": "ABC", "qty": "25", "side": "buy", "type": "market",
                     "time_in_force": "day", "client_order_id": "c1"}
+
+
+def begrenzt(*antworten, clock=lambda: T0):
+    leitung = Leitung(*antworten)
+    return AlpacaBroker(ZUGANG, transport=leitung, clock=clock, je_kauf=D("500"),
+                        kurs_alter=timedelta(seconds=60)), leitung
+
+
+def test_kauf_ueber_dem_hoechstbetrag_am_letzten_kurs_geht_nicht_hinaus():
+    teurer = Antwort(200, {"trade": {"p": 20.01, "t": "2027-01-06T14:59:58Z"}})
+    b, leitung = begrenzt(teurer, KONTO)
+    stand = b.place_order("c1", "ABC", Side.BUY, D("25"))
+    assert stand.status is OrderStatus.REJECTED and "500" in stand.reason
+    assert all(methode == "GET" for methode, _, _ in leitung.anfragen)
+
+
+def test_kauf_genau_zum_hoechstbetrag_geht_hinaus():
+    b, _ = begrenzt(KURS, KONTO, order("accepted"))
+    assert b.place_order("c1", "ABC", Side.BUY, D("25")).status is OrderStatus.OPEN
+
+
+def test_kauf_mit_altem_zweiten_kurs_geht_nicht_hinaus():
+    """Gemessen nach der letzten Abfrage vor dem Senden: Auch das Konto braucht Zeit."""
+    zeit = [T0]
+    leitung = Leitung(KURS, KONTO)
+
+    def langsam(*args):
+        zeit[0] += timedelta(seconds=30)
+        return leitung(*args)
+
+    b = AlpacaBroker(ZUGANG, transport=langsam, clock=lambda: zeit[0], je_kauf=D("500"),
+                     kurs_alter=timedelta(seconds=60))
+    stand = b.place_order("c1", "ABC", Side.BUY, D("25"))
+    assert stand.status is OrderStatus.REJECTED and "älter als 60" in stand.reason
+
+
+def test_verkauf_kennt_keinen_hoechstbetrag():
+    b, _ = begrenzt(beispiel("positions"), order("accepted"))
+    assert b.place_order("c1", "AAPL", Side.SELL, D("5")).status is OrderStatus.OPEN
+
+
+def test_429_ist_als_abfragegrenze_erkennbar():
+    voll = Antwort(429, {"message": "too many requests"})
+    b, _ = broker(voll, voll, KURS, KONTO, voll)
+    with pytest.raises(AbfrageLimit, match="Alpaca 429"):
+        b.positions()
+    for _ in range(2):  # beim Kurs vor dem Senden, dann beim Senden selbst
+        with pytest.raises(NotSent, match="Alpaca 429") as fehler:
+            b.place_order("c1", "ABC", Side.BUY, D("25"))
+        assert isinstance(fehler.value.__cause__, AbfrageLimit)
 
 
 def test_verkauf_liest_erst_die_positionen():
@@ -359,7 +410,8 @@ def test_unbrauchbares_konto_ist_ein_fehler(body):
 
 def test_keine_andere_handelsadresse_einstellbar(monkeypatch):
     assert alpaca.PAPER_URL == "https://paper-api.alpaca.markets"
-    assert list(inspect.signature(AlpacaBroker).parameters) == ["zugang", "transport", "clock"]
+    assert list(inspect.signature(AlpacaBroker).parameters) == [
+        "zugang", "transport", "clock", "je_kauf", "kurs_alter"]
     for name in ("base_url", "url", "paper"):
         with pytest.raises(TypeError):
             AlpacaBroker(ZUGANG, **{name: "https://example.org"})

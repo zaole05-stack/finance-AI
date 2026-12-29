@@ -156,11 +156,20 @@ def test_schattenlauf_baut_keinen_broker(tmp_path, monkeypatch):
     main(lauf_argumente(tmp_path), clock=lambda: T0 + timedelta(minutes=1))
 
 
+def test_der_echte_broker_kennt_die_kaufgrenzen(monkeypatch):
+    for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
+        monkeypatch.setenv(name, "testwert")
+    grenzen = {}
+    monkeypatch.setattr(befehle, "AlpacaBroker", lambda *_, **werte: grenzen.update(werte))
+    befehle._broker()
+    assert grenzen == {"je_kauf": D("500"), "kurs_alter": timedelta(seconds=60)}
+
+
 @pytest.mark.parametrize("fehlt", ["ALPACA_API_KEY", "ALPACA_SECRET_KEY"])
 def test_paper_lauf_ohne_schluessel_nennt_nur_die_variable(tmp_path, capsys, monkeypatch, fehlt):
     for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
         monkeypatch.setenv(name, "" if name == fehlt else "testwert")
-    monkeypatch.setattr(befehle, "AlpacaBroker", lambda *_: pytest.fail("Broker gebaut"))
+    monkeypatch.setattr(befehle, "AlpacaBroker", lambda *_, **__: pytest.fail("Broker gebaut"))
     assert abbruch(lauf_argumente(tmp_path, "--modus", "paper")) == 2
     text = capsys.readouterr().err
     assert fehlt in text and "testwert" not in text

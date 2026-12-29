@@ -27,9 +27,15 @@ class Handel(Protocol):
 
 
 def runde(
-    conn: sqlite3.Connection, latenz_db: Path, now: datetime, handel: Handel | None = None
+    conn: sqlite3.Connection, latenz_db: Path, now: datetime, handel: Handel | None = None,
+    *, clock: Callable[[], datetime] | None = None,
 ) -> bool:
-    """Entscheidet jede neue Sichtung des Tages. False, wenn die Quelle nicht lesbar war."""
+    """Entscheidet jede neue Sichtung des Tages. False, wenn die Quelle nicht lesbar war.
+
+    Ein Kauf kann Sekunden dauern. Mit `clock` zählt darum für jede Sichtung und für den
+    Schritt danach die Uhrzeit, zu der sie an der Reihe sind, sonst `now`.
+    """
+    clock = clock or (lambda: now)
     mitternacht = datetime.combine(tag(now), time(), NEW_YORK)
     try:
         neue = neue_sichtungen(latenz_db, buch.bekannt(conn), mitternacht)
@@ -38,13 +44,14 @@ def runde(
         neue, gelesen = [], False
     for s in neue:
         # Je Sichtung neu lesen: Ein Kauf dieser Runde zählt für die nächste Entscheidung.
-        grund = kaufgrund(s, now, buch.gekauft(conn, tag(now)))
-        neu = buch.entscheidung_speichern(conn, s, now, grund)
+        jetzt = clock()
+        grund = kaufgrund(s, jetzt, buch.gekauft(conn, tag(jetzt)))
+        neu = buch.entscheidung_speichern(conn, s, jetzt, grund)
         if neu and grund is None and handel is not None:
-            handel.kaufen(s, now)
+            handel.kaufen(s, jetzt)
     # Auch ohne Quelle: Offene Positionen müssen weiter verkauft werden.
     if handel is not None:
-        handel.schritt(now)
+        handel.schritt(clock())
     return gelesen
 
 
@@ -67,7 +74,7 @@ def lauf(
             return
         # Vor der Störung: `buch.tage` zeigt sie nur an gemerkten Tagen.
         buch.tag_merken(conn, tag(now), modus)
-        if runde(conn, latenz_db, now, handel):
+        if runde(conn, latenz_db, now, handel, clock=clock):
             unlesbar_seit = None
         else:
             unlesbar_seit = unlesbar_seit or now

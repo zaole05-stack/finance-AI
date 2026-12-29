@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 
@@ -35,6 +35,7 @@ from finance_ai.boersenzeiten import boerse_offen
 from finance_ai.broker.api import (
     FREMD,
     ZERO,
+    AbfrageLimit,
     BrokerError,
     BrokerOrder,
     NotSent,
@@ -92,10 +93,14 @@ class AlpacaBroker:
     def __init__(
         self, zugang: AlpacaZugang, *, transport: Transport | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        je_kauf: Decimal | None = None, kurs_alter: timedelta | None = None,
     ):
+        """`je_kauf` und `kurs_alter`: Grenzen für jeden Kauf am letzten Kurs vor dem Senden."""
         self._zugang = zugang
         self._transport = transport or _http(zugang)
         self._clock = clock
+        self._je_kauf = je_kauf
+        self._kurs_alter = kurs_alter
 
     # --- Schnittstelle `KuendbarerBroker` -----------------------------------------------
 
@@ -144,7 +149,7 @@ class AlpacaBroker:
         except (OSError, http.client.HTTPException) as error:
             raise OutcomeUnknown(self._netzfehler(error)) from None
         if antwort.status == 429:
-            raise NotSent(self._meldung(antwort))
+            raise NotSent(self._meldung(antwort)) from self._fehler(antwort)
         try:
             if antwort.status in (403, 422) and isinstance(antwort.body, dict):
                 # 422 kann auch heißen, dass es die Order unter dieser ID schon gibt.
@@ -216,8 +221,14 @@ class AlpacaBroker:
         kurs = self.letzter_kurs(ticker)
         if kurs is None:
             return f"Kein Kurs für {ticker}"
-        if quantity * kurs.preis > self.cash():
+        betrag = quantity * kurs.preis
+        if betrag > self.cash():
             return "Nicht genug Bargeld, kein Kauf auf Kredit"
+        if self._je_kauf is not None and betrag > self._je_kauf:
+            return f"Kurs gestiegen, die Order läge über {self._je_kauf} USD"
+        # Nach der letzten Abfrage: Auch Kurs und Bargeld brauchen Zeit.
+        if self._kurs_alter is not None and self._clock() - kurs.zeit > self._kurs_alter:
+            return f"Kurs älter als {self._kurs_alter.total_seconds():.0f} Sekunden"
         return None
 
     # --- Anfragen und Antworten ---------------------------------------------------------
@@ -265,7 +276,8 @@ class AlpacaBroker:
                            reason="Alpaca meldet rejected" if status is OrderStatus.REJECTED else "")
 
     def _fehler(self, antwort: Antwort) -> BrokerError:
-        return BrokerError(self._meldung(antwort))
+        art = AbfrageLimit if antwort.status == 429 else BrokerError
+        return art(self._meldung(antwort))
 
     def _meldung(self, antwort: Antwort) -> str:
         message = antwort.body.get("message") if isinstance(antwort.body, dict) else None

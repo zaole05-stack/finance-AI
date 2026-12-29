@@ -124,8 +124,12 @@ Probewoche und Start am 18.01. fällt aus (Feiertag), also Di 19.01.
 
 ## 5. Gewerteter Start (Wochenende 09./10.01.)
 
-- [ ] Alpaca-Dashboard: kein Bestand, keine offene Order. Kontostand wieder auf 5.000 USD
-      setzen (Konto zurücksetzen), falls die Probetage ihn verändert haben.
+- [ ] Alpaca-Dashboard: Haben die Probetage den Kontostand verändert, ein neues Paper-Konto mit
+      5.000 USD anlegen. Zurücksetzen lässt sich ein Konto nicht mehr.
+- [ ] Ein neues Konto hat neue Schlüssel: `ALPACA_API_KEY` und `ALPACA_SECRET_KEY` in der `.env`
+      ersetzen, sonst handelt der Lauf auf dem alten Konto oder gar nicht.
+- [ ] Verbindungstest aus Abschnitt 2 wiederholen, mit den Schlüsseln, die jetzt in der `.env` stehen.
+- [ ] Auf diesem Konto: 5.000 USD, kein Bestand, keine offene Order.
 - [ ] `data\daytrader.sqlite` gibt es noch nicht.
 - [ ] PowerShell (ohne Administrator): `scripts\register-daytrader-task.ps1 -Modus paper`
 - [ ] Ab jetzt `scripts\daytrader-day.ps1` nie von Hand starten: Jeder Start ohne `--probe` ist

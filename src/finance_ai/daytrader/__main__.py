@@ -35,7 +35,7 @@ from finance_ai.broker.api import BrokerError
 from finance_ai.broker.journal import OrderJournal
 from finance_ai.config import MissingSetting, alpaca_zugang
 from finance_ai.core.models import Side
-from finance_ai.daytrader import buch
+from finance_ai.daytrader import buch, regeln
 from finance_ai.daytrader.bewertung import bewerten
 from finance_ai.daytrader.lauf import lauf
 from finance_ai.daytrader.paper import (
@@ -83,7 +83,8 @@ def _buch(pfad: Path) -> Iterator[sqlite3.Connection]:
 def _broker() -> AlpacaBroker:
     """Das Paper-Konto. Nur hier entsteht ein echter Broker."""
     try:
-        return AlpacaBroker(alpaca_zugang())
+        return AlpacaBroker(
+            alpaca_zugang(), je_kauf=regeln.JE_KAUF, kurs_alter=regeln.KURS_ALTER)
     except MissingSetting as err:  # nennt nur den Namen der Variablen
         _abbruch(str(err))
 

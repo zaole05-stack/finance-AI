@@ -1,18 +1,20 @@
 """Paper-Käufe, Paper-Verkäufe und Verlustgrenzen gegen `FakeBroker`."""
 
+import logging
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
+from types import SimpleNamespace
 
 import pytest
 from daytrader_welt import T0, sichtung
 
 from finance_ai.broker.alpaca import Kurs
-from finance_ai.broker.api import BrokerError, OrderStatus
+from finance_ai.broker.api import AbfrageLimit, BrokerError, OrderStatus
 from finance_ai.broker.fake import FakeBroker
 from finance_ai.core.models import Side
 from finance_ai.core.storage import to_db_time
-from finance_ai.daytrader import buch, regeln
+from finance_ai.daytrader import buch, paper, regeln
 from finance_ai.daytrader.paper import (
     NichtAusgebucht,
     NichtVerkauft,
@@ -21,6 +23,14 @@ from finance_ai.daytrader.paper import (
     stueckzahl,
     verlust,
 )
+
+
+@pytest.fixture(autouse=True)
+def stoppuhr(monkeypatch):
+    """Die Uhr für die Dauer einer Abfrage. Sie steht, solange ein Test sie nicht stellt."""
+    uhr = SimpleNamespace(stand=0.0)
+    monkeypatch.setattr(paper, "time", SimpleNamespace(monotonic=lambda: uhr.stand))
+    return uhr
 
 
 class Kurse:
@@ -72,6 +82,20 @@ def test_kauf_wenn_der_kurs_genau_60_sekunden_alt_ist():
     assert len(broker.received) == 1
 
 
+def test_kursalter_zaehlt_ab_dem_eintreffen_des_kurses(stoppuhr, monkeypatch):
+    conn, broker, handel = welt()
+
+    def langsam(ticker):
+        stoppuhr.stand += 5
+        return Kurs(D("20"), T0)
+
+    monkeypatch.setattr(handel.kurse, "letzter_kurs", langsam)
+    assert handel.kaufen(sichtung(), T0 + timedelta(seconds=56)) == "kurs_zu_alt"
+    trade = papertrades(conn)[0]
+    assert (trade.preis_alter_s, trade.preis_dauer_s) == (61, 5)
+    assert broker.received == []
+
+
 @pytest.mark.parametrize("preise, grund", [({}, "kein_kurs"), ({"ABC": D("501")}, "kurs_ueber_grenze")])
 def test_kein_kauf_ohne_brauchbaren_kurs(preise, grund):
     conn, broker, handel = welt(preise or {"XYZ": D("1")})
@@ -113,7 +137,7 @@ def test_broker_nicht_erreichbar_ist_eine_stoerung():
     buch.tag_merken(conn, date(2027, 1, 6), "paper")
     broker.refuse_next("keine Verbindung")
     assert handel.kaufen(sichtung(), T0) == "broker_nicht_erreichbar"
-    assert buch.tage(conn)[0].stoerungen == ("Alpaca nicht erreichbar",)
+    assert buch.tage(conn)[0].stoerungen == ("keine Verbindung",)
     assert papertrades(conn)[0].ohne_order == "broker_nicht_erreichbar"
 
 
@@ -127,7 +151,7 @@ def test_kursabfrage_gescheitert_ist_eine_stoerung(monkeypatch):
     monkeypatch.setattr(handel.kurse, "letzter_kurs", kaputt)
     assert handel.kaufen(sichtung(), T0) == "broker_nicht_erreichbar"
     assert broker.received == []
-    assert buch.tage(conn)[0].stoerungen == ("Alpaca nicht erreichbar",)
+    assert buch.tage(conn)[0].stoerungen == ("503",)
 
 
 def test_gleiche_sichtung_wird_nie_zweimal_gesendet():
@@ -199,7 +223,7 @@ def test_storno_gescheitert_bleibt_offen(monkeypatch):
     monkeypatch.setattr(broker, "cancel_order", kaputt)
     handel.schritt(T0 + timedelta(seconds=20))
     assert papertrades(conn)[0].ohne_order is None
-    assert buch.tage(conn)[0].stoerungen == ("Alpaca nicht erreichbar",)
+    assert buch.tage(conn)[0].stoerungen == ("503",)
 
 
 def test_offene_kaeufe_zaehlen_gegen_das_budget():
@@ -222,7 +246,7 @@ def test_ausgefuehrte_kaeufe_zaehlen_mit_den_wirklichen_kosten():
     assert handel.kaufen(weitere(10, "TEU"), T0) == "budget_erschoepft"
     morgen = T0 + timedelta(days=1)
     # Unverkauft über Nacht: Das Geld bleibt gebunden.
-    assert handel.kaufen(weitere(11), morgen) == "budget_erschoepft"
+    assert handel.kaufen(weitere(11, "TEU"), morgen) == "budget_erschoepft"
 
 
 def verlusttrade(conn, nummer, tag_zeit, kosten, erloes, verkauft=None):
@@ -471,6 +495,16 @@ def test_bestand_ueber_nacht_wird_zur_eroeffnung_verkauft_und_gemeldet():
     assert "Bestand über Nacht" in buch.tage(conn)[-1].stoerungen
 
 
+def test_kein_nachkauf_solange_bestand_vom_vortag_da_ist():
+    conn, broker, handel = gekauft()
+    morgen_offen = T0 + timedelta(days=1) - timedelta(minutes=25)
+    assert handel.kaufen(weitere(2), morgen_offen) == "bestand_offen"
+    assert broker.positions() == {"ABC": D("25")} and len(broker.received) == 1
+    handel.schritt(morgen_offen)  # verkauft den alten Bestand
+    handel.schritt(morgen_offen + timedelta(seconds=1))
+    assert handel.kaufen(weitere(3), morgen_offen + timedelta(seconds=2)) is None
+
+
 def test_verkauf_laeuft_trotz_abschaltung():
     conn, broker, handel = gekauft()
     buch.sperren(conn, "abschaltung", "Verlust", T0)
@@ -507,7 +541,7 @@ def test_brokerfehler_im_schritt_ist_eine_stoerung_kein_absturz(monkeypatch):
     conn, broker, handel = gekauft()
     monkeypatch.setattr(broker, "positions", lambda: (_ for _ in ()).throw(BrokerError("503")))
     handel.schritt(T0 + timedelta(minutes=1))
-    assert "Alpaca nicht erreichbar" in buch.tage(conn)[0].stoerungen
+    assert "503" in buch.tage(conn)[0].stoerungen
 
 
 def test_notverkauf_verkauft_trotz_halt_und_laesst_ihn_stehen():
@@ -579,7 +613,7 @@ def test_nicht_gesendeter_verkauf_wartet_eine_minute():
     conn, broker, handel = gekauft()
     broker.refuse_next("keine Verbindung")
     handel.schritt(T0 + timedelta(minutes=30))
-    assert "Alpaca nicht erreichbar" in buch.tage(conn)[0].stoerungen
+    assert "keine Verbindung" in buch.tage(conn)[0].stoerungen
     handel.schritt(T0 + timedelta(minutes=30, seconds=59))
     assert broker.positions() == {"ABC": D("25")}
     handel.schritt(T0 + timedelta(minutes=31))
@@ -784,6 +818,32 @@ def test_notverkauf_verkauft_auch_fremden_bestand():
     assert broker.positions() == {}
 
 
+@pytest.mark.parametrize("vorher", [welt, lambda: gekauft()])
+def test_nach_notverkauf_fremder_stuecke_stimmt_der_abgleich_wieder(vorher):
+    conn, broker, handel = vorher()
+    broker.place_order("fremd", "ABC", Side.BUY, D("5"))
+    for sekunde in range(5, 21, 5):
+        handel.schritt(T0 + timedelta(seconds=sekunde))
+    assert buch.sperre(conn, "halt") == "Bestand weicht ab: ABC"
+    handel.notverkauf("ABC", T0 + timedelta(seconds=30))
+    assert broker.positions() == {}
+    buch.freigeben(conn, T0 + timedelta(seconds=31))
+    for sekunde in range(35, 66, 5):
+        handel.schritt(T0 + timedelta(seconds=sekunde))
+    assert buch.sperre(conn, "halt") is None
+
+
+def test_teilweiser_notverkauf_fremder_stuecke_haelt_weiter_an():
+    conn, broker, handel = welt()
+    broker.place_order("fremd", "ABC", Side.BUY, D("5"))
+    broker.fill_next_partially(D("3"))
+    handel.notverkauf("ABC", T0)
+    for sekunde in range(60, 91, 5):  # nach 60 s wird der Rest storniert
+        handel.schritt(T0 + timedelta(seconds=sekunde))
+    assert broker.positions() == {"ABC": D("2")}
+    assert buch.sperre(conn, "halt") == "Bestand weicht ab: ABC"
+
+
 def test_notverkauf_ohne_bestand():
     _, broker, handel = welt()
     assert handel.notverkauf("ABC", T0) == "Kein Bestand in ABC"
@@ -845,7 +905,9 @@ def test_notverkauf_verkauft_den_eigenen_trade_und_laesst_den_neuen_kauf_liegen(
 
     def positions():
         monkeypatch.setattr(broker, "positions", echt)
-        lauf.kaufen(weitere(2), T0 + timedelta(minutes=5))
+        with monkeypatch.context() as m:  # Kaufregel 4 verhindert das sonst schon vorher
+            m.setattr(lauf, "_positionen", list)
+            assert lauf.kaufen(weitere(2), T0 + timedelta(minutes=5)) is None
         return echt()
 
     monkeypatch.setattr(broker, "positions", positions)
@@ -1118,6 +1180,83 @@ def test_neue_abweichung_wird_jede_sekunde_geprueft_eine_alte_alle_5(monkeypatch
     for sekunde in range(11, 21):
         handel.schritt(T0 + timedelta(seconds=sekunde))
     assert len(aufrufe) == 13
+
+
+# So viele Anfragen stellt der Alpaca-Adapter höchstens je Aufruf.
+ANFRAGEN = {"positions": 1, "order_status": 1, "cancel_order": 3, "place_order": 2}
+
+
+def test_raeumen_mit_zehn_haengenden_orders_bleibt_unter_200_abfragen_je_minute(monkeypatch):
+    ticker = [f"T{b}" for b in "ABCDEFGHIJ"]
+    conn, broker, handel = welt(dict.fromkeys(ticker, D("20")))
+    for nummer, name in enumerate(ticker):
+        assert handel.kaufen(weitere(nummer, name), T0) is None
+    handel.schritt(T0)
+    assert len(broker.positions()) == 10
+
+    haengt = True
+    echt = broker.place_order
+
+    def senden(*args):
+        if haengt:
+            broker.hold_next()
+        return echt(*args)
+
+    monkeypatch.setattr(broker, "place_order", senden)
+    aufrufe = zaehle_abfragen(monkeypatch, broker)
+    je_sekunde = []
+    beginn = T0 + timedelta(hours=5, minutes=50)
+    for sekunde in range(590):
+        haengt = sekunde < 200  # neue Orders gehen nur bis 5 Minuten vor Schluss hinaus
+        aufrufe.clear()
+        handel.schritt(beginn + timedelta(seconds=sekunde))
+        je_sekunde.append(sum(ANFRAGEN[name] for name in aufrufe))
+    assert max(sum(je_sekunde[i:i + 60]) for i in range(530)) <= 200
+    assert broker.positions() == {}
+
+
+@pytest.mark.parametrize("stelle", ["positions", "order_status"])
+def test_nach_429_fragt_der_lauf_20_sekunden_nicht(monkeypatch, stelle):
+    conn, broker, handel = welt()
+    broker.hold_next()
+    handel.kaufen(sichtung(), T0)
+
+    def begrenzt(*_, **__):
+        raise AbfrageLimit("Alpaca 429: too many requests")
+
+    with monkeypatch.context() as m:
+        m.setattr(broker, stelle, begrenzt)
+        handel.schritt(T0 + timedelta(seconds=1))
+    aufrufe = zaehle_abfragen(monkeypatch, broker)
+    for sekunde in range(2, 21):
+        handel.schritt(T0 + timedelta(seconds=sekunde))
+    assert aufrufe == []
+    handel.schritt(T0 + timedelta(seconds=22))
+    assert aufrufe != []
+
+
+def test_auch_ein_im_journal_verschluckter_fehler_steht_im_protokoll(monkeypatch, caplog):
+    conn, broker, handel = welt()
+    broker.hold_next()
+    handel.kaufen(sichtung(), T0)
+
+    def kaputt(*_, **__):
+        raise BrokerError("Alpaca 500: gestört")
+
+    monkeypatch.setattr(broker, "order_status", kaputt)
+    with caplog.at_level(logging.WARNING):
+        for sekunde in range(1, 6):
+            handel.schritt(T0 + timedelta(seconds=sekunde))
+    assert "Alpaca 500: gestört" in caplog.text
+
+
+def test_ein_anhaltender_fehler_steht_nur_einmal_im_protokoll(monkeypatch, caplog):
+    conn, broker, handel = gekauft()
+    monkeypatch.setattr(broker, "positions", lambda: (_ for _ in ()).throw(BrokerError("503")))
+    with caplog.at_level(logging.WARNING):
+        for sekunde in range(5, 60):
+            handel.schritt(T0 + timedelta(seconds=sekunde))
+    assert [r.getMessage() for r in caplog.records] == ["Broker: 503"]
 
 
 # --- Kauf neben einem ungeklärten Verkauf -----------------------------------------------

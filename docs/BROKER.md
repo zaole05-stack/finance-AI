@@ -147,12 +147,19 @@ Alpaca begrenzt die Zahl der Abfragen.
   5 Sekunden. Ein Verkauf, der 60 Sekunden offen ist, wird storniert. Erst wenn das Storno
   bestätigt ist, geht der Rest neu hinaus.
 - Solange der Ausgang eines Verkaufs in ABC unbekannt ist, kauft der Lauf ABC nicht
-  (`verkauf_ungeklaert` im `status`).
+  (`verkauf_ungeklaert` im `status`). Solange noch Bestand in ABC offen ist, etwa vom Vortag,
+  kauft er auch nicht nach (`bestand_offen`).
 - Ist der letzte Kurs von Alpaca älter als 60 Sekunden, kauft der Lauf nicht (`kurs_zu_alt` im
   `status`). Die 500 USD je Kauf gelten am letzten Kurs, die Order geht zum Marktpreis hinaus.
+  Kurz vor dem Senden prüft der Adapter beides an einem frischen Kurs noch einmal und lehnt den
+  Kauf sonst ab.
   Der Kurs kommt von der Börse IEX; bei wenig gehandelten Aktien kann ihr letzter Handel länger
   zurückliegen, dann fällt der Paper-Kauf aus. Der Schatten-Trade läuft trotzdem.
-- Ist Alpaca nicht erreichbar, fällt der Schritt aus und der Tag gilt als gestört.
+- Meldet Alpaca einen Fehler, fällt der Schritt aus und der Tag gilt als gestört. Der Text steht
+  als Störung im `status` und im Protokoll: 401 heißt falsche Schlüssel, 429 Abfragegrenze.
+- Alpaca erlaubt 200 Abfragen je Minute und Konto. Der Lauf zählt mit und setzt Schritte aus,
+  bevor er die Grenze erreicht. Bei vielen hängenden Orders dauern Storno und Neuverkauf darum
+  länger, bei zehn etwa eine Minute je Runde. Nach einem 429 pausieren die Schritte 20 Sekunden.
 
 | Sperre | Auslöser | Wirkung |
 |---|---|---|
@@ -197,8 +204,8 @@ kann darum höher sein als der gezählte. `status` und der Bericht nennen die Za
 Trades, am Tag des Ausbuchens steht eine Störung.
 
 Bestand, den der Daytrader nicht selbst gekauft hat, besser im Dashboard von Alpaca verkaufen.
-Verkauft ihn `notverkauf`, steht der Verkauf im Journal ohne Kauf, und der Abgleich hält danach
-dauerhaft an. Umgekehrt gilt für eigene Käufe: nur mit `notverkauf` verkaufen, nie im Dashboard.
+Auch `notverkauf` geht: Verkauft er alles, hebt danach `freigeben` den Halt „Bestand weicht ab“
+auf. Bleibt ein Teil übrig, hält der Abgleich weiter an. Umgekehrt gilt für eigene Käufe: nur mit `notverkauf` verkaufen, nie im Dashboard.
 Ist es doch passiert, hilft `ausbuchen`.
 
 Ein Probelauf mit `--probe --modus paper` handelt auf demselben Paper-Konto, schreibt sein
