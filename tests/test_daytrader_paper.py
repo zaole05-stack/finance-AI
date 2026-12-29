@@ -15,6 +15,7 @@ from finance_ai.broker.fake import FakeBroker
 from finance_ai.core.models import Side
 from finance_ai.core.storage import to_db_time
 from finance_ai.daytrader import buch, paper, regeln
+from finance_ai.daytrader.bremse import Bremse
 from finance_ai.daytrader.paper import (
     NichtAusgebucht,
     NichtVerkauft,
@@ -45,6 +46,14 @@ def welt(preise=None, cash="5000"):
     conn = buch.connect()
     broker = FakeBroker(D(cash), preise or {"ABC": D("20")})
     return conn, broker, PaperHandel(conn, broker, Kurse(broker))
+
+
+def trades_in_abc(monkeypatch, handel, *nummern):
+    """Mehrere Trades in ABC, wie sie vor der Regel `bestand_offen` entstehen konnten."""
+    with monkeypatch.context() as m:
+        m.setattr(handel, "_offene_kaeufe", list)
+        for nummer in nummern:
+            assert handel.kaufen(weitere(nummer), T0) is None
 
 
 def weitere(nummer, ticker="ABC"):
@@ -228,20 +237,22 @@ def test_storno_gescheitert_bleibt_offen(monkeypatch):
 
 def test_offene_kaeufe_zaehlen_gegen_das_budget():
     # Zehn Käufe, deren Ausgang offen ist, binden das ganze Budget.
-    conn, broker, handel = welt(cash="100000")
+    ticker = [f"T{b}" for b in "ABCDEFGHIJK"]
+    conn, broker, handel = welt(dict.fromkeys(ticker, D("20")), cash="100000")
     for nummer in range(10):
         broker.hold_next()
-        assert handel.kaufen(weitere(nummer), T0) is None
-    assert handel.kaufen(weitere(10), T0) == "budget_erschoepft"
+        assert handel.kaufen(weitere(nummer, ticker[nummer]), T0) is None
+    assert handel.kaufen(weitere(10, ticker[10]), T0) == "budget_erschoepft"
     assert len(broker.received) == 10
 
 
 def test_ausgefuehrte_kaeufe_zaehlen_mit_den_wirklichen_kosten():
-    conn, broker, handel = welt({"ABC": D("20"), "TEU": D("500")}, cash="100000")
-    for nummer in range(9):
-        handel.kaufen(weitere(nummer), T0)
-    broker.prices["ABC"] = D("19")  # 26 Stück, 494 USD
-    handel.kaufen(weitere(9), T0)
+    ticker = [f"T{b}" for b in "ABCDEFGHI"]
+    preise = dict.fromkeys(ticker, D("20")) | {"ABC": D("19"), "TEU": D("500")}
+    conn, broker, handel = welt(preise, cash="100000")
+    for nummer, name in enumerate(ticker):
+        assert handel.kaufen(weitere(nummer, name), T0) is None
+    assert handel.kaufen(weitere(9), T0) is None  # 26 Stück, 494 USD
     handel.schritt(T0)
     assert handel.kaufen(weitere(10, "TEU"), T0) == "budget_erschoepft"
     morgen = T0 + timedelta(days=1)
@@ -505,6 +516,23 @@ def test_kein_nachkauf_solange_bestand_vom_vortag_da_ist():
     assert handel.kaufen(weitere(3), morgen_offen + timedelta(seconds=2)) is None
 
 
+def test_kein_nachkauf_solange_ein_alter_kauf_ungeklaert_ist():
+    """Absturz nach dem Senden: Alpaca hat den Kauf ausgeführt, das Buch weiß es noch nicht."""
+    conn, broker, handel = welt()
+    broker.timeout_next()
+    handel.kaufen(sichtung(), T0)
+    neu = PaperHandel(conn, broker, Kurse(broker))
+    morgen_offen = T0 + timedelta(days=1) - timedelta(minutes=25)
+    assert neu.kaufen(weitere(2), morgen_offen) == "bestand_offen"
+    assert broker.positions() == {"ABC": D("25")} and len(broker.received) == 1
+
+
+def test_absage_steht_mit_grund_im_buch():
+    conn, broker, handel = welt()
+    handel.absagen(sichtung(), T0, "nicht_frisch")
+    assert papertrades(conn)[0].ohne_order == "nicht_frisch" and broker.received == []
+
+
 def test_verkauf_laeuft_trotz_abschaltung():
     conn, broker, handel = gekauft()
     buch.sperren(conn, "abschaltung", "Verlust", T0)
@@ -639,10 +667,9 @@ def test_verlorene_antwort_beim_verkauf_haelt_nicht_an():
     assert papertrades(conn)[0].erloes == D("500") and buch.sperre(conn, "halt") is None
 
 
-def test_ungeklaerter_verkauf_haelt_erst_nach_15_sekunden_an():
+def test_ungeklaerter_verkauf_haelt_erst_nach_15_sekunden_an(monkeypatch):
     conn, broker, handel = welt()
-    handel.kaufen(sichtung(), T0)
-    handel.kaufen(weitere(2), T0)
+    trades_in_abc(monkeypatch, handel, 1, 2)
     handel.schritt(T0)
     broker.drop_next()
     for sekunde in (0, 1, 15):
@@ -954,10 +981,10 @@ def test_bestand_der_wieder_da_ist_wird_verkauft():
     assert broker.positions() == {} and len(broker.received) == 2
 
 
-def test_bestand_fuer_nur_einen_von_zwei_trades_reicht_nicht():
+def test_bestand_fuer_nur_einen_von_zwei_trades_reicht_nicht(monkeypatch):
     conn, broker, handel = welt({"ABC": D("20"), "XYZ": D("10")})
-    for nummer, ticker in ((1, "ABC"), (2, "ABC"), (3, "XYZ")):
-        handel.kaufen(weitere(nummer, ticker), T0)
+    trades_in_abc(monkeypatch, handel, 1, 2)
+    handel.kaufen(weitere(3, "XYZ"), T0)
     handel.schritt(T0)
     broker._positions["ABC"] = D("25")
     handel.schritt(FAELLIG)
@@ -1233,6 +1260,72 @@ def test_nach_429_fragt_der_lauf_20_sekunden_nicht(monkeypatch, stelle):
     assert aufrufe == []
     handel.schritt(T0 + timedelta(seconds=22))
     assert aufrufe != []
+
+
+def limit(aufrufe):
+    def begrenzt(*_, **__):
+        aufrufe.append(1)
+        raise AbfrageLimit("Alpaca 429: too many requests")
+    return begrenzt
+
+
+def test_ein_429_beendet_den_schritt_ohne_weitere_abfrage_und_ohne_halt(monkeypatch):
+    ticker = ["TA", "TB", "TC"]
+    conn, broker, handel = welt(dict.fromkeys(ticker, D("20")))
+    for nummer, name in enumerate(ticker):
+        handel.kaufen(weitere(nummer, name), T0)
+    handel.schritt(T0)
+    verkauf = T0 + timedelta(minutes=30)
+    broker.drop_next()  # der erste Verkauf bleibt ungeklärt
+    handel.schritt(verkauf)
+    handel.schritt(verkauf + timedelta(seconds=1))
+    buch.tag_merken(conn, T0.date(), "paper")
+    aufrufe = []
+    abfragen = zaehle_abfragen(monkeypatch, broker)
+    monkeypatch.setattr(broker, "order_status", limit(aufrufe))
+    handel.schritt(verkauf + timedelta(seconds=16))
+    assert len(aufrufe) == 1 and abfragen == []
+    assert buch.sperre(conn, "halt") is None
+
+
+def test_die_pause_zaehlt_erst_nach_dem_langsamen_schritt():
+    """Der Schritt beginnt bei T0 und läuft 30 s in Zeitüberschreitungen, dann kommt das 429."""
+    bremse = Bremse()
+    assert bremse.frei(T0)
+    with pytest.raises(AbfrageLimit):
+        bremse.rufen(1, limit([]))
+    assert not bremse.frei(T0 + timedelta(seconds=30))
+    assert not bremse.frei(T0 + timedelta(seconds=49))
+    assert bremse.frei(T0 + timedelta(seconds=50))
+
+
+def test_waehrend_der_pause_geht_kein_kauf_hinaus(monkeypatch):
+    conn, broker, handel = welt({"ABC": D("20"), "XYZ": D("20")})
+    with monkeypatch.context() as m:
+        m.setattr(broker, "positions", limit([]))
+        handel.schritt(T0)
+    abfragen = zaehle_abfragen(monkeypatch, broker)
+    kurse = []
+    echt = handel.kurse.letzter_kurs
+    monkeypatch.setattr(handel.kurse, "letzter_kurs", lambda t: kurse.append(t) or echt(t))
+    assert handel.kaufen(sichtung(), T0 + timedelta(seconds=1)) == "broker_nicht_erreichbar"
+    assert abfragen == [] and kurse == []
+    assert handel.kaufen(weitere(2, "XYZ"), T0 + timedelta(seconds=21)) is None
+
+
+def test_ein_429_beim_kurs_laesst_keine_ungeklaerte_order_zurueck(monkeypatch):
+    """Eine Order, die die Bremse zurückhält, ging nachweislich nicht hinaus."""
+    conn, broker, handel = welt()
+
+    def kurs(ticker):
+        with pytest.raises(AbfrageLimit):  # ein 429, das jemand anderes abfängt
+            handel.broker.positions()
+        return Kurs(D("20"), T0)
+
+    monkeypatch.setattr(broker, "positions", limit([]))
+    monkeypatch.setattr(handel.kurse, "letzter_kurs", kurs)
+    assert handel.kaufen(sichtung(), T0) == "broker_nicht_erreichbar"
+    assert broker.received == [] and handel.journal.entries() == []
 
 
 def test_auch_ein_im_journal_verschluckter_fehler_steht_im_protokoll(monkeypatch, caplog):

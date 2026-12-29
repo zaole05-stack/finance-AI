@@ -73,6 +73,10 @@ class Kurs:
     zeit: datetime
 
 
+# So lange gilt der Kurs aus `letzter_kurs` für die Prüfung vor dem nächsten Kauf.
+KURS_GILT = timedelta(seconds=5)
+
+
 @dataclass(frozen=True, slots=True)
 class Antwort:
     """`body` ist das gelesene JSON, der rohe Text bei unlesbarem JSON oder None ohne Inhalt."""
@@ -101,6 +105,8 @@ class AlpacaBroker:
         self._clock = clock
         self._je_kauf = je_kauf
         self._kurs_alter = kurs_alter
+        # Ticker, Kurs und Zeitpunkt der letzten Abfrage, bis ein Kauf sie verbraucht.
+        self._gelesen: tuple[str, Kurs, datetime] | None = None
 
     # --- Schnittstelle `KuendbarerBroker` -----------------------------------------------
 
@@ -201,7 +207,23 @@ class AlpacaBroker:
         preis = _zahl(trade, "p")
         if preis <= 0:
             raise BrokerError(f"Alpaca meldet für {ticker} keinen brauchbaren Kurs")
-        return Kurs(preis, _zeit(_text(trade, "t")))
+        kurs = Kurs(preis, _zeit(_text(trade, "t")))
+        self._gelesen = (ticker, kurs, self._clock())
+        return kurs
+
+    def _kurs_fuer_kauf(self, ticker: str) -> Kurs | None:
+        """Der Kurs, aus dem der Aufrufer gerade die Stückzahl berechnet hat, sonst ein neuer.
+
+        An einem zweiten Kurs fielen Käufe bevorzugt dann aus, wenn der Preis steigt.
+        """
+        gelesen, self._gelesen = self._gelesen, None
+        if gelesen is not None:
+            gelesener_ticker, kurs, zeit = gelesen
+            if gelesener_ticker == ticker and self._clock() - zeit <= KURS_GILT:
+                return kurs
+        kurs = self.letzter_kurs(ticker)
+        self._gelesen = None
+        return kurs
 
     # --- Vor dem Senden -----------------------------------------------------------------
 
@@ -218,7 +240,7 @@ class AlpacaBroker:
             if quantity > bestand:
                 return f"Nur {bestand} Stück {ticker} im Bestand, kein Leerverkauf"
             return None
-        kurs = self.letzter_kurs(ticker)
+        kurs = self._kurs_fuer_kauf(ticker)
         if kurs is None:
             return f"Kein Kurs für {ticker}"
         betrag = quantity * kurs.preis

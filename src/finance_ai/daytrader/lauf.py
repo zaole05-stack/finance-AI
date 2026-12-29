@@ -23,6 +23,8 @@ class Handel(Protocol):
 
     def kaufen(self, s: Sighting, now: datetime) -> str | None: ...
 
+    def absagen(self, s: Sighting, now: datetime, grund: str) -> None: ...
+
     def schritt(self, now: datetime) -> None: ...
 
 
@@ -32,27 +34,49 @@ def runde(
 ) -> bool:
     """Entscheidet jede neue Sichtung des Tages. False, wenn die Quelle nicht lesbar war.
 
-    Ein Kauf kann Sekunden dauern. Mit `clock` zählt darum für jede Sichtung und für den
-    Schritt danach die Uhrzeit, zu der sie an der Reihe sind, sonst `now`.
+    Ein Kauf kann Sekunden dauern. Damit er dem Schattenbuch keinen Trade nimmt, fallen erst
+    alle Entscheidungen, und nach jedem Kauf kommen die inzwischen neuen Sichtungen dran. Ist
+    eine Sichtung bis zu ihrem Kauf zu alt, entfällt nur die Order. Mit `clock` zählt jeweils
+    die laufende Uhrzeit, sonst `now`.
     """
     clock = clock or (lambda: now)
     mitternacht = datetime.combine(tag(now), time(), NEW_YORK)
+    gelesen, kaeufe = _entscheiden(conn, latenz_db, mitternacht, clock)
+    if handel is None:
+        return gelesen
+    while kaeufe:
+        s = kaeufe.pop(0)
+        jetzt = clock()
+        # Bestand und Tageslimit hat die Entscheidung schon geprüft.
+        grund = kaufgrund(s, jetzt, ())
+        if grund is None:
+            handel.kaufen(s, jetzt)
+        else:
+            handel.absagen(s, jetzt, grund)
+        gelesen, neue = _entscheiden(conn, latenz_db, mitternacht, clock)
+        kaeufe += neue
+    # Auch ohne Quelle: Offene Positionen müssen weiter verkauft werden.
+    handel.schritt(clock())
+    return gelesen
+
+
+def _entscheiden(
+    conn: sqlite3.Connection, latenz_db: Path, mitternacht: datetime,
+    clock: Callable[[], datetime],
+) -> tuple[bool, list[Sighting]]:
+    """Ob die Quelle lesbar war, und die neuen Schattentrades."""
     try:
         neue = neue_sichtungen(latenz_db, buch.bekannt(conn), mitternacht)
-        gelesen = True
     except QuelleNichtLesbar:
-        neue, gelesen = [], False
+        return False, []
+    kaeufe = []
     for s in neue:
-        # Je Sichtung neu lesen: Ein Kauf dieser Runde zählt für die nächste Entscheidung.
+        # Je Sichtung neu lesen: Ein Trade dieser Runde zählt für die nächste Entscheidung.
         jetzt = clock()
         grund = kaufgrund(s, jetzt, buch.gekauft(conn, tag(jetzt)))
-        neu = buch.entscheidung_speichern(conn, s, jetzt, grund)
-        if neu and grund is None and handel is not None:
-            handel.kaufen(s, jetzt)
-    # Auch ohne Quelle: Offene Positionen müssen weiter verkauft werden.
-    if handel is not None:
-        handel.schritt(clock())
-    return gelesen
+        if buch.entscheidung_speichern(conn, s, jetzt, grund) and grund is None:
+            kaeufe.append(s)
+    return True, kaeufe
 
 
 def lauf(

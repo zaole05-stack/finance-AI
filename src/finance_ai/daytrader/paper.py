@@ -159,12 +159,14 @@ class PaperHandel:
         if row is not None:
             return row["ohne_order"]
 
+        self._bremse.weiter(now)
         grund = self._sperrgrund(now)
         if grund is not None:
             return self._ohne_order(s, now, grund)
         if self._verkauf_ungeklaert(s.ticker):
             return self._ohne_order(s, now, "verkauf_ungeklaert")
-        if any(t.ticker == s.ticker for t in self._positionen()):  # etwa vom Vortag
+        # Etwa vom Vortag, auch ein Kauf, dessen Ausführung noch nicht verbucht ist.
+        if any(t.ticker == s.ticker for t in self._offene_kaeufe() + self._positionen()):
             return self._ohne_order(s, now, "bestand_offen")
 
         begonnen = time.monotonic()
@@ -207,6 +209,10 @@ class PaperHandel:
             return grund
         return None
 
+    def absagen(self, s: Sighting, now: datetime, grund: str) -> None:
+        """Hält fest, warum zu einem Schattentrade keine Order hinausgeht."""
+        self._ohne_order(s, now, grund)
+
     def schritt(self, now: datetime) -> None:
         """Klärt offene Orders, gleicht den Bestand ab und verkauft, was fällig ist.
 
@@ -224,10 +230,12 @@ class PaperHandel:
         raeumen = _wird_geraeumt(now)
         lief = bool(self.journal.running())
         self.journal.sync(now)
+        self._bremse.pruefen()  # das Journal fängt auch ein 429 ab
         for trade in self._offene_kaeufe():
             self._kauf_abschliessen(trade, now, timedelta(0) if raeumen else KAUF_WARTEN)
         if lief or self._abgleich_faellig(now):
             self._abgleichen(now)
+            self._bremse.pruefen()
         self._haengende_verkaeufe(now, raeumen)
         self._verkaeufe_abschliessen(now)
         self._faellige_verkaufen(now, raeumen)

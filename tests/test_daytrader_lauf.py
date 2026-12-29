@@ -26,10 +26,14 @@ class Merker:
 
     def __init__(self):
         self.gekauft = []
+        self.abgesagt = []
         self.schritte = []
 
     def kaufen(self, s, now):
         self.gekauft.append(s.ticker)
+
+    def absagen(self, s, now, grund):
+        self.abgesagt.append((s.ticker, grund))
 
     def schritt(self, now):
         self.schritte.append(now)
@@ -90,8 +94,8 @@ def test_handel_bekommt_nur_kaeufe_und_jede_runde_einen_schritt(tmp_path):
     assert handel.schritte == [T0 + timedelta(seconds=5), T0 + timedelta(seconds=6)]
 
 
-def test_jede_sichtung_bekommt_die_uhrzeit_ihrer_entscheidung(tmp_path):
-    """Ein langsamer Kauf macht die nächste Sichtung derselben Runde älter als 30 s."""
+def test_ein_langsamer_kauf_nimmt_nur_dem_paper_konto_den_naechsten_trade(tmp_path):
+    """Das Schattenbuch ist in beiden Betriebsarten gleich, eine alte Order geht nicht hinaus."""
     pfad = latenz(tmp_path, sichtung(), sichtung(accession="0001-27-000002", ticker="XYZ"))
     conn = buch.connect()
     zeit = [T0 + timedelta(seconds=5)]
@@ -103,8 +107,32 @@ def test_jede_sichtung_bekommt_die_uhrzeit_ihrer_entscheidung(tmp_path):
 
     handel = Langsam()
     runde(conn, pfad, zeit[0], handel, clock=lambda: zeit[0])
+    assert [t.ticker for t in buch.schattentrades(conn)] == ["ABC", "XYZ"]
+    assert {t.entschieden_at for t in buch.schattentrades(conn)} == {T0 + timedelta(seconds=5)}
     assert handel.gekauft == ["ABC"]
+    assert handel.abgesagt == [("XYZ", "nicht_frisch")]
     assert handel.schritte == [T0 + timedelta(seconds=45)]
+
+
+def test_eine_sichtung_waehrend_der_kaeufe_wird_zwischen_ihnen_entschieden(tmp_path):
+    """Zwei Käufe zu je 20 s: Nach der Runde wäre die neue Sichtung schon zu alt."""
+    pfad = latenz(tmp_path, sichtung(), sichtung(accession="0001-27-000002", ticker="XYZ"))
+    conn = buch.connect()
+    zeit = [T0 + timedelta(seconds=1)]
+
+    class Langsam(Merker):
+        def kaufen(self, s, now):
+            super().kaufen(s, now)
+            if s.ticker == "ABC":
+                quelle = sightings.connect(pfad)
+                sightings.save_sighting(quelle, sichtung(
+                    accession="0001-27-000003", ticker="NEU", seen_at=zeit[0]))
+                quelle.close()
+            zeit[0] += timedelta(seconds=20)
+
+    handel = Langsam()
+    runde(conn, pfad, zeit[0], handel, clock=lambda: zeit[0])
+    assert [t.ticker for t in buch.schattentrades(conn)] == ["ABC", "XYZ", "NEU"]
 
 
 def test_die_schleife_gibt_ihre_uhr_weiter(tmp_path):

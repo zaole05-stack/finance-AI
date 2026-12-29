@@ -103,6 +103,32 @@ def test_kauf_ueber_dem_hoechstbetrag_am_letzten_kurs_geht_nicht_hinaus():
     assert all(methode == "GET" for methode, _, _ in leitung.anfragen)
 
 
+def test_kauf_rechnet_mit_dem_kurs_der_gerade_gelesenen_stueckzahl():
+    """Ein zweiter Kurs ließe Käufe bevorzugt dann scheitern, wenn der Preis steigt."""
+    b, leitung = begrenzt(KURS, KONTO, order("accepted"))
+    assert b.letzter_kurs("ABC").preis == 20
+    assert b.place_order("c1", "ABC", Side.BUY, D("25")).status is OrderStatus.OPEN
+    assert sum("trades/latest" in url for _, url, _ in leitung.anfragen) == 1
+
+
+@pytest.mark.parametrize("ticker, warten", [("ABC", 6), ("XYZ", 0)])
+def test_ein_alter_oder_fremder_kurs_wird_neu_gelesen(ticker, warten):
+    zeit = [T0]
+    b, leitung = begrenzt(KURS, KURS, KONTO, order("accepted"), clock=lambda: zeit[0])
+    b.letzter_kurs(ticker)
+    zeit[0] += timedelta(seconds=warten)
+    b.place_order("c1", "ABC", Side.BUY, D("25"))
+    assert sum("trades/latest" in url for _, url, _ in leitung.anfragen) == 2
+
+
+def test_ein_gelesener_kurs_gilt_nur_fuer_eine_order():
+    b, leitung = begrenzt(KURS, KONTO, order("accepted"), KURS, KONTO, order("accepted"))
+    b.letzter_kurs("ABC")
+    b.place_order("c1", "ABC", Side.BUY, D("25"))
+    b.place_order("c1", "ABC", Side.BUY, D("25"))
+    assert sum("trades/latest" in url for _, url, _ in leitung.anfragen) == 2
+
+
 def test_kauf_genau_zum_hoechstbetrag_geht_hinaus():
     b, _ = begrenzt(KURS, KONTO, order("accepted"))
     assert b.place_order("c1", "ABC", Side.BUY, D("25")).status is OrderStatus.OPEN
