@@ -157,6 +157,18 @@ class PaperHandel:
         self._bestand: dict[str, Decimal] = {}  # beim Broker, Stand von `_bestand_at`
         self._bestand_at: datetime | None = None
 
+    def vorbereiten(self, now: datetime) -> bool:
+        """Holt vor einem Kauf den Schritt nach, der seit dem Start oder einem 429 fehlt.
+
+        Sonst kennt der Kauf die Verluste aus dieser Zeit nicht. Wie ein Kauf wartet dieser
+        Schritt nicht auf Guthaben. Gibt zurück, ob er lief.
+        """
+        self._bremse.weiter(now)
+        if self._bremse.pausiert or not self._bremse.schritt_vor_kauf:
+            return False
+        self._schritt_versuchen(now)
+        return True
+
     def kaufen(self, s: Sighting, now: datetime) -> str | None:
         """None: Eine Order ging hinaus. Sonst der Grund dagegen."""
         row = self.conn.execute(
@@ -227,10 +239,14 @@ class PaperHandel:
         wird noch verbucht: Der nächste Kauf kommt vor dem nächsten Schritt und muss die
         Verluste kennen.
         """
-        if not self._bremse.frei(now):
-            return
+        if self._bremse.frei(now):
+            self._schritt_versuchen(now)
+
+    def _schritt_versuchen(self, now: datetime) -> None:
         try:
             self._schritt(now)
+            if not self._bremse.pausiert:
+                self._bremse.schritt_vor_kauf = False
         except BrokerError as error:
             self._brokerfehler(error, now)
             # Beides ohne Abfrage.

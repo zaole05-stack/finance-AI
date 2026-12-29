@@ -33,6 +33,8 @@ class Bremse:
         self._gemeldet: str | None = None
         self._limit: str | None = None  # Text des 429, solange die Pause dauert
         self._limit_seit: datetime | None = None  # ab dem nächsten Schritt oder Kauf
+        # Nach dem Start und nach einem 429 fehlt, was inzwischen beim Broker geschah.
+        self.schritt_vor_kauf = True
 
     def weiter(self, now: datetime) -> None:
         """Stellt die Uhr: Guthaben wächst nach, eine abgelaufene Pause endet."""
@@ -45,10 +47,14 @@ class Bremse:
             if now - self._limit_seit >= PAUSE:
                 self._limit = self._limit_seit = None
 
+    @property
+    def pausiert(self) -> bool:
+        return self._limit is not None
+
     def frei(self, now: datetime) -> bool:
         """Ob jetzt ein Schritt laufen darf."""
         self.weiter(now)
-        return self._limit is None and self._guthaben > 0
+        return not self.pausiert and self._guthaben > 0
 
     def pruefen(self) -> None:
         """Wirft `AbfrageLimit`, solange die Pause nach einem 429 dauert."""
@@ -63,6 +69,7 @@ class Bremse:
         except BrokerError as error:
             if isinstance(error, AbfrageLimit) or isinstance(error.__cause__, AbfrageLimit):
                 self._guthaben = min(self._guthaben, -PAUSE.total_seconds() * JE_SEKUNDE)
+                self.schritt_vor_kauf = True
                 if self._pause:
                     self._limit, self._limit_seit = str(error), None
             # Auch das Journal fängt Fehler ab. Ein anhaltender soll nicht jede Sekunde dastehen.

@@ -21,6 +21,8 @@ AUSFALL = timedelta(seconds=60)  # länger am Stück ohne Quelle gilt als Störu
 class Handel(Protocol):
     """Die Orders neben dem Schattenbuch."""
 
+    def vorbereiten(self, now: datetime) -> bool: ...
+
     def kaufen(self, s: Sighting, now: datetime) -> str | None: ...
 
     def absagen(self, s: Sighting, now: datetime, grund: str) -> None: ...
@@ -40,7 +42,9 @@ def runde(
     die laufende Uhrzeit, sonst `now`.
 
     Käufe, die währenddessen dazukommen, warten auf den nächsten Schritt des Handels: Fällige
-    Verkäufe und die Verlustgrenzen gehen vor. `wartend` sind Käufe aus einem früheren Lauf.
+    Verkäufe und die Verlustgrenzen gehen vor. Auch ein Schritt kann Sekunden dauern, darum
+    wird nach ihm ebenfalls entschieden, bevor der nächste Kauf beginnt. `wartend` sind Käufe
+    aus einem früheren Lauf.
     """
     clock = clock or (lambda: now)
     mitternacht = _mitternacht(tag(now))
@@ -54,6 +58,11 @@ def runde(
             jetzt = clock()
             # Bestand und Tageslimit hat die Entscheidung schon geprüft.
             grund = kaufgrund(s, jetzt, ())
+            if grund is None and handel.vorbereiten(jetzt):
+                gelesen, neue = _entscheiden(conn, latenz_db, mitternacht, clock)
+                spaeter += neue
+                jetzt = clock()
+                grund = kaufgrund(s, jetzt, ())
             if grund is None:
                 handel.kaufen(s, jetzt)
             else:
@@ -64,7 +73,8 @@ def runde(
         handel.schritt(clock())
         if not spaeter:
             return gelesen
-        kaeufe = spaeter
+        gelesen, neue = _entscheiden(conn, latenz_db, mitternacht, clock)
+        kaeufe = spaeter + neue
 
 
 def _mitternacht(handelstag: date) -> datetime:

@@ -10,7 +10,9 @@ import pytest
 from daytrader_welt import T0, sichtung
 
 from finance_ai.broker.alpaca import Kurs
+from finance_ai.broker.api import AbfrageLimit, BrokerError
 from finance_ai.broker.fake import FakeBroker
+from finance_ai.core.models import Side
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.lauf import lauf, runde
 from finance_ai.daytrader.paper import PaperHandel, papertrades
@@ -33,6 +35,9 @@ class Merker:
         self.gekauft = []
         self.abgesagt = []
         self.schritte = []
+
+    def vorbereiten(self, now):
+        return False
 
     def kaufen(self, s, now):
         self.gekauft.append(s.ticker)
@@ -162,6 +167,127 @@ def test_neue_meldungen_schieben_den_schritt_nicht_auf(tmp_path):
 
     runde(buch.connect(), pfad, zeit[0], Langsam(), clock=lambda: zeit[0])
     assert ablauf == ["TA", "schritt", "TB", "schritt", "TC", "schritt"]
+
+
+def melden(pfad, nummer, ticker, seen_at):
+    quelle = sightings.connect(pfad)
+    sightings.save_sighting(quelle, sichtung(
+        accession=f"0001-27-{nummer:06d}", ticker=ticker, seen_at=seen_at,
+        accepted_at=seen_at - timedelta(seconds=60)))
+    quelle.close()
+
+
+@pytest.mark.parametrize("vorab", [False, True])
+def test_eine_sichtung_waehrend_des_schritts_wird_vor_dem_naechsten_kauf_entschieden(
+        tmp_path, vorab):
+    """Schritt 20 s, Kauf 15 s: Nach dem Kauf wäre die Sichtung schon zu alt.
+
+    `vorab`: Es ist der Schritt, den der Handel vor einem Kauf verlangt.
+    """
+    pfad = latenz(tmp_path, sichtung(ticker="TA"))
+    conn = buch.connect()
+    zeit = [T0 + timedelta(seconds=1)]
+
+    class Langsam(Merker):
+        def vorbereiten(self, now):
+            if not vorab or self.gekauft:
+                return False
+            self.schritt(now)
+            return True
+
+        def kaufen(self, s, now):
+            super().kaufen(s, now)
+            if s.ticker == "TA" and not vorab:
+                melden(pfad, 2, "TB", zeit[0])
+            zeit[0] += timedelta(seconds=1 if s.ticker == "TA" and not vorab else 15)
+
+        def schritt(self, now):
+            if not self.schritte:
+                melden(pfad, 3, "TC", zeit[0])
+                zeit[0] += timedelta(seconds=20)
+            super().schritt(now)
+
+    runde(conn, pfad, zeit[0], Langsam(), clock=lambda: zeit[0])
+    assert [t.ticker for t in buch.schattentrades(conn)] == (
+        ["TA", "TC"] if vorab else ["TA", "TB", "TC"])
+
+
+class Verlustwelt:
+    """TA ist gekauft und zum Verkauf gesendet, die Ausführung steht noch aus."""
+
+    def __init__(self, tmp_path):
+        self.pfad = latenz(tmp_path)
+        self.conn = buch.connect()
+        self.broker = FakeBroker(D("5000"), {"TA": D("20"), "TB": D("20")})
+        self.broker.letzter_kurs = lambda ticker: Kurs(self.broker.prices[ticker], self.zeit)
+        self.zeit = T0
+        self.handel = self.neuer_handel()
+        self.handel.kaufen(sichtung(ticker="TA"), T0)
+        self.handel.schritt(T0)
+        self.zeit = T0 + timedelta(minutes=30)
+        self.broker.hold_next()
+        self.handel.schritt(self.zeit)
+        assert len(self.handel.journal.running()) == 1
+
+    def neuer_handel(self):
+        return PaperHandel(self.conn, self.broker, self.broker)
+
+    def verkauf_mit_verlust(self):
+        self.broker.prices["TA"] = D("15")  # 25 Stück, 125 USD Verlust
+        self.broker.fill_rest(self.handel.journal.running()[0].client_order_id)
+
+    def kauf_in_tb(self, handel):
+        """Der Grund gegen den Kauf, None nach einer Order."""
+        melden(self.pfad, 2, "TB", self.zeit)
+        runde(self.conn, self.pfad, self.zeit, handel, clock=lambda: self.zeit)
+        assert Side.BUY not in [e.side for e in handel.journal.running()]
+        return {t.ticker: t.ohne_order for t in papertrades(self.conn)}["TB"]
+
+
+def test_nach_einem_neustart_zaehlt_der_verlust_vor_dem_ersten_kauf(tmp_path):
+    welt = Verlustwelt(tmp_path)
+    welt.verkauf_mit_verlust()
+    welt.zeit += timedelta(seconds=10)
+    assert welt.kauf_in_tb(welt.neuer_handel()) == "tagesverlust"
+
+
+@pytest.mark.parametrize("guthaben", [0, -60])  # -60: auch nach der Pause noch verbraucht
+def test_nach_einem_429_zaehlt_der_verlust_vor_dem_ersten_kauf(tmp_path, monkeypatch, guthaben):
+    welt = Verlustwelt(tmp_path)
+
+    def begrenzt(*_, **__):
+        raise AbfrageLimit("Alpaca 429: too many requests")
+
+    welt.handel._bremse._guthaben = guthaben + 1
+    welt.zeit += timedelta(seconds=1)
+    with monkeypatch.context() as m:
+        m.setattr(welt.handel._bremse, "frei", lambda now: True)
+        m.setattr(welt.broker, "order_status", begrenzt)
+        welt.handel.schritt(welt.zeit)
+    welt.handel._bremse.weiter(welt.zeit)  # die Pause beginnt
+    welt.verkauf_mit_verlust()
+    welt.zeit += timedelta(seconds=21)
+    assert welt.kauf_in_tb(welt.handel) == "tagesverlust"
+
+
+def test_vor_einem_kauf_im_laufenden_betrieb_kommt_kein_eigener_schritt(tmp_path):
+    welt = Verlustwelt(tmp_path)
+    assert welt.handel.vorbereiten(welt.zeit) is False
+
+
+def test_ein_gescheiterter_erster_schritt_wird_vor_dem_naechsten_kauf_wiederholt(
+        tmp_path, monkeypatch):
+    welt = Verlustwelt(tmp_path)
+    handel = welt.neuer_handel()
+
+    def gestoert():
+        raise BrokerError("Alpaca 503: gestört")
+
+    with monkeypatch.context() as m:
+        m.setattr(welt.broker, "positions", gestoert)
+        assert handel.vorbereiten(welt.zeit) is True
+    assert handel.vorbereiten(welt.zeit) is True
+    assert handel.vorbereiten(welt.zeit) is False
 
 
 class Absturzwelt:
