@@ -159,8 +159,9 @@ Im Projekt gibt es dafür noch keine Werte. Vorschlag:
 
 **Stückzahl im Paper-Modus:** 500 USD geteilt durch den letzten Kurs aus den
 Marktdaten von Alpaca, abgerundet. Der Abruf läuft bei der Entscheidung, seine
-Dauer wird gespeichert. Das Paper-Konto wird mit 5.000 USD angelegt. Ohne Kurs oder bei einem Kurs über 500 USD geht keine Order
-hinaus. Der Schatten-Trade rechnet ohne Stückzahl, als Ertrag auf 500 USD.
+Dauer wird gespeichert. Das Paper-Konto wird mit 5.000 USD angelegt. Ohne Kurs, bei einem Kurs über 500 USD oder bei einem Kurs, der älter als
+60 Sekunden ist, geht keine Order hinaus (beschlossen am 29.12.2026: Die Grenze von 500 USD
+gilt am letzten Kurs, und ein alter Kurs sagt nichts über den Preis der Ausführung). Der Schatten-Trade rechnet ohne Stückzahl, als Ertrag auf 500 USD.
 
 **Verlust wird aus den eigenen Ausführungen gerechnet,** nicht aus dem
 Kontowert: Das Paper-Konto kann mehr Geld halten als das Budget, dann würde

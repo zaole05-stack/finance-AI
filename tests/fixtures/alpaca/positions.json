@@ -1,0 +1,28 @@
+[
+  {
+    "asset_id": "00000000-0000-0000-0000-000000000002",
+    "asset_class": "us_equity",
+    "symbol": "AAPL",
+    "exchange": "NASDAQ",
+    "side": "long",
+    "qty": "5",
+    "qty_available": "4",
+    "avg_entry_price": "100.0",
+    "market_value": "600.0",
+    "cost_basis": "500.0",
+    "current_price": "120.0"
+  },
+  {
+    "asset_id": "00000000-0000-0000-0000-000000000003",
+    "asset_class": "crypto",
+    "symbol": "BTCUSD",
+    "exchange": "CRYPTO",
+    "side": "long",
+    "qty": "0.5",
+    "qty_available": "0.5",
+    "avg_entry_price": "20000.0",
+    "market_value": "10500.0",
+    "cost_basis": "10000.0",
+    "current_price": "21000.0"
+  }
+]

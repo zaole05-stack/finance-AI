@@ -111,6 +111,7 @@ def bericht(conn: sqlite3.Connection, heute: date) -> str:
     laeufe = [t for t in buch.tage(conn) if zaehlt(t.tag)]
     paper_zaehlt = bool(laeufe) and all(t.modus == "paper" for t in laeufe)
     paper_offen = sum(zaehlt(tag) for tag in _offene_papertage(conn))
+    ausgebucht = sum(zaehlt(tag) for tag in _ausgebuchte_papertage(conn))
     if paper_zaehlt and paper_offen:
         raise Gesperrt(f"{paper_offen} Paper-Positionen der Periode sind noch nicht verkauft")
     urteil = urteilen(schatten, paper if paper_zaehlt else None)
@@ -139,7 +140,8 @@ def bericht(conn: sqlite3.Connection, heute: date) -> str:
         f"Trades: {len(bewertet)} bewertet, {len(trades) - len(bewertet)} ohne Kurs",
         f"Schatten-Ertrag: {_kennzahl(schatten)}",
         f"Paper-Ertrag ({paper_rolle}): {_kennzahl(paper)}"
-        + (f", {paper_offen} Paper-Positionen noch offen" if paper_offen else ""),
+        + (f", {paper_offen} Paper-Positionen noch offen" if paper_offen else "")
+        + (f", {ausgebucht} Paper-Trades ausgebucht und nicht im Ertrag" if ausgebucht else ""),
         f"Ohne gestörte Tage (Nebenzahl): {ohne_gestoerte}",
         _etf_vergleich(bewertet),
     ])
@@ -169,15 +171,19 @@ def _paper_ertraege(conn: sqlite3.Connection) -> list[tuple[date, Decimal]]:
 
 
 def _offene_papertage(conn: sqlite3.Connection) -> list[date]:
-    """Tag jeder gekauften, noch nicht verkauften Paper-Position."""
-    zeilen = _paper_zeilen(conn, "gekauft_at IS NOT NULL AND verkauft_at IS NULL")
+    """Tag jeder gekauften, noch nicht verkauften oder ausgebuchten Paper-Position."""
+    zeilen = _paper_zeilen(
+        conn, "gekauft_at IS NOT NULL AND verkauft_at IS NULL AND ausgebucht_at IS NULL"
+    )
+    return [date.fromisoformat(r["tag"]) for r in zeilen]
+
+
+def _ausgebuchte_papertage(conn: sqlite3.Connection) -> list[date]:
+    zeilen = _paper_zeilen(conn, "ausgebucht_at IS NOT NULL")
     return [date.fromisoformat(r["tag"]) for r in zeilen]
 
 
 def _paper_zeilen(conn: sqlite3.Connection, bedingung: str) -> list[sqlite3.Row]:
-    # dt_paper legt erst der Paper-Modus an.
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dt_paper'").fetchone():
-        return []
     # `bedingung` ist nur fester Text aus diesem Modul.
     query = f"SELECT tag, kosten, erloes FROM dt_paper WHERE {bedingung} ORDER BY tag"
     return conn.execute(query).fetchall()

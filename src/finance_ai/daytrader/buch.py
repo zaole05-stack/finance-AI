@@ -1,4 +1,4 @@
-"""Schattenbuch, Handelstage und Sperren in `daytrader.sqlite`.
+"""Schattenbuch, Handelstage, Sperren und die Tabellen der Paper-Trades in `daytrader.sqlite`.
 
 Zeiten werden in UTC als Text gespeichert, Beträge als Text (`Decimal`).
 """
@@ -58,6 +58,26 @@ CREATE TABLE IF NOT EXISTS dt_periode (
     ende           TEXT NOT NULL,
     verlaengert    INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dt_paper (
+    accession      TEXT PRIMARY KEY,
+    ticker         TEXT NOT NULL,
+    tag            TEXT NOT NULL,
+    kauf_id        TEXT,
+    stueck         TEXT NOT NULL DEFAULT '0',
+    kosten         TEXT NOT NULL DEFAULT '0',
+    gekauft_at     TEXT,
+    erloes         TEXT,
+    verkauft_at    TEXT,
+    ohne_order     TEXT,
+    preis_alter_s  REAL,
+    preis_dauer_s  REAL,
+    ausgebucht_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS dt_verkaeufe (
+    order_id       TEXT PRIMARY KEY,
+    accession      TEXT NOT NULL,
+    gesendet_at    TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS minute_bars (
     ticker         TEXT NOT NULL,
     bar_start      TEXT NOT NULL,
@@ -66,6 +86,9 @@ CREATE TABLE IF NOT EXISTS minute_bars (
     PRIMARY KEY (ticker, bar_start)
 );
 """
+
+
+_TRENNER = "; "  # zwischen mehreren Gründen einer Sperre
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +115,9 @@ def connect(path: str | PathLike[str] = ":memory:") -> sqlite3.Connection:
     """`core.storage.connect` (für das Order-Journal) plus die Tabellen des Daytraders."""
     conn = storage.connect(path)
     conn.executescript(_SCHEMA)
+    # Datenbanken aus der Zeit vor `ausbuchen`, etwa von einem Probelauf.
+    if not any(r["name"] == "ausgebucht_at" for r in conn.execute("PRAGMA table_info(dt_paper)")):
+        conn.execute("ALTER TABLE dt_paper ADD COLUMN ausgebucht_at TEXT")
     return conn
 
 
@@ -140,6 +166,19 @@ def schattentrades(conn: sqlite3.Connection, tag: date | None = None) -> list[Sc
         )
         for r in rows
     ]
+
+
+def ohne_paper(conn: sqlite3.Connection) -> dict[str, date]:
+    """Schattentrades aus Paper-Tagen ohne Zeile in `dt_paper`: Accession und Handelstag.
+
+    Sie bleiben zurück, wenn der Lauf zwischen Entscheidung und Kauf endet.
+    """
+    rows = conn.execute(
+        "SELECT s.accession, s.tag FROM dt_schatten s JOIN dt_tage t ON t.tag = s.tag"
+        " WHERE t.modus = 'paper'"
+        " AND NOT EXISTS (SELECT 1 FROM dt_paper p WHERE p.accession = s.accession)"
+    )
+    return {r["accession"]: date.fromisoformat(r["tag"]) for r in rows}
 
 
 def tage_mit_offenen(conn: sqlite3.Connection, bis: date) -> list[date]:
@@ -203,15 +242,37 @@ def sperre(conn: sqlite3.Connection, art: str) -> str | None:
     return row["grund"] if row else None
 
 
+def sperrgrund_ergaenzen(conn: sqlite3.Connection, art: str, grund: str, now: datetime) -> None:
+    """Wie `sperren`, hängt einen neuen Grund aber an eine bestehende Sperre an."""
+    gruende = sperrgruende(conn, art)
+    if not gruende:
+        sperren(conn, art, grund, now)
+    elif grund not in gruende:
+        with conn:
+            conn.execute(
+                "UPDATE dt_sperren SET grund = grund || ? WHERE art = ?", (_TRENNER + grund, art)
+            )
+
+
+def sperrgruende(conn: sqlite3.Connection, art: str) -> list[str]:
+    """Die einzelnen Gründe der Sperre `art`, leer ohne Sperre."""
+    grund = sperre(conn, art)
+    return [] if grund is None else grund.split(_TRENNER)
+
+
 def freigeben(conn: sqlite3.Connection, now: datetime) -> None:
-    """Hebt alle Sperren auf und merkt den Zeitpunkt."""
+    """Hebt alle Sperren auf. Nur nach einer Abschaltung zählt der Verlust ab `now` neu."""
     with conn:
+        conn.execute(
+            "INSERT INTO dt_freigaben"
+            " SELECT ? WHERE EXISTS (SELECT 1 FROM dt_sperren WHERE art = 'abschaltung')",
+            (to_db_time(now),),
+        )
         conn.execute("DELETE FROM dt_sperren")
-        conn.execute("INSERT INTO dt_freigaben VALUES (?)", (to_db_time(now),))
 
 
 def freigegeben_seit(conn: sqlite3.Connection) -> datetime | None:
-    """Zeitpunkt der letzten Freigabe."""
+    """Zeitpunkt der letzten Freigabe nach einer Abschaltung."""
     value = conn.execute("SELECT MAX(freigegeben_at) FROM dt_freigaben").fetchone()[0]
     return from_db_time(value) if value else None
 

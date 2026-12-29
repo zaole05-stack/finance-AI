@@ -9,7 +9,7 @@
 #
 # Protokoll: data\logs\daytrader-JJJJ-MM-TT.log
 # Exitcode 1, wenn lauf nicht bis zum Ende lief: Die Aufgabenplanung zeigt den Tag dann als Fehler.
-# Lehnt lauf ab (Code 2), folgt nur noch status.
+# Lehnt lauf ab (Code 2), folgen bewerten und status sofort, ohne auf 16:12 ET zu warten.
 #
 # -Db ersetzt nur data\daytrader.sqlite. Das Skript macht immer gewertete Läufe (ohne --probe);
 # zum Ausprobieren: python -m finance_ai.daytrader lauf --probe --db ... --latenz-db ...
@@ -22,7 +22,7 @@ param(
     [string]$LogDir = '',      # nur für Tests: Ersatz für data\logs
     [int]$RetrySeconds = 60,
     [ValidateSet('schatten', 'paper')]
-    [string]$Modus = 'paper'
+    [string]$Modus = 'schatten'
 )
 
 $ErrorActionPreference = 'Continue'
@@ -101,11 +101,9 @@ while ((Get-Eastern).TimeOfDay -lt $stopAt) {
 }
 if ($attempt -eq 0) { Write-Log 'zu spät gestartet, lauf lief heute nicht' }
 
-if (-not $abgelehnt) {
-    Wait-Eastern '16:12'
-    Write-Log 'bewerten'
-    Invoke-Daytrader "bewerten $dbArgs" | Out-Null
-}
+if (-not $abgelehnt) { Wait-Eastern '16:12' }
+Write-Log 'bewerten'
+Invoke-Daytrader "bewerten $dbArgs" | Out-Null
 Write-Log 'status'
 Invoke-Daytrader "status $dbArgs" | Out-Null
 Write-Log ('Ende, lauf ' + $(if ($laufOk) { 'vollständig' } else { 'NICHT vollständig' }))

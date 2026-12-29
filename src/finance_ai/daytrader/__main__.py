@@ -4,9 +4,14 @@
     python -m finance_ai.daytrader bewerten [--tag JJJJ-MM-TT] [--db data/daytrader.sqlite]
     python -m finance_ai.daytrader status   [--db data/daytrader.sqlite]
     python -m finance_ai.daytrader urteil   [--db data/daytrader.sqlite]
+    python -m finance_ai.daytrader notverkauf --ticker ABC [--bestaetigen] [--db PFAD]
+    python -m finance_ai.daytrader ausbuchen  --ticker ABC [--bestaetigen] [--db PFAD]
+    python -m finance_ai.daytrader freigeben  [--bestaetigen] [--db PFAD]
 
 `bewerten` ohne `--tag` holt alle Tage mit offenen Schattentrades bis heute nach.
 `status` zeigt nur Zahlen. Erträge gibt es erst mit `urteil` nach dem Ende der Periode.
+`notverkauf`, `ausbuchen` und `freigeben` nennen ohne `--bestaetigen` nur, was sie täten
+(docs/BROKER.md).
 """
 
 from __future__ import annotations
@@ -25,9 +30,21 @@ from pathlib import Path
 from typing import NoReturn
 
 from finance_ai.boersenzeiten import ist_handelstag
-from finance_ai.daytrader import buch
+from finance_ai.broker.alpaca import AlpacaBroker
+from finance_ai.broker.api import BrokerError
+from finance_ai.broker.journal import OrderJournal
+from finance_ai.config import MissingSetting, alpaca_zugang
+from finance_ai.core.models import Side
+from finance_ai.daytrader import buch, regeln
 from finance_ai.daytrader.bewertung import bewerten
 from finance_ai.daytrader.lauf import lauf
+from finance_ai.daytrader.paper import (
+    KONTO,
+    NichtAusgebucht,
+    NichtVerkauft,
+    PaperHandel,
+    papertrades,
+)
 from finance_ai.daytrader.regeln import tag
 from finance_ai.daytrader.urteil import (
     FRUEHESTER_START,
@@ -63,9 +80,16 @@ def _buch(pfad: Path) -> Iterator[sqlite3.Connection]:
         yield conn
 
 
+def _broker() -> AlpacaBroker:
+    """Das Paper-Konto. Nur hier entsteht ein echter Broker."""
+    try:
+        return AlpacaBroker(
+            alpaca_zugang(), je_kauf=regeln.JE_KAUF, kurs_alter=regeln.KURS_ALTER)
+    except MissingSetting as err:  # nennt nur den Namen der Variablen
+        _abbruch(str(err))
+
+
 def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
-    if args.modus == "paper":
-        _abbruch("--modus paper gibt es noch nicht, bisher nur --modus schatten")
     heute = tag(clock())
     if args.probe:
         if args.db is None or args.latenz_db is None:
@@ -80,6 +104,7 @@ def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
     if args.probe and db.resolve() == DEFAULT_DB.resolve():
         _abbruch(f"Ein Probelauf schreibt nicht in {DEFAULT_DB}, bitte eine Kopie angeben")
 
+    broker = _broker() if args.modus == "paper" else None
     with _buch(db) as conn:
         if not args.probe and periode(conn) is None:
             try:
@@ -91,7 +116,7 @@ def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
                 conn,
                 latenz_db,
                 modus=args.modus,
-                handel=None,
+                handel=None if broker is None else PaperHandel(conn, broker, kurse=broker),
                 clock=clock,
                 sleep=time.sleep,
                 bis=args.bis,
@@ -122,7 +147,9 @@ def _status(args: argparse.Namespace, clock: Uhr) -> None:
         tage = buch.tage(conn)
         gruende = buch.entscheidungen_je_grund(conn)
         staende = Counter(t.stand for t in buch.schattentrades(conn))
-        sperren = {art: buch.sperre(conn, art) for art in ("halt", "abschaltung")}
+        sperren = _sperren(conn)
+        paper = papertrades(conn)
+        orders = Counter(e.side for e in OrderJournal(conn, None, KONTO).entries())
 
     print(f"Modus: {tage[-1].modus if tage else 'noch nicht gelaufen'}")
     if p is None:
@@ -137,14 +164,24 @@ def _status(args: argparse.Namespace, clock: Uhr) -> None:
     print("Schattentrades:")
     for stand in ("offen", "bewertet", "ohne_kurs"):
         print(f"  {stand}: {staende[stand]}")
+    if paper:
+        print("Paper-Orders:")
+        print(f"  Käufe: {orders[Side.BUY]}")
+        print(f"  Verkäufe: {orders[Side.SELL]}")
+        print(f"  Offene Positionen: {sum(t.offen for t in paper)}")
+        ausgebucht = [t.ticker for t in paper if t.ausgebucht_at is not None]
+        if ausgebucht:
+            print(f"  Ausgebucht: {len(ausgebucht)} ({', '.join(ausgebucht)})")
+        print("Kein Paper-Trade:")
+        for grund, anzahl in Counter(t.ohne_order for t in paper if t.ohne_order).items():
+            print(f"  {grund}: {anzahl}")
     print("Störungen:")
     for t in tage:
         for grund in t.stoerungen:
             print(f"  {t.tag} {grund}")
     print("Sperren:")
     for art, grund in sperren.items():
-        if grund is not None:
-            print(f"  {art}: {grund}")
+        print(f"  {art}: {grund}")
 
 
 def _urteil(args: argparse.Namespace, clock: Uhr) -> None:
@@ -153,6 +190,78 @@ def _urteil(args: argparse.Namespace, clock: Uhr) -> None:
             print(bericht(conn, tag(clock())))
         except (Gesperrt, ValueError) as err:  # ValueError: Der Kalender endet zu früh.
             _abbruch(str(err))
+
+
+def _sperren(conn: sqlite3.Connection) -> dict[str, str]:
+    """Grund je gesetzter Sperre."""
+    gruende = {art: buch.sperre(conn, art) for art in ("halt", "abschaltung")}
+    return {art: grund for art, grund in gruende.items() if grund is not None}
+
+
+def _notverkauf(args: argparse.Namespace, clock: Uhr) -> None:
+    ticker = args.ticker.strip().upper()
+    db = _vorhanden(args.db)
+    if not args.bestaetigen:
+        _abbruch(
+            f"Würde alle offenen Orders in {ticker} stornieren und den ganzen Bestand auf dem"
+            " Paper-Konto sofort verkaufen. Ausführen mit --bestaetigen"
+        )
+    broker = _broker()
+    fehler = None
+    with _buch(db) as conn:
+        try:
+            print(PaperHandel(conn, broker, kurse=broker, pause=False).notverkauf(ticker, clock()))
+        except NichtVerkauft as err:
+            fehler = str(err)
+        except BrokerError as err:
+            fehler = f"Notverkauf nicht abgeschlossen: {err}"
+        for art, grund in _sperren(conn).items():
+            print(f"Sperre bleibt, {art}: {grund}")
+    if fehler is not None:
+        _abbruch(fehler)
+
+
+def _ausbuchen(args: argparse.Namespace, clock: Uhr) -> None:
+    ticker = args.ticker.strip().upper()
+    db = _vorhanden(args.db)
+    if not args.bestaetigen:
+        with _buch(db) as conn:
+            offen = sum(t.offen and t.ticker == ticker for t in papertrades(conn))
+        _abbruch(
+            f"Würde {offen} offene Papertrades in {ticker} ohne Erlös ausbuchen, falls Alpaca den"
+            " Bestand nicht mehr hält und keine Order offen ist. Es geht keine Order hinaus."
+            " Rückgängig machen lässt es sich nicht. Ausführen mit --bestaetigen"
+        )
+    broker = _broker()
+    fehler = None
+    with _buch(db) as conn:
+        try:
+            print(PaperHandel(conn, broker, kurse=broker, pause=False).ausbuchen(ticker, clock()))
+        except NichtAusgebucht as err:
+            fehler = str(err)
+        except BrokerError as err:
+            fehler = f"Nichts ausgebucht: {err}"
+        for art, grund in _sperren(conn).items():
+            print(f"Sperre bleibt, {art}: {grund}")
+    if fehler is not None:
+        _abbruch(fehler)
+
+
+def _freigeben(args: argparse.Namespace, clock: Uhr) -> None:
+    with _buch(_vorhanden(args.db)) as conn:
+        sperren = _sperren(conn)
+        text = ", ".join(f"{art} ({grund})" for art, grund in sperren.items()) or "keine Sperre"
+        if not args.bestaetigen:
+            zaehlung = "ab dann neu" if "abschaltung" in sperren else "weiter"
+            _abbruch(
+                f"Würde aufheben: {text}. Der Verlust bis zur Abschaltung zählt {zaehlung}."
+                " Ausführen mit --bestaetigen"
+            )
+        if not sperren:
+            print("Keine Sperre gesetzt, nichts geändert")
+            return
+        buch.freigeben(conn, clock())
+        print(f"Aufgehoben: {text}")
 
 
 def main(argv: list[str] | None = None, *, clock: Uhr = lambda: datetime.now(UTC)) -> None:
@@ -179,6 +288,19 @@ def main(argv: list[str] | None = None, *, clock: Uhr = lambda: datetime.now(UTC
     p_urteil = sub.add_parser("urteil", help="Bericht mit Urteil, erst nach dem Ende der Periode")
     p_urteil.add_argument("--db", type=Path, default=DEFAULT_DB)
     p_urteil.set_defaults(handler=_urteil)
+    p_notverkauf = sub.add_parser("notverkauf", help="Bestand eines Tickers sofort verkaufen")
+    p_notverkauf.add_argument("--ticker", required=True)
+    p_notverkauf.set_defaults(handler=_notverkauf)
+    p_ausbuchen = sub.add_parser(
+        "ausbuchen", help="Trades schließen, deren Bestand bei Alpaca fehlt"
+    )
+    p_ausbuchen.add_argument("--ticker", required=True)
+    p_ausbuchen.set_defaults(handler=_ausbuchen)
+    p_freigeben = sub.add_parser("freigeben", help="Halt und Abschaltung aufheben")
+    p_freigeben.set_defaults(handler=_freigeben)
+    for p in (p_notverkauf, p_ausbuchen, p_freigeben):
+        p.add_argument("--bestaetigen", action="store_true", help="ohne: nur anzeigen")
+        p.add_argument("--db", type=Path, default=DEFAULT_DB)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args.handler(args, clock)

@@ -129,6 +129,18 @@ class OrderJournal:
                     changed.append(updated)
         return changed
 
+    def record(self, result: BrokerOrder, now: datetime) -> JournalEntry | None:
+        """Übernimmt einen Stand, den der Broker schon gemeldet hat, etwa nach einem Storno.
+
+        Spart die Abfrage von `sync`. None: nichts Neues oder die Order ist abgeschlossen.
+        """
+        entry = self.get(result.client_order_id)
+        if entry.status.is_final or (
+            (result.status, result.filled_quantity) == (entry.status, entry.filled_quantity)
+        ):
+            return None
+        return self._store(result, now)
+
     def get(self, client_order_id: str) -> JournalEntry | None:
         row = self.conn.execute(
             "SELECT * FROM broker_orders WHERE client_order_id = ? AND account = ?",

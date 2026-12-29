@@ -19,6 +19,7 @@ ABSCHALTUNG = Decimal(500)
 HALTEN = timedelta(minutes=30)
 FRISCH = timedelta(seconds=120)  # accepted_at bis seen_at
 VERARBEITET = timedelta(seconds=30)  # seen_at bis zur Entscheidung
+KURS_ALTER = timedelta(seconds=60)  # älter: kein Paper-Kauf, der Kurs trägt die Grenze nicht
 KAUF_BIS = timedelta(minutes=45)  # vor Börsenschluss
 RAEUMEN = timedelta(minutes=10)  # vor Börsenschluss
 KOSTEN = Decimal("0.01")

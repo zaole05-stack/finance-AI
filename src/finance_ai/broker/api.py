@@ -62,6 +62,10 @@ class BrokerError(Exception):
     """Der Broker ist nicht erreichbar oder antwortet mit einem Fehler."""
 
 
+class AbfrageLimit(BrokerError):
+    """Zu viele Abfragen je Minute. Wer weiter fragt, bleibt gesperrt."""
+
+
 class OutcomeUnknown(BrokerError):
     """Die Order ging hinaus, die Antwort fehlt: unklar, ob der Broker sie hat.
 
@@ -116,4 +120,17 @@ class Broker(Protocol):
         None ist eine Zusage, das Journal gibt die Order daraufhin auf. Reicht die
         Auskunft des Brokers nicht bis `seit` (Zeitpunkt des Sendens) zurück, muss
         er stattdessen `BrokerError` werfen. `stueck` ist die bestellte Menge.
+        """
+
+
+@runtime_checkable
+class KuendbarerBroker(Broker, Protocol):
+    """Broker, der offene Orders auch stornieren kann."""
+
+    def cancel_order(self, client_order_id: str) -> BrokerOrder | None:
+        """Storniert den offenen Rest. Gibt den Stand danach zurück.
+
+        Der Stand kann noch offen sein, wenn der Broker die Stornierung erst
+        annimmt. Eine abgeschlossene Order bleibt, wie sie ist. None: Der
+        Broker kennt die ID nicht.
         """

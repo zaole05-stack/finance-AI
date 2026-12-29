@@ -1,0 +1,16 @@
+{
+  "id": "00000000-0000-0000-0000-000000000001",
+  "account_number": "PA-BEISPIEL",
+  "status": "ACTIVE",
+  "currency": "USD",
+  "cash": "122086.5",
+  "equity": "123346.11",
+  "last_equity": "122011.09751111286868",
+  "buying_power": "245432.61",
+  "long_market_value": "1259.61",
+  "short_market_value": "0",
+  "multiplier": "2",
+  "shorting_enabled": true,
+  "account_blocked": false,
+  "trading_blocked": false
+}

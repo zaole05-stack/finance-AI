@@ -29,7 +29,7 @@ Stand: 2026-12-27 · Bereich A (@zaole05-stack)
 
 ## Abweichungen vom Entwurf
 
-Sechs Stellen legt der Plan anders oder genauer fest als der Entwurf. Bitte beim Lesen prüfen.
+Neun Stellen legt der Plan anders oder genauer fest als der Entwurf. Bitte beim Lesen prüfen.
 
 | Stelle | Entwurf | Plan | Grund |
 |---|---|---|---|
@@ -37,8 +37,11 @@ Sechs Stellen legt der Plan anders oder genauer fest als der Entwurf. Bitte beim
 | Alpaca-Zugriff | Bibliothek oder HTTP, offen | HTTP mit `urllib`, wie `data/sec_edgar.py` | sechs Endpunkte, keine neue Abhängigkeit |
 | Tagesmeldung | Mail oder Push, offen | Ausgabe von `status` im Tagesprotokoll | Mail lässt sich später ergänzen |
 | Zahl der Trades | Schattentrades | bewertete Schattentrades (mit Kurs) | ein Trade ohne Kurs hat keinen Ertrag |
-| `freigeben` | hebt die Abschaltung auf | hebt sie auf und zählt den Verlust ab dann neu | sonst schaltet der nächste Lauf sofort wieder ab |
+| `freigeben` | hebt die Abschaltung auf | hebt alle Sperren auf und zählt den Verlust nur nach einer Abschaltung ab dann neu | sonst schaltet der nächste Lauf sofort wieder ab; nach einem bloßen Halt zählt der Verlust weiter |
 | Probelauf | gegen eine Kopie | Schalter `--probe`, ohne ihn kein Start vor dem 06.01.2027 | verhindert einen versehentlichen gewerteten Start |
+| `ausbuchen` | nicht vorgesehen | neuer Befehl: schließt Trades, deren Bestand bei Alpaca fehlt, ohne Erlös (`ausgebucht_at` in `dt_paper`) | sonst bliebe der Trade für immer offen und sperrte das Urteil |
+| Fehlender Bestand | nicht vorgesehen | Halt „Bestand fehlt: <Ticker>“, kein Verkaufsversuch, solange er fehlt | sonst ginge jede Minute ein Verkauf hinaus, der abgelehnt wird |
+| Bestandsabgleich | in jedem Schritt (Aufgabe 9) | alle 5 s; jede Sekunde nur bei laufender Order oder neuer Abweichung; jede Order höchstens einmal je Schritt abgefragt | Alpaca begrenzt die Abfragen, ein 429 ließe den ganzen Schritt ausfallen |
 
 ## Worauf die Prüfung achten soll
 
@@ -203,7 +206,7 @@ def test_sperre_und_freigabe():
     assert buch.sperre(conn, "halt") == "Notverkauf prüfen"
     buch.freigeben(conn, T0 + timedelta(hours=1))
     assert buch.sperre(conn, "halt") is None
-    assert buch.freigegeben_seit(conn) == T0 + timedelta(hours=1)
+    assert buch.freigegeben_seit(conn) is None  # zählt nur nach einer Abschaltung neu
 ```
 
 - [ ] **Schritt 2:** `.venv\Scripts\python -m pytest tests/test_daytrader_regeln.py tests/test_daytrader_buch.py -q`, erwartet: Fehler beim Import.
@@ -310,7 +313,7 @@ def test_lauf_meldet_lange_unlesbare_quelle(tmp_path):
 
 Rechnung: Einstieg ist der Eröffnungskurs des ersten Balkens mit `start >= entschieden_at`. Ausstieg ist der Schlusskurs des letzten Balkens mit `end <= einstieg.start + HALTEN`. Liegt der Einstiegsbalken mehr als 5 min nach der Entscheidung oder endet der Ausstiegsbalken mehr als 5 min vor dem Ziel, gibt es keinen Kurs. Ertrag = Ausstieg / Einstieg − 1 − 0,01.
 
-`bewerten` nimmt alle Trades des Tages mit Stand `"offen"` oder `"ohne_kurs"`, lädt je Ticker die Balken der Sitzung, speichert sie und trägt das Ergebnis ein. Wirft der Abruf einen Fehler, bleibt der Trade `"offen"`.
+`bewerten` nimmt alle Trades des Tages mit Stand `"offen"` oder `"ohne_kurs"`, lädt je Ticker die Balken der Sitzung, speichert sie und trägt das Ergebnis ein. Wirft der Abruf einen Fehler oder liefert er keine Balken, behält der Trade seinen Stand; erst wenn `now` mindestens 5 Kalendertage nach dem Ende des Handelstags (New York) liegt, wird eine leere Antwort zu `"ohne_kurs"`. Balken ohne brauchbares Fenster ergeben sofort `"ohne_kurs"`.
 
 - [ ] **Schritt 1: Tests schreiben, die scheitern**
 
@@ -470,7 +473,7 @@ def test_erstes_offen_verlaengert_einmal_und_zeigt_keine_ertraege():
   - `bewerten [--tag JJJJ-MM-TT] [--db PFAD]`, Standard: heute in New York.
   - `status [--db PFAD]`: Modus, Periode mit Enddatum, gelaufene Tage, Zahl der Entscheidungen je Grund, Zahl der Schattentrades je Stand, Störungen, Sperren. Bis zum Enddatum kein Ertrag, kein Kurs, kein Gewinn oder Verlust.
   - `urteil [--db PFAD]`: Ausgabe von `bericht`; bei `Gesperrt` Exitcode 2 mit dem Grund.
-- `scripts/daytrader-day.ps1` mit denselben Parametern wie `scripts/latency-day.ps1` (`-Until`, `-NoWait`, `-Db`, `-Python`, `-LogDir`, `-RetrySeconds`) und zusätzlich `-Modus` (Standard `paper`): wartet auf 09:25 ET, startet `lauf --bis 16:05` nach jedem Abbruch neu, danach ab 16:12 ET `bewerten`, danach `status` ins Protokoll `data\logs\daytrader-JJJJ-MM-TT.log`. Exitcode 1, wenn `lauf` nicht bis zum Ende lief.
+- `scripts/daytrader-day.ps1` mit denselben Parametern wie `scripts/latency-day.ps1` (`-Until`, `-NoWait`, `-Db`, `-Python`, `-LogDir`, `-RetrySeconds`) und zusätzlich `-Modus` (Standard `schatten`): wartet auf 09:25 ET, startet `lauf --bis 16:05` nach jedem Abbruch neu, danach ab 16:12 ET `bewerten`, danach `status` ins Protokoll `data\logs\daytrader-JJJJ-MM-TT.log`. Lehnt `lauf` ab (Code 2), folgen `bewerten` und `status` sofort. Exitcode 1, wenn `lauf` nicht bis zum Ende lief.
 - `scripts/register-daytrader-task.ps1`: Aufgabe `finance-AI Daytrader`, Montag bis Freitag 14:00 Ortszeit und bei der Anmeldung, wie `register-latency-task.ps1`, aber ohne höchste Rechte (das Skript stellt keine Uhr).
 
 - [ ] **Schritt 1: Tests schreiben, die scheitern** (`balken` aus Aufgabe 3 zieht dafür nach `tests/daytrader_welt.py` um)
@@ -1022,4 +1025,4 @@ In `tests/test_daytrader_befehle.py`: `notverkauf --ticker ABC` und `freigeben` 
 - [ ] **Schritt 2 (Kontoinhaber):** Bei Alpaca ein „Paper Only Account“ mit 5.000 USD Startguthaben anlegen, die beiden Schlüssel selbst in `.env` im Worktree und im Hauptordner eintragen. Nicht in den Chat schreiben.
 - [ ] **Schritt 3:** `.venv\Scripts\python -m pytest -m network tests/test_broker_alpaca.py` im Worktree: Das Konto antwortet.
 - [ ] **Schritt 4:** Probetag, der nicht zählt: `python -m finance_ai.daytrader lauf --modus paper --probe --db <Kopie> --latenz-db <Kopie>` während der Handelszeit, danach `bewerten` und `status`. Prüfen: Orders im Journal, Bestand am Ende leer, keine Sperre. Der Kontoinhaber schaut dabei nicht auf Gewinn und Verlust im Alpaca-Dashboard der gewerteten Periode; am Probetag ist es unschädlich.
-- [ ] **Schritt 5 (ab 06.01.2027):** Nach dem Ende der Latenz-Messung den Hauptordner auf `main` stellen (die nicht eingecheckten Kopien von Entwurf und Plan dort vorher löschen), `scripts\register-daytrader-task.ps1` vom Kontoinhaber ausführen lassen. Der erste Lauf ohne `--probe` startet die Periode und speichert das Enddatum.
+- [ ] **Schritt 5 (ab 06.01.2027):** Nach dem Ende der Latenz-Messung den Hauptordner auf `main` stellen (die nicht eingecheckten Kopien von Entwurf und Plan dort vorher löschen), `scripts\register-daytrader-task.ps1 -Modus paper` vom Kontoinhaber ausführen lassen. Der erste Lauf ohne `--probe` startet die Periode und speichert das Enddatum.

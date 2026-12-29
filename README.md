@@ -13,7 +13,7 @@ Specialised agents watch sources one person has no time to follow (insider purch
 | M2 Insider expert on SEC Form 4 (Atom feed) | done |
 | M3 Decision agent with shadow evaluation per expert | done |
 | M4 Streamlit dashboard | done |
-| Technical test on a broker paper account | order journal, reconciliation, shutdown, alerts and daily mail built and tested against a fake broker ([PILOT.md](docs/PILOT.md)); no real broker adapter yet |
+| Technical test on a broker paper account | order journal, reconciliation, shutdown, alerts and daily mail built and tested against a fake broker ([PILOT.md](docs/PILOT.md)); adapters for Interactive Brokers and Alpaca are built, neither has run against a real paper account yet (as of 2026-12-28) |
 | Continuous paper run | ready, not started (the team still has to settle open rules, which are frozen at the start) |
 | Backtest of the insider expert | built, full run open |
 | Latency measurement (can a day-trading mode work at all?) | running, verdict early January 2027 |
@@ -88,6 +88,97 @@ Dashboard:
 ```
 
 The database is `data/finance_ai.sqlite`; set `FINANCE_AI_DB` to use another path. The dashboard only goes online when you press "Kurse aktualisieren" (update prices).
+
+## Daytrader (Deutsch)
+
+Der Daytrader handelt nur auf einem Paper-Konto bei Alpaca (Übungskonto ohne echtes Geld). Er ist bisher nur gegen einen nachgebauten Broker getestet. Als Quelle liest er die Datenbank der Latenz-Messung. Mehr steht in [docs/BROKER.md](docs/BROKER.md).
+
+### Probelauf
+
+Die Befehle des Probelaufs startest du im Ordner `finance-AI-daytrader`. Die Messdatenbank liegt im Hauptordner `finance-AI` daneben und bleibt dort.
+
+Vorher machst du als Kontoinhaber selbst:
+
+1. Bei Alpaca ein „Paper Only Account“ mit 5.000 USD anlegen.
+2. `ALPACA_API_KEY` und `ALPACA_SECRET_KEY` in die `.env` des Ordners eintragen, aus dem du das Programm startest. Nie in einen Chat schreiben.
+3. Die Verbindung zum Konto prüfen (erster Befehl unten).
+4. Vor dem ersten gewerteten Lauf muss das Konto leer sein: keine Positionen, keine offenen Orders.
+
+```powershell
+.venv\Scripts\python -m pytest tests/test_broker_alpaca.py -m network
+```
+
+Dann die Messdatenbank kopieren. Kopiere vor 14:00 Uhr (deutsche Ortszeit), bevor die Messung am Nachmittag startet. Während sie schreibt, kann die Kopie kaputt sein.
+
+```powershell
+New-Item -ItemType Directory -Force data
+```
+
+```powershell
+Copy-Item ..\finance-AI\data\latency.sqlite data\probe-latency.sqlite
+```
+
+Probelauf während der US-Handelszeit (`--bis` ist die Uhrzeit in New York), danach bewerten und den Stand ansehen. Mit einer stehenden Kopie entstehen keine Käufe, weil nur höchstens 30 Sekunden alte Meldungen zählen. Der Probelauf prüft also, ob das Programm startet, liest und seine Bücher schreibt. Orders prüft er nicht.
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader lauf --modus paper --probe --bis 16:05 --db data\probe-daytrader.sqlite --latenz-db data\probe-latency.sqlite
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader bewerten --db data\probe-daytrader.sqlite
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader status --db data\probe-daytrader.sqlite
+```
+
+### Start (Kontoinhaber), erst ab 06.01.2027
+
+Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Dann entscheide vor dem Umstellen, ob sie mit dem Code aus `main` weiterlaufen darf. Bis zu dieser Entscheidung startest du den Daytrader nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
+
+```powershell
+Set-Location ..\finance-AI
+```
+
+```powershell
+git switch main
+```
+
+```powershell
+git pull
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register-daytrader-task.ps1 -Modus paper
+```
+
+Starte `scripts\daytrader-day.ps1` im Testzeitraum nie von Hand. Ein zweiter Prozess kann den Tag zuerst eintragen, und ohne `-Modus paper` gilt der Tag dann als Schattentag. Schon ein solcher Tag schaltet die Paper-Bedingung des Urteils für den ganzen Testzeitraum ab.
+
+Stand ansehen, und nach dem Ende des Testzeitraums das Urteil:
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader status
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader urteil
+```
+
+### Nur im Störfall
+
+Im gewerteten Lauf startest du diese Befehle im Hauptordner `finance-AI`, bei einem Probelauf im Ordner `finance-AI-daytrader`. Die Befehle zeigen so nur, was sie täten. Sieh dir das zuerst an und kläre die Ursache. Dann wiederholst du den Befehl mit `--bestaetigen`. `ABC` steht für das Kürzel der Aktie. Nach einem Probelauf brauchen die Befehle zusätzlich `--db data\probe-daytrader.sqlite`. Verkaufe Käufe des Daytraders nie von Hand im Alpaca-Dashboard. Fehlt der Bestand dort trotzdem (Halt „Bestand fehlt: ABC“), schließt `ausbuchen` den Trade ohne Erlös. Danach hebt `freigeben` den Halt auf.
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader notverkauf --ticker ABC
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader ausbuchen --ticker ABC
+```
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader freigeben
+```
 
 ## Documentation (German)
 

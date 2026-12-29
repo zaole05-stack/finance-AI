@@ -28,6 +28,7 @@ class FakeBroker:
         self._timeout = False
         self._drop = False
         self._partial: Decimal | None = None
+        self._hold = False
 
     # Störungen, jeweils nur für die nächste Order.
 
@@ -50,15 +51,23 @@ class FakeBroker:
         """Nur `quantity` Stück werden ausgeführt, der Rest bleibt offen."""
         self._partial = Decimal(quantity)
 
+    def hold_next(self) -> None:
+        """Die Order wird angenommen und bleibt ohne Ausführung offen."""
+        self._hold = True
+
     def fill_rest(self, client_order_id: str) -> None:
-        """Führt den offenen Rest einer teilweise ausgeführten Order aus."""
+        """Führt den offenen Rest aus. Eine abgeschlossene Order bleibt, wie sie ist."""
         order = self._orders[client_order_id]
+        if order.status.is_final:
+            return
         self._trade(order.ticker, order.side, order.quantity - order.filled_quantity)
         self._orders[client_order_id] = replace(
-            order, status=OrderStatus.FILLED, filled_quantity=order.quantity
+            order, status=OrderStatus.FILLED, filled_quantity=order.quantity,
+            # Ohne frühere Ausführung zählt der Kurs von jetzt.
+            avg_price=order.avg_price or self.prices[order.ticker],
         )
 
-    # Schnittstelle `Broker`.
+    # Schnittstelle `KuendbarerBroker`.
 
     def account_value(self) -> Decimal:
         return self._cash + sum(
@@ -91,6 +100,13 @@ class FakeBroker:
     def order_status(self, client_order_id: str, **_: object) -> BrokerOrder | None:
         return self._orders.get(client_order_id)
 
+    def cancel_order(self, client_order_id: str) -> BrokerOrder | None:
+        order = self._orders.get(client_order_id)
+        if order is None or order.status.is_final:
+            return order
+        self._orders[client_order_id] = replace(order, status=OrderStatus.CANCELLED)
+        return self._orders[client_order_id]
+
     def _execute(
         self, client_order_id: str, ticker: str, side: Side, quantity: Decimal
     ) -> BrokerOrder:
@@ -100,7 +116,8 @@ class FakeBroker:
         )
         reason, self._reject_reason = self._reject_reason, None
         fill, self._partial = self._partial, None
-        if fill is None:
+        hold, self._hold = self._hold, False
+        if fill is None or hold:
             fill = quantity
         price = self.prices.get(ticker)
         if reason is None:
@@ -112,6 +129,8 @@ class FakeBroker:
                 reason = "Nicht genug Bestand"
         if reason is not None:
             return replace(order, reason=reason)
+        if hold:
+            return replace(order, status=OrderStatus.OPEN)
         self._trade(ticker, side, fill)
         status = OrderStatus.FILLED if fill == quantity else OrderStatus.PARTIALLY_FILLED
         return replace(order, status=status, filled_quantity=fill, avg_price=price)
