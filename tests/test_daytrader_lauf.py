@@ -251,9 +251,8 @@ def test_nach_einem_neustart_zaehlt_der_verlust_vor_dem_ersten_kauf(tmp_path):
     assert welt.kauf_in_tb(welt.neuer_handel()) == "tagesverlust"
 
 
-@pytest.mark.parametrize("guthaben", [0, -60])  # -60: auch nach der Pause noch verbraucht
-def test_nach_einem_429_zaehlt_der_verlust_vor_dem_ersten_kauf(tmp_path, monkeypatch, guthaben):
-    welt = Verlustwelt(tmp_path)
+def nach_429_und_pause(welt, monkeypatch, guthaben):
+    """Ein Schritt endet mit 429, die Pause ist vorbei, der Verkauf inzwischen ausgeführt."""
 
     def begrenzt(*_, **__):
         raise AbfrageLimit("Alpaca 429: too many requests")
@@ -267,7 +266,52 @@ def test_nach_einem_429_zaehlt_der_verlust_vor_dem_ersten_kauf(tmp_path, monkeyp
     welt.handel._bremse.weiter(welt.zeit)  # die Pause beginnt
     welt.verkauf_mit_verlust()
     welt.zeit += timedelta(seconds=21)
+
+
+def test_nach_einem_429_zaehlt_der_verlust_vor_dem_ersten_kauf(tmp_path, monkeypatch):
+    welt = Verlustwelt(tmp_path)
+    nach_429_und_pause(welt, monkeypatch, guthaben=0)
     assert welt.kauf_in_tb(welt.handel) == "tagesverlust"
+
+
+def test_bei_verbrauchtem_guthaben_entfaellt_der_kauf_ohne_abfrage(tmp_path, monkeypatch):
+    """Ein Schritt mit vielen Orders löste sonst gleich das nächste 429 aus."""
+    welt = Verlustwelt(tmp_path)
+    nach_429_und_pause(welt, monkeypatch, guthaben=-60)
+    abfragen = []
+    rufen = welt.handel._bremse.rufen
+    monkeypatch.setattr(
+        welt.handel._bremse, "rufen", lambda n, *a, **k: (abfragen.append(n), rufen(n, *a, **k))[1])
+    assert welt.kauf_in_tb(welt.handel) == "broker_nicht_erreichbar"
+    assert abfragen == []
+
+
+def test_ohne_beantwortete_orderabfrage_geht_kein_kauf_hinaus(tmp_path, monkeypatch):
+    """Das Journal fängt den Fehler ab, der Schritt endet trotzdem ohne Ausnahme."""
+    welt = Verlustwelt(tmp_path)
+    welt.verkauf_mit_verlust()
+    welt.zeit += timedelta(seconds=10)
+    handel = welt.neuer_handel()
+
+    def zeitueberschreitung(*_, **__):
+        raise BrokerError("Alpaca nicht erreichbar: timed out")
+
+    with monkeypatch.context() as m:
+        m.setattr(welt.broker, "order_status", zeitueberschreitung)
+        assert welt.kauf_in_tb(handel) == "broker_nicht_erreichbar"
+    # Der nächste Kauf holt den Schritt nach und kennt den Verlust.
+    assert handel.vorbereiten(welt.zeit) is True
+    spaeter = sichtung(accession="0001-27-000009", ticker="TB")
+    assert handel.kaufen(spaeter, welt.zeit) == "tagesverlust"
+
+
+def test_eine_offene_aber_beantwortete_order_haelt_den_kauf_nicht_auf(tmp_path):
+    welt = Verlustwelt(tmp_path)
+    handel = welt.neuer_handel()
+    assert handel.vorbereiten(welt.zeit) is True
+    assert len(handel.journal.running()) == 1
+    kauf = sichtung(accession="0001-27-000009", ticker="TB")
+    assert handel.kaufen(kauf, welt.zeit) is None
 
 
 def test_vor_einem_kauf_im_laufenden_betrieb_kommt_kein_eigener_schritt(tmp_path):

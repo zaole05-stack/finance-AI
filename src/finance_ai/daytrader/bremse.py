@@ -3,8 +3,9 @@
 Alpaca erlaubt 200 Abfragen je Minute und Konto. Jeder Aufruf zählt hier mit den
 Abfragen, die der Alpaca-Adapter dafür höchstens stellt. Ist das Guthaben verbraucht,
 setzt der Lauf Schritte aus, bis es nachgewachsen ist. Käufe zählen mit, warten aber
-nicht: Eine Meldung ist nach 30 Sekunden wertlos. Nach einem 429 geht 20 Sekunden lang
-gar keine Abfrage hinaus, auch nicht für einen Kauf.
+nicht: Eine Meldung ist nach 30 Sekunden wertlos. Fehlt nach dem Start oder einem 429
+noch ein Schritt und läuft ein Verkauf, entfällt der Kauf bei verbrauchtem Guthaben.
+Nach einem 429 geht 20 Sekunden lang gar keine Abfrage hinaus, auch nicht für einen Kauf.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ class Bremse:
         self._gemeldet: str | None = None
         self._limit: str | None = None  # Text des 429, solange die Pause dauert
         self._limit_seit: datetime | None = None  # ab dem nächsten Schritt oder Kauf
+        self.fehler = 0  # Zahl der gescheiterten Aufrufe, auch der vom Journal abgefangenen
         # Nach dem Start und nach einem 429 fehlt, was inzwischen beim Broker geschah.
         self.schritt_vor_kauf = True
 
@@ -67,6 +69,7 @@ class Bremse:
         try:
             ergebnis = aufruf(*args, **kwargs)
         except BrokerError as error:
+            self.fehler += 1
             if isinstance(error, AbfrageLimit) or isinstance(error.__cause__, AbfrageLimit):
                 self._guthaben = min(self._guthaben, -PAUSE.total_seconds() * JE_SEKUNDE)
                 self.schritt_vor_kauf = True

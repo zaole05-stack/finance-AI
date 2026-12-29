@@ -160,11 +160,11 @@ class PaperHandel:
     def vorbereiten(self, now: datetime) -> bool:
         """Holt vor einem Kauf den Schritt nach, der seit dem Start oder einem 429 fehlt.
 
-        Sonst kennt der Kauf die Verluste aus dieser Zeit nicht. Wie ein Kauf wartet dieser
-        Schritt nicht auf Guthaben. Gibt zurück, ob er lief.
+        Sonst kennt der Kauf die Verluste aus dieser Zeit nicht. Ohne Guthaben läuft der
+        Schritt nicht: Mit vielen offenen Orders löste er gleich das nächste 429 aus. Gibt
+        zurück, ob er lief. Ob gekauft werden darf, prüft `kaufen`.
         """
-        self._bremse.weiter(now)
-        if self._bremse.pausiert or not self._bremse.schritt_vor_kauf:
+        if not self._bremse.schritt_vor_kauf or not self._bremse.frei(now):
             return False
         self._schritt_versuchen(now)
         return True
@@ -186,6 +186,11 @@ class PaperHandel:
         # Etwa vom Vortag, auch ein Kauf, dessen Ausführung noch nicht verbucht ist.
         if any(t.ticker == s.ticker for t in self._offene_kaeufe() + self._positionen()):
             return self._ohne_order(s, now, "bestand_offen")
+        # Der Schritt vor dem Kauf fehlt noch: Ein laufender Verkauf kann Verlust gebracht haben.
+        if self._bremse.schritt_vor_kauf and any(
+            e.side is Side.SELL for e in self.journal.running()
+        ):
+            return self._ohne_order(s, now, _NICHT_ERREICHBAR)
 
         begonnen = time.monotonic()
         try:
@@ -244,8 +249,8 @@ class PaperHandel:
 
     def _schritt_versuchen(self, now: datetime) -> None:
         try:
-            self._schritt(now)
-            if not self._bremse.pausiert:
+            beantwortet = self._schritt(now)
+            if beantwortet and not self._bremse.pausiert:
                 self._bremse.schritt_vor_kauf = False
         except BrokerError as error:
             self._brokerfehler(error, now)
@@ -254,11 +259,14 @@ class PaperHandel:
                 self._kauf_abschliessen(trade, now, _KEIN_STORNO)
             self._verkaeufe_abschliessen(now)
 
-    def _schritt(self, now: datetime) -> None:
+    def _schritt(self, now: datetime) -> bool:
+        """Gibt zurück, ob der Broker zu jeder laufenden Order geantwortet hat."""
         raeumen = _wird_geraeumt(now)
         lief = bool(self.journal.running())
-        self.journal.sync(now)
-        self._bremse.pruefen()  # das Journal fängt auch ein 429 ab
+        fehler = self._bremse.fehler
+        self.journal.sync(now)  # fängt jeden `BrokerError` ab
+        beantwortet = self._bremse.fehler == fehler
+        self._bremse.pruefen()
         for trade in self._offene_kaeufe():
             self._kauf_abschliessen(trade, now, timedelta(0) if raeumen else KAUF_WARTEN)
         if lief or self._abgleich_faellig(now):
@@ -267,6 +275,7 @@ class PaperHandel:
         self._haengende_verkaeufe(now, raeumen)
         self._verkaeufe_abschliessen(now)
         self._faellige_verkaufen(now, raeumen)
+        return beantwortet
 
     def notverkauf(self, ticker: str, now: datetime) -> str:
         """Verkauft den ganzen Bestand in `ticker` sofort, auch bei Halt. Sperren bleiben.
