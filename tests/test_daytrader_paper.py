@@ -1,7 +1,7 @@
 """Paper-Käufe, Paper-Verkäufe und Verlustgrenzen gegen `FakeBroker`."""
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -27,7 +27,8 @@ class Kurse:
     def __init__(self, broker): self.broker = broker
     def letzter_kurs(self, ticker):
         preis = self.broker.prices.get(ticker)
-        return None if preis is None else Kurs(preis, T0)
+        return None if preis is None else Kurs(preis, self.zeit)
+    zeit = datetime.max.replace(tzinfo=UTC)  # nie zu alt, solange ein Test nichts anderes setzt
 
 
 def welt(preise=None, cash="5000"):
@@ -51,6 +52,24 @@ def test_kauf_fuer_hoechstens_500_dollar():
     handel.schritt(T0 + timedelta(seconds=1))
     trade = papertrades(conn)[0]
     assert (trade.stueck, trade.kosten, trade.gekauft_at) == (D("25"), D("500"), T0 + timedelta(seconds=1))
+
+
+def test_kein_kauf_wenn_der_kurs_aelter_als_60_sekunden_ist():
+    """Die 500 USD je Kauf gelten am letzten Kurs. Ein alter Kurs sagt nichts über den Preis."""
+    conn, broker, handel = welt()
+    handel.kurse.zeit = T0
+    assert handel.kaufen(sichtung(), T0 + timedelta(seconds=61)) == "kurs_zu_alt"
+    trade = papertrades(conn)[0]
+    assert broker.received == [] and trade.ohne_order == "kurs_zu_alt"
+    alter = conn.execute("SELECT preis_alter_s FROM dt_paper").fetchone()[0]
+    assert alter == 61
+
+
+def test_kauf_wenn_der_kurs_genau_60_sekunden_alt_ist():
+    conn, broker, handel = welt()
+    handel.kurse.zeit = T0
+    assert handel.kaufen(sichtung(), T0 + timedelta(seconds=60)) is None
+    assert len(broker.received) == 1
 
 
 @pytest.mark.parametrize("preise, grund", [({}, "kein_kurs"), ({"ABC": D("501")}, "kurs_ueber_grenze")])
@@ -269,9 +288,10 @@ def test_nur_gewinne_sind_kein_verlust():
 
 def test_preis_alter_und_dauer_werden_gespeichert():
     conn, _, handel = welt()
-    handel.kaufen(sichtung(), T0 + timedelta(minutes=10))  # Kurs von T0: alt, blockiert nicht
+    handel.kurse.zeit = T0
+    assert handel.kaufen(sichtung(), T0 + timedelta(seconds=45)) is None
     trade = papertrades(conn, date(2027, 1, 6))[0]
-    assert trade.preis_alter_s == 600.0 and trade.preis_dauer_s >= 0
+    assert trade.preis_alter_s == 45.0 and trade.preis_dauer_s >= 0
     assert papertrades(conn, date(2027, 1, 7)) == []
 
 

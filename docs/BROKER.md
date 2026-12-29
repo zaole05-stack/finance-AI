@@ -148,6 +148,10 @@ Alpaca begrenzt die Zahl der Abfragen.
   bestätigt ist, geht der Rest neu hinaus.
 - Solange der Ausgang eines Verkaufs in ABC unbekannt ist, kauft der Lauf ABC nicht
   (`verkauf_ungeklaert` im `status`).
+- Ist der letzte Kurs von Alpaca älter als 60 Sekunden, kauft der Lauf nicht (`kurs_zu_alt` im
+  `status`). Die 500 USD je Kauf gelten am letzten Kurs, die Order geht zum Marktpreis hinaus.
+  Der Kurs kommt von der Börse IEX; bei wenig gehandelten Aktien kann ihr letzter Handel länger
+  zurückliegen, dann fällt der Paper-Kauf aus. Der Schatten-Trade läuft trotzdem.
 - Ist Alpaca nicht erreichbar, fällt der Schritt aus und der Tag gilt als gestört.
 
 | Sperre | Auslöser | Wirkung |

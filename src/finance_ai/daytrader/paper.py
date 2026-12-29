@@ -173,6 +173,8 @@ class PaperHandel:
         if kurs is None:
             return self._ohne_order(s, now, "kein_kurs", dauer=dauer)
         messung = {"alter": (now - kurs.zeit).total_seconds(), "dauer": dauer}
+        if now - kurs.zeit > regeln.KURS_ALTER:
+            return self._ohne_order(s, now, "kurs_zu_alt", **messung)
         stueck = stueckzahl(kurs.preis)
         if not stueck:
             return self._ohne_order(s, now, "kurs_ueber_grenze", **messung)
