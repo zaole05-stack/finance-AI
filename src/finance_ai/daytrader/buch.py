@@ -168,6 +168,19 @@ def schattentrades(conn: sqlite3.Connection, tag: date | None = None) -> list[Sc
     ]
 
 
+def ohne_paper(conn: sqlite3.Connection) -> dict[str, date]:
+    """Schattentrades aus Paper-Tagen ohne Zeile in `dt_paper`: Accession und Handelstag.
+
+    Sie bleiben zurück, wenn der Lauf zwischen Entscheidung und Kauf endet.
+    """
+    rows = conn.execute(
+        "SELECT s.accession, s.tag FROM dt_schatten s JOIN dt_tage t ON t.tag = s.tag"
+        " WHERE t.modus = 'paper'"
+        " AND NOT EXISTS (SELECT 1 FROM dt_paper p WHERE p.accession = s.accession)"
+    )
+    return {r["accession"]: date.fromisoformat(r["tag"]) for r in rows}
+
+
 def tage_mit_offenen(conn: sqlite3.Connection, bis: date) -> list[date]:
     """Tage bis `bis` mit noch offenen Schattentrades, älteste zuerst."""
     rows = conn.execute(

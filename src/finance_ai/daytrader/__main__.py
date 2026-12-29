@@ -210,7 +210,7 @@ def _notverkauf(args: argparse.Namespace, clock: Uhr) -> None:
     fehler = None
     with _buch(db) as conn:
         try:
-            print(PaperHandel(conn, broker, kurse=broker).notverkauf(ticker, clock()))
+            print(PaperHandel(conn, broker, kurse=broker, pause=False).notverkauf(ticker, clock()))
         except NichtVerkauft as err:
             fehler = str(err)
         except BrokerError as err:
@@ -236,7 +236,7 @@ def _ausbuchen(args: argparse.Namespace, clock: Uhr) -> None:
     fehler = None
     with _buch(db) as conn:
         try:
-            print(PaperHandel(conn, broker, kurse=broker).ausbuchen(ticker, clock()))
+            print(PaperHandel(conn, broker, kurse=broker, pause=False).ausbuchen(ticker, clock()))
         except NichtAusgebucht as err:
             fehler = str(err)
         except BrokerError as err:

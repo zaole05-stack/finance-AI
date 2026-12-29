@@ -26,7 +26,8 @@ log = logging.getLogger(__name__)
 
 
 class Bremse:
-    def __init__(self) -> None:
+    def __init__(self, *, pause: bool = True) -> None:
+        self._pause = pause  # False: Nach einem 429 geht die nächste Abfrage trotzdem hinaus
         self._guthaben = VORRAT
         self._stand: datetime | None = None
         self._gemeldet: str | None = None
@@ -62,7 +63,8 @@ class Bremse:
         except BrokerError as error:
             if isinstance(error, AbfrageLimit) or isinstance(error.__cause__, AbfrageLimit):
                 self._guthaben = min(self._guthaben, -PAUSE.total_seconds() * JE_SEKUNDE)
-                self._limit, self._limit_seit = str(error), None
+                if self._pause:
+                    self._limit, self._limit_seit = str(error), None
             # Auch das Journal fängt Fehler ab. Ein anhaltender soll nicht jede Sekunde dastehen.
             if str(error) != self._gemeldet:
                 self._gemeldet = str(error)

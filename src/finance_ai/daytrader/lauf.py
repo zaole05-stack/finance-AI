@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
-from datetime import datetime, time, timedelta
+from collections.abc import Callable, Iterable
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -30,7 +30,7 @@ class Handel(Protocol):
 
 def runde(
     conn: sqlite3.Connection, latenz_db: Path, now: datetime, handel: Handel | None = None,
-    *, clock: Callable[[], datetime] | None = None,
+    *, clock: Callable[[], datetime] | None = None, wartend: Iterable[Sighting] = (),
 ) -> bool:
     """Entscheidet jede neue Sichtung des Tages. False, wenn die Quelle nicht lesbar war.
 
@@ -38,26 +38,37 @@ def runde(
     alle Entscheidungen, und nach jedem Kauf kommen die inzwischen neuen Sichtungen dran. Ist
     eine Sichtung bis zu ihrem Kauf zu alt, entfällt nur die Order. Mit `clock` zählt jeweils
     die laufende Uhrzeit, sonst `now`.
+
+    Käufe, die währenddessen dazukommen, warten auf den nächsten Schritt des Handels: Fällige
+    Verkäufe und die Verlustgrenzen gehen vor. `wartend` sind Käufe aus einem früheren Lauf.
     """
     clock = clock or (lambda: now)
-    mitternacht = datetime.combine(tag(now), time(), NEW_YORK)
+    mitternacht = _mitternacht(tag(now))
     gelesen, kaeufe = _entscheiden(conn, latenz_db, mitternacht, clock)
     if handel is None:
         return gelesen
-    while kaeufe:
-        s = kaeufe.pop(0)
-        jetzt = clock()
-        # Bestand und Tageslimit hat die Entscheidung schon geprüft.
-        grund = kaufgrund(s, jetzt, ())
-        if grund is None:
-            handel.kaufen(s, jetzt)
-        else:
-            handel.absagen(s, jetzt, grund)
-        gelesen, neue = _entscheiden(conn, latenz_db, mitternacht, clock)
-        kaeufe += neue
-    # Auch ohne Quelle: Offene Positionen müssen weiter verkauft werden.
-    handel.schritt(clock())
-    return gelesen
+    kaeufe = [*wartend, *kaeufe]
+    while True:
+        spaeter = []
+        for s in kaeufe:
+            jetzt = clock()
+            # Bestand und Tageslimit hat die Entscheidung schon geprüft.
+            grund = kaufgrund(s, jetzt, ())
+            if grund is None:
+                handel.kaufen(s, jetzt)
+            else:
+                handel.absagen(s, jetzt, grund)
+            gelesen, neue = _entscheiden(conn, latenz_db, mitternacht, clock)
+            spaeter += neue
+        # Auch ohne Quelle: Offene Positionen müssen weiter verkauft werden.
+        handel.schritt(clock())
+        if not spaeter:
+            return gelesen
+        kaeufe = spaeter
+
+
+def _mitternacht(handelstag: date) -> datetime:
+    return datetime.combine(handelstag, time(), NEW_YORK)
 
 
 def _entscheiden(
@@ -79,6 +90,15 @@ def _entscheiden(
     return True, kaeufe
 
 
+def _liegengeblieben(conn: sqlite3.Connection, latenz_db: Path) -> list[Sighting]:
+    """Entschiedene Käufe ohne Order und ohne Grund, weil ein früherer Lauf vorher endete."""
+    offen = buch.ohne_paper(conn)
+    if not offen:
+        return []
+    seit = _mitternacht(min(offen.values()))
+    return [s for s in neue_sichtungen(latenz_db, set(), seit) if s.accession in offen]
+
+
 def lauf(
     conn: sqlite3.Connection,
     latenz_db: Path,
@@ -92,13 +112,21 @@ def lauf(
 ) -> None:
     """Jede Sekunde eine Runde, bis es in New York `bis` ist (ohne `bis` endlos)."""
     unlesbar_seit: datetime | None = None
+    nachholen = handel is not None  # einmal genügt: Ein Abbruch beendet den ganzen Lauf
     while True:
         now = clock()
         if bis is not None and now.astimezone(NEW_YORK).time() >= bis:
             return
         # Vor der Störung: `buch.tage` zeigt sie nur an gemerkten Tagen.
         buch.tag_merken(conn, tag(now), modus)
-        if runde(conn, latenz_db, now, handel, clock=clock):
+        wartend: list[Sighting] = []
+        if nachholen:
+            try:
+                wartend = _liegengeblieben(conn, latenz_db)
+                nachholen = False
+            except QuelleNichtLesbar:
+                pass  # nächste Runde noch einmal
+        if runde(conn, latenz_db, now, handel, clock=clock, wartend=wartend):
             unlesbar_seit = None
         else:
             unlesbar_seit = unlesbar_seit or now

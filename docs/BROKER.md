@@ -151,7 +151,11 @@ Alpaca begrenzt die Zahl der Abfragen.
   oder ein Kauf in ABC noch nicht verbucht ist, kauft er auch nicht nach (`bestand_offen`).
 - Jede Runde entscheidet erst alle neuen Meldungen und kauft dann. Ist eine Meldung älter als
   30 Sekunden, bis sie an der Reihe ist, entfällt nur der Paper-Kauf (`nicht_frisch` unter „Kein
-  Paper-Trade“).
+  Paper-Trade“). Meldungen, die während der Käufe eintreffen, werden sofort entschieden, aber
+  erst nach dem nächsten Schritt gekauft: Fällige Verkäufe und die Verlustgrenzen gehen vor.
+- Endet der Lauf, bevor alle entschiedenen Käufe an der Reihe waren, holt der nächste Start im
+  Paper-Modus sie nach. Sind sie bis dahin zu alt, steht der Grund im `status`. Tage, die im
+  Schattenmodus begannen, bleiben ohne Order.
 - Ist der letzte Kurs von Alpaca älter als 60 Sekunden, kauft der Lauf nicht (`kurs_zu_alt` im
   `status`). Die 500 USD je Kauf gelten am letzten Kurs, die Order geht zum Marktpreis hinaus.
   Vor dem Senden prüft der Adapter beides noch einmal, am selben Kurs, aus dem die Stückzahl
@@ -163,7 +167,9 @@ Alpaca begrenzt die Zahl der Abfragen.
 - Alpaca erlaubt 200 Abfragen je Minute und Konto. Der Lauf zählt mit und setzt Schritte aus,
   bevor er die Grenze erreicht. Bei vielen hängenden Orders dauern Storno und Neuverkauf darum
   länger, bei zehn etwa eine Minute je Runde. Nach einem 429 endet der
-  Schritt, und 20 Sekunden lang geht keine Abfrage hinaus, auch kein Kauf.
+  Schritt, und 20 Sekunden lang geht keine Abfrage hinaus, auch kein Kauf. Was Alpaca vor dem
+  Fehler gemeldet hat, wird noch verbucht und zählt für die Verlustgrenzen. `notverkauf` und
+  `ausbuchen` machen keine Pause: Ein 429 zu einer Order in einem anderen Ticker hält sie nicht auf.
 
 | Sperre | Auslöser | Wirkung |
 |---|---|---|

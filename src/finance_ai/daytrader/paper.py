@@ -43,6 +43,7 @@ ABGLEICH_ABSTAND = timedelta(seconds=5)
 
 _NICHT_ERREICHBAR = "broker_nicht_erreichbar"
 _NIE = datetime.min.replace(tzinfo=UTC)
+_KEIN_STORNO = timedelta.max
 
 
 class NichtVerkauft(Exception):
@@ -139,9 +140,14 @@ def verlust(
 class PaperHandel:
     """Die Orders neben dem Schattenbuch (`lauf.Handel`)."""
 
-    def __init__(self, conn: sqlite3.Connection, broker: KuendbarerBroker, kurse: Kursquelle):
+    def __init__(
+        self, conn: sqlite3.Connection, broker: KuendbarerBroker, kurse: Kursquelle,
+        *, pause: bool = True,
+    ):
+        """`pause=False` für einen einzelnen Befehl: Ein 429 zu einer fremden Order soll
+        `notverkauf` und `ausbuchen` nicht aufhalten."""
         self.conn = conn
-        self._bremse = Bremse()
+        self._bremse = Bremse(pause=pause)
         self.broker = GebremsterBroker(broker, self._bremse)
         self.kurse = kurse
         self.journal = OrderJournal(conn, self.broker, KONTO)
@@ -217,7 +223,9 @@ class PaperHandel:
         """Klärt offene Orders, gleicht den Bestand ab und verkauft, was fällig ist.
 
         Ein `BrokerError` beendet nur diesen Schritt, der nächste fängt von vorn an. Ist die
-        Abfragegrenze nah, fällt der Schritt aus.
+        Abfragegrenze nah, fällt der Schritt aus. Was das Journal bis zum Fehler erfahren hat,
+        wird noch verbucht: Der nächste Kauf kommt vor dem nächsten Schritt und muss die
+        Verluste kennen.
         """
         if not self._bremse.frei(now):
             return
@@ -225,6 +233,10 @@ class PaperHandel:
             self._schritt(now)
         except BrokerError as error:
             self._brokerfehler(error, now)
+            # Beides ohne Abfrage.
+            for trade in self._offene_kaeufe():
+                self._kauf_abschliessen(trade, now, _KEIN_STORNO)
+            self._verkaeufe_abschliessen(now)
 
     def _schritt(self, now: datetime) -> None:
         raeumen = _wird_geraeumt(now)

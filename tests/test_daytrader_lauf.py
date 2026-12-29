@@ -3,12 +3,17 @@
 import itertools
 import sqlite3
 from datetime import time, timedelta
+from decimal import Decimal as D
 from pathlib import Path
 
+import pytest
 from daytrader_welt import T0, sichtung
 
+from finance_ai.broker.alpaca import Kurs
+from finance_ai.broker.fake import FakeBroker
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.lauf import lauf, runde
+from finance_ai.daytrader.paper import PaperHandel, papertrades
 from finance_ai.latency import sightings
 
 
@@ -133,6 +138,120 @@ def test_eine_sichtung_waehrend_der_kaeufe_wird_zwischen_ihnen_entschieden(tmp_p
     handel = Langsam()
     runde(conn, pfad, zeit[0], handel, clock=lambda: zeit[0])
     assert [t.ticker for t in buch.schattentrades(conn)] == ["ABC", "XYZ", "NEU"]
+
+
+def test_neue_meldungen_schieben_den_schritt_nicht_auf(tmp_path):
+    """Während jedes Kaufs trifft eine weitere Meldung ein. Fällige Verkäufe gehen vor."""
+    pfad = latenz(tmp_path, sichtung(ticker="TA"))
+    zeit = [T0 + timedelta(seconds=1)]
+    ablauf = []
+
+    class Langsam(Merker):
+        def kaufen(self, s, now):
+            ablauf.append(s.ticker)
+            if s.ticker != "TC":
+                quelle = sightings.connect(pfad)
+                sightings.save_sighting(quelle, sichtung(
+                    accession=f"0001-27-00001{len(ablauf)}", seen_at=zeit[0],
+                    ticker={"TA": "TB", "TB": "TC"}[s.ticker]))
+                quelle.close()
+            zeit[0] += timedelta(seconds=15)
+
+        def schritt(self, now):
+            ablauf.append("schritt")
+
+    runde(buch.connect(), pfad, zeit[0], Langsam(), clock=lambda: zeit[0])
+    assert ablauf == ["TA", "schritt", "TB", "schritt", "TC", "schritt"]
+
+
+class Absturzwelt:
+    """Drei Käufe in einer Runde. Beim ersten endet der Prozess vor der Zeile in `dt_paper`."""
+
+    TICKER = ["TA", "TB", "TC"]
+
+    def __init__(self, tmp_path, modus="paper"):
+        self.pfad = latenz(tmp_path, *[
+            sichtung(accession=f"0001-27-{i:06d}", ticker=t) for i, t in enumerate(self.TICKER)])
+        self.db = tmp_path / "daytrader.sqlite"
+        self.broker = FakeBroker(D("5000"), dict.fromkeys(self.TICKER, D("20")))
+        self.zeit = T0 + timedelta(seconds=1)
+        if modus == "schatten":
+            self.starten(modus)
+        else:
+            self.broker.letzter_kurs = self._abbruch
+            with pytest.raises(KeyboardInterrupt):
+                self.starten(modus)
+        self.broker.letzter_kurs = lambda ticker: Kurs(self.broker.prices[ticker], self.zeit)
+
+    def _abbruch(self, ticker):
+        raise KeyboardInterrupt
+
+    def starten(self, modus="paper", *, schlafen=None, quelle=None):
+        """Läuft bis zum ersten Schlafen, mit `schlafen` bis dieses False liefert."""
+        class Ende(Exception):
+            pass
+
+        def sleep(_):
+            if schlafen is None or not schlafen():
+                raise Ende
+
+        conn = buch.connect(self.db)
+        try:
+            lauf(conn, quelle or self.pfad, modus=modus, clock=lambda: self.zeit, sleep=sleep,
+                 handel=PaperHandel(conn, self.broker, self.broker) if modus == "paper" else None,
+                 bis=None, probe=True)
+        except Ende:
+            pass
+        finally:
+            conn.close()
+
+    def trades(self):
+        conn = buch.connect(self.db)
+        try:
+            return {t.ticker: t.ohne_order for t in papertrades(conn)}
+        finally:
+            conn.close()
+
+
+def test_ein_neustart_holt_die_wartenden_kaeufe_nach(tmp_path):
+    welt = Absturzwelt(tmp_path)
+    assert welt.trades() == {}
+    welt.zeit += timedelta(seconds=5)
+    welt.starten()
+    assert sorted(welt.broker.positions()) == welt.TICKER
+    welt.starten()
+    assert len(welt.broker.received) == 3
+
+
+@pytest.mark.parametrize("pause", [timedelta(minutes=5), timedelta(days=1)])
+def test_nach_einem_spaeten_neustart_steht_der_grund_im_buch(tmp_path, pause):
+    welt = Absturzwelt(tmp_path)
+    welt.zeit += pause
+    welt.starten()
+    assert welt.trades() == dict.fromkeys(welt.TICKER, "nicht_frisch")
+    assert welt.broker.received == []
+
+
+def test_ein_tag_im_schattenmodus_wird_nicht_nachgekauft(tmp_path):
+    welt = Absturzwelt(tmp_path, "schatten")
+    welt.zeit += timedelta(seconds=5)
+    welt.starten()
+    assert welt.trades() == {} and welt.broker.received == []
+
+
+def test_das_nachholen_wartet_auf_eine_lesbare_quelle(tmp_path):
+    welt = Absturzwelt(tmp_path)
+    weg = welt.pfad.with_suffix(".weg")
+    welt.pfad.rename(weg)
+
+    def schlafen():
+        if weg.exists():
+            weg.rename(welt.pfad)
+            return True
+        return False
+
+    welt.starten(schlafen=schlafen)
+    assert sorted(welt.broker.positions()) == welt.TICKER
 
 
 def test_die_schleife_gibt_ihre_uhr_weiter(tmp_path):

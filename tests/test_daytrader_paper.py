@@ -1288,6 +1288,70 @@ def test_ein_429_beendet_den_schritt_ohne_weitere_abfrage_und_ohne_halt(monkeypa
     assert buch.sperre(conn, "halt") is None
 
 
+def zwei_offene_orders(monkeypatch, side):
+    """TA und TB mit je einer offenen Order in Richtung `side`, TC nur mit Kurs."""
+    conn, broker, handel = welt(dict.fromkeys(["TA", "TB", "TC"], D("20")))
+    buch.tag_merken(conn, T0.date(), "paper")
+    echt = broker.place_order
+
+    def senden(order_id, ticker, richtung, stueck):
+        if richtung is side:
+            broker.hold_next()
+        return echt(order_id, ticker, richtung, stueck)
+
+    monkeypatch.setattr(broker, "place_order", senden)
+    for nummer, name in enumerate(["TA", "TB"]):
+        assert handel.kaufen(weitere(nummer, name), T0) is None
+    if side is Side.SELL:
+        handel.schritt(T0)
+        handel.schritt(FAELLIG)
+    assert len(handel.journal.running()) == 2
+    return conn, broker, handel
+
+
+def gestoert_nach_der_ersten_abfrage(monkeypatch, broker, stelle):
+    """Die erste Order ist ausgeführt und gemeldet, danach scheitert `stelle`."""
+    if stelle == "positions":
+        def ohne_bestandsliste():
+            raise BrokerError("Alpaca 503: gestört")
+        monkeypatch.setattr(broker, "positions", ohne_bestandsliste)
+        return
+    echt, abgefragt = broker.order_status, []
+
+    def status(order_id, **kwargs):
+        abgefragt.append(order_id)
+        if len(abgefragt) > 1:
+            raise AbfrageLimit("Alpaca 429: too many requests")
+        return echt(order_id, **kwargs)
+
+    monkeypatch.setattr(broker, "order_status", status)
+
+
+@pytest.mark.parametrize("stelle", ["order_status", "positions"])
+def test_ein_gemeldeter_verlust_zaehlt_auch_wenn_der_schritt_danach_abbricht(monkeypatch, stelle):
+    conn, broker, handel = zwei_offene_orders(monkeypatch, Side.SELL)
+    broker.prices["TA"] = D("15")  # 25 Stück, 125 USD Verlust
+    broker.fill_rest(handel.journal.running()[0].client_order_id)
+    now = FAELLIG + timedelta(seconds=1)
+    with monkeypatch.context() as m:
+        gestoert_nach_der_ersten_abfrage(m, broker, stelle)
+        handel.schritt(now)
+    assert papertrades(conn)[0].verkauft_at == now
+    assert handel.kaufen(weitere(9, "TC"), now + timedelta(seconds=21)) == "tagesverlust"
+
+
+def test_die_haltezeit_beginnt_auch_wenn_der_schritt_nach_der_meldung_abbricht(monkeypatch):
+    conn, broker, handel = zwei_offene_orders(monkeypatch, Side.BUY)
+    broker.fill_rest(handel.journal.running()[0].client_order_id)
+    stornos = zaehle_stornos(monkeypatch, broker)
+    now = T0 + timedelta(seconds=25)  # der zweite Kauf wäre für ein Storno alt genug
+    with monkeypatch.context() as m:
+        gestoert_nach_der_ersten_abfrage(m, broker, "order_status")
+        handel.schritt(now)
+    assert [t.gekauft_at for t in papertrades(conn)] == [now, None]
+    assert stornos == []
+
+
 def test_die_pause_zaehlt_erst_nach_dem_langsamen_schritt():
     """Der Schritt beginnt bei T0 und läuft 30 s in Zeitüberschreitungen, dann kommt das 429."""
     bremse = Bremse()

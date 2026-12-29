@@ -9,7 +9,7 @@ import pytest
 from daytrader_welt import T0, balken, sichtung
 
 from finance_ai.broker.alpaca import Kurs
-from finance_ai.broker.api import BrokerError
+from finance_ai.broker.api import AbfrageLimit, BrokerError
 from finance_ai.broker.fake import FakeBroker
 from finance_ai.daytrader import __main__ as befehle
 from finance_ai.daytrader import buch
@@ -193,6 +193,42 @@ def test_notverkauf_mit_bestaetigung_verkauft(tmp_path, capsys, monkeypatch):
          clock=lambda: T0 + timedelta(minutes=5))
     assert broker.positions() == {}
     assert "ABC: 25 von 25 Stück verkauft" in capsys.readouterr().out
+
+
+def fremde_order_mit_429(db, broker, monkeypatch):
+    """Neben ABC ist ein Kauf in XYZ offen, dessen Statusabfrage das Limit trifft."""
+    broker.prices["XYZ"] = D("20")
+    broker.hold_next()
+    with closing(buch.connect(db)) as conn:
+        kauf = sichtung(accession="0001-27-000002", ticker="XYZ")
+        assert PaperHandel(conn, broker, broker).kaufen(kauf, T0) is None
+
+    def begrenzt(*_, **__):
+        raise AbfrageLimit("Alpaca 429: too many requests")
+
+    monkeypatch.setattr(broker, "order_status", begrenzt)
+    monkeypatch.setattr(befehle, "_broker", lambda: broker)
+
+
+def test_notverkauf_verkauft_trotz_429_zu_einem_anderen_ticker(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    fremde_order_mit_429(db, broker, monkeypatch)
+    main(["notverkauf", "--ticker", "ABC", "--bestaetigen", "--db", str(db)],
+         clock=lambda: T0 + timedelta(minutes=5))
+    assert broker.positions() == {}
+    assert "ABC: 25 von 25 Stück verkauft" in capsys.readouterr().out
+
+
+def test_ausbuchen_geht_trotz_429_zu_einem_anderen_ticker(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "d.sqlite"
+    broker = paperwelt(db)
+    broker._positions.clear()
+    fremde_order_mit_429(db, broker, monkeypatch)
+    main(["ausbuchen", "--ticker", "ABC", "--bestaetigen", "--db", str(db)],
+         clock=lambda: T0 + timedelta(minutes=5))
+    with closing(buch.connect(db)) as conn:
+        assert papertrades(conn)[0].ausgebucht_at is not None
 
 
 def test_notverkauf_ohne_bestand_endet_mit_0(tmp_path, capsys, monkeypatch):
