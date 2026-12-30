@@ -17,7 +17,9 @@ from finance_ai.daytrader.__main__ import main
 from finance_ai.daytrader.bewertung import bewerten
 from finance_ai.daytrader.paper import PaperHandel, papertrades
 from finance_ai.daytrader.urteil import periode
+from finance_ai.daytrader.urteil import startfreigabe as gemerkte_freigabe
 from finance_ai.latency import sightings
+from finance_ai.latency.analysis import Verdict
 
 KURSE = [balken(1, "10.00", "10.00"), balken(30, "10", "10.30")]
 
@@ -125,6 +127,20 @@ def test_startfreigabe_warnt_nach_verworfen(tmp_path, capsys):
     assert "ruht der Modus" in capsys.readouterr().err
 
 
+def test_startfreigabe_nach_verworfen_gibt_frei_und_warnt(tmp_path, capsys):
+    argv = startfreigabe(tmp_path, "--urteil", "VERWORFEN", "--bestaetigen")
+    main(argv, clock=lambda: T0)
+    text = capsys.readouterr().out
+    assert "Freigegeben: Messung ergab VERWORFEN" in text and "ruht der Modus" in text
+    with closing(buch.connect(tmp_path / "d.sqlite")) as conn:
+        assert gemerkte_freigabe(conn) is Verdict.VERWORFEN
+
+
+def test_startfreigabe_nach_weiter_warnt_nicht(tmp_path, capsys):
+    freigeben(tmp_path)
+    assert "Achtung" not in capsys.readouterr().out
+
+
 def test_startfreigabe_vor_dem_endgueltigen_urteil_bricht_ab(tmp_path, capsys):
     argv = startfreigabe(tmp_path, "--urteil", "OFFEN", "--bestaetigen")
     assert abbruch(argv) == 2
@@ -151,6 +167,43 @@ def test_erster_lauf_startet_die_periode_und_der_zweite_laesst_sie(tmp_path):
     main(lauf_argumente(tmp_path), clock=lambda: T0 + timedelta(days=1, minutes=1))
     with closing(buch.connect(tmp_path / "d.sqlite")) as conn:
         assert periode(conn).start == date(2027, 1, 6)
+
+
+def test_start_im_schattenmodus_warnt_dass_weiter_paper_trades_braucht(tmp_path, capsys):
+    freigeben(tmp_path)
+    main(lauf_argumente(tmp_path), clock=lambda: T0 + timedelta(minutes=1))
+    text = capsys.readouterr().err
+    assert "Schattenmodus" in text and "50" in text and "--modus paper" in text
+
+
+def test_start_im_paper_modus_warnt_nicht(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(befehle, "_broker", lambda: FakeBroker(D("5000"), {}))
+    freigeben(tmp_path)
+    main(lauf_argumente(tmp_path, "--modus", "paper"), clock=lambda: T0 + timedelta(minutes=1))
+    assert "Schattenmodus" not in capsys.readouterr().err
+
+
+def test_probelauf_im_schattenmodus_warnt_nicht(tmp_path, capsys):
+    main(lauf_argumente(tmp_path, "--probe"), clock=lambda: T0 + timedelta(minutes=1))
+    assert "Schattenmodus" not in capsys.readouterr().err
+
+
+def test_status_zaehlt_die_verkauften_paper_trades_der_periode(tmp_path, capsys):
+    """Verkauft am ersten Tag der Periode, daneben ein Trade von davor und ein offener."""
+    db = tmp_path / "d.sqlite"
+    with closing(buch.connect(db)) as conn:
+        starten(conn, date(2027, 1, 6))
+        with conn:
+            conn.executemany(
+                "INSERT INTO dt_paper (accession, ticker, tag, stueck, kosten, gekauft_at, erloes,"
+                " verkauft_at) VALUES (?, 'ABC', ?, '25', '500', ?, ?, ?)",
+                [("1", "2027-01-06", T0.isoformat(), "510", T0.isoformat()),
+                 ("2", "2027-01-05", T0.isoformat(), "510", T0.isoformat()),
+                 ("3", "2027-01-06", T0.isoformat(), None, None)],
+            )
+    main(["status", "--db", str(db)], clock=lambda: T0)
+    text = capsys.readouterr().out
+    assert "Verkaufte Paper-Trades der Periode: 1 (WEITER braucht mindestens 50)" in text
 
 
 def test_erster_lauf_an_einem_tag_ohne_handel_startet_nichts(tmp_path, capsys):

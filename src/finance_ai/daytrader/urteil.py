@@ -34,6 +34,9 @@ class Periode:
     ende: date
     verlaengert: bool
 
+    def zaehlt(self, tag: date) -> bool:
+        return self.start <= tag <= self.ende and ist_handelstag(tag)
+
 
 @dataclass(frozen=True, slots=True)
 class Paperverkauf:
@@ -147,9 +150,7 @@ def bericht(conn: sqlite3.Connection, heute: date) -> str:
     if heute <= p.ende:
         raise Gesperrt(f"Gesperrt bis einschließlich {p.ende}")
 
-    def zaehlt(tag: date) -> bool:
-        return p.start <= tag <= p.ende and ist_handelstag(tag)
-
+    zaehlt = p.zaehlt
     trades = [t for t in buch.schattentrades(conn) if zaehlt(t.tag)]
     offen = sum(t.stand == "offen" for t in trades)
     if offen:
@@ -173,7 +174,7 @@ def bericht(conn: sqlite3.Connection, heute: date) -> str:
             conn.execute(
                 "UPDATE dt_periode SET ende = ?, verlaengert = 1", (ende.isoformat(),)
             )
-        return f"OFFEN, verlängert bis {ende}"
+        return f"OFFEN, verlängert bis {ende}\n{paper_stand(conn, p)}"
 
     gestoert = {t.tag for t in laeufe if t.stoerungen}
     ohne_gestoerte = urteilen(_ohne(schatten, gestoert), _ohne(paper, gestoert))
@@ -192,6 +193,15 @@ def bericht(conn: sqlite3.Connection, heute: date) -> str:
         *_paper_vergleich(bewertet, verkauft),
         _etf_vergleich(bewertet),
     ])
+
+
+def paper_stand(conn: sqlite3.Connection, p: Periode) -> str:
+    """Zahl der verkauften Paper-Trades gegen `MIN_PAPER`, ohne Erträge."""
+    anzahl = sum(p.zaehlt(v.tag) for v in _paper_verkaeufe(conn))
+    return (
+        f"Verkaufte Paper-Trades der Periode: {anzahl}"
+        f" (WEITER braucht mindestens {MIN_PAPER})"
+    )
 
 
 def _alle(ertraege: Ertraege) -> list[float]:

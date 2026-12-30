@@ -51,9 +51,11 @@ from finance_ai.daytrader.paper import (
 from finance_ai.daytrader.regeln import tag
 from finance_ai.daytrader.urteil import (
     FRUEHESTER_START,
+    MIN_PAPER,
     Gesperrt,
     bericht,
     freigabe_pruefen,
+    paper_stand,
     periode,
     periode_starten,
     start_freigeben,
@@ -99,20 +101,20 @@ def _broker() -> AlpacaBroker:
 def _startfreigabe(args: argparse.Namespace, clock: Uhr) -> None:
     messurteil = Verdict(args.urteil)
     now = clock()
-    try:
-        if args.bestaetigen:
-            with _buch(args.db) as conn:
-                start_freigeben(conn, messurteil, now)
-            print(f"Freigegeben: Messung ergab {messurteil.value}")
-            return
-        freigabe_pruefen(messurteil, tag(now))
-    except ValueError as err:
-        _abbruch(f"Nicht freigegeben: {err}")
     warnung = (
         " Achtung: Nach VERWORFEN ruht der Modus laut docs/WEG-ZUM-ECHTEN-GELD.md. Ob der"
         " Testlauf trotzdem startet, entscheidet der Kontoinhaber."
         if messurteil is Verdict.VERWORFEN else ""
     )
+    try:
+        if args.bestaetigen:
+            with _buch(args.db) as conn:
+                start_freigeben(conn, messurteil, now)
+            print(f"Freigegeben: Messung ergab {messurteil.value}.{warnung}")
+            return
+        freigabe_pruefen(messurteil, tag(now))
+    except ValueError as err:
+        _abbruch(f"Nicht freigegeben: {err}")
     _abbruch(
         f"Würde den gewerteten Start freigeben, mit {messurteil.value} als endgültigem Urteil"
         f" der Latenz-Messung.{warnung} Ausführen mit --bestaetigen"
@@ -141,6 +143,13 @@ def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
                 periode_starten(conn, heute)
             except ValueError as err:  # keine Freigabe, Tag ohne Handel, Kalender zu kurz
                 _abbruch(f"Periode nicht gestartet: {err}")
+            if broker is None:
+                print(
+                    "Achtung: Die Periode startet im Schattenmodus, dabei entstehen keine"
+                    f" Paper-Trades. WEITER braucht mindestens {MIN_PAPER} verkaufte, also"
+                    " Läufe mit --modus paper (Aufgabe: -Modus paper).",
+                    file=sys.stderr,
+                )
         try:
             lauf(
                 conn,
@@ -174,6 +183,7 @@ def _bewerten(args: argparse.Namespace, clock: Uhr) -> None:
 def _status(args: argparse.Namespace, clock: Uhr) -> None:
     with _buch(_vorhanden(args.db)) as conn:
         p = periode(conn)
+        verkauft = None if p is None else paper_stand(conn, p)
         freigabe = startfreigabe(conn)
         tage = buch.tage(conn)
         gruende = buch.entscheidungen_je_grund(conn)
@@ -189,6 +199,7 @@ def _status(args: argparse.Namespace, clock: Uhr) -> None:
     else:
         verlaengert = " (verlängert)" if p.verlaengert else ""
         print(f"Periode: {p.start} bis {p.ende}{verlaengert}")
+        print(verkauft)
     print(f"Gelaufene Tage: {sum(ist_handelstag(t.tag) for t in tage)}")
     print("Entscheidungen:")
     for grund, anzahl in gruende.items():

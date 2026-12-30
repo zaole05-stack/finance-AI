@@ -256,7 +256,9 @@ def test_reines_schattenbuch_ergibt_kein_weiter(conn):
     starten(conn, START)
     trades_anlegen(conn)
     laeufe_anlegen(conn, "schatten")
-    assert "OFFEN, verlängert bis" in bericht(conn, DANACH)
+    text = bericht(conn, DANACH)
+    assert "OFFEN, verlängert bis" in text
+    assert "Verkaufte Paper-Trades der Periode: 0 (WEITER braucht mindestens 50)" in text
 
 
 def test_bericht_nennt_die_mindestzahl_der_paper_trades(conn):
