@@ -2,6 +2,9 @@
 
 Stand 29.12.2026. Der alte Rechner läuft mit Windows und hängt am Kabel.
 
+**Bedingung (Entscheidung vom 29.12.2026):** Kein gewerteter Lauf vor dem endgültigen Urteil
+der Latenz-Messung. Die Termine unten gelten nur, wenn sie am 05.01. nicht OFFEN endet.
+
 **Ziel:** Ab Montag, 11.01.2027, läuft der gewertete Daytrader-Lauf im Paper-Modus auf dem alten
 Rechner. Die Latenz-Messung läuft dort weiter, weil der Daytrader seine Signale aus ihrer
 Datenbank liest und die SEC nie selbst abfragt.
@@ -138,13 +141,10 @@ Probewoche und Start am 18.01. fällt aus (Feiertag), also Di 19.01.
 
 ## 6. Wenn die Messung am 05.01. OFFEN endet
 
-Dann läuft sie bis 03.02.2027 weiter. Zwei Wege, die Wahl liegt bei dir:
-
-- **Messung bleibt, Daytrader wartet.** Kein Umzug vor dem 03.02., der Daytrader startet danach
-  auf dem alten Rechner. Sauber für die Messung, kostet vier Wochen.
-- **Beide ziehen am 05.01. um.** Die Verlängerung misst dann auf anderem Gerät. Bleibt der
-  Internetanschluss derselbe, ist der Unterschied vermutlich klein, aber er ist nicht gemessen.
-  Im Bericht der Messung müsste der Wechsel stehen.
+Dann läuft sie bis 03.02.2027 auf dem jetzigen Rechner weiter, und der Daytrader wartet
+(Entscheidung vom 29.12.2026). Kein Umzug vor dem Ende der Verlängerung. Danach gelten die
+Abschnitte 3 bis 5 mit neuen Terminen. Das kostet vier Wochen, dafür misst die ganze Messung
+auf demselben Gerät.
 
 ## Risiken
 
