@@ -80,8 +80,9 @@ py -m venv .venv
 Erst das Urteil, dann der Umzug. Die Aufgabe der Messung startet um 14:00 Uhr und bei jeder
 Anmeldung. Meldest du dich am Vormittag an, läuft ihr Skript schon unsichtbar und wartet auf
 15:25 Uhr. Darum unten erst beenden, dann entfernen. Reicht die Zeit bis 14:00 Uhr nicht,
-schalte an einem späteren Vormittag, nach 22:15 Uhr oder am Wochenende um. Die Probetage und
-der Start am 11.01. verschieben sich dann mit.
+schalte an einem späteren Vormittag, am Abend oder am Wochenende um. Am Abend erst, wenn das
+Skript fertig ist: Es lädt ab 22:12 Uhr noch Kurse und Insider-Daten, am 17.12. bis 23:09 Uhr.
+Die Probetage und der Start am 11.01. verschieben sich dann mit.
 
 Reihenfolge einhalten. Nie laufen Messung oder Daytrader auf beiden Rechnern zugleich: Zwei
 Läufe gegen dasselbe Alpaca-Konto würden doppelt kaufen.
@@ -92,17 +93,28 @@ Läufe gegen dasselbe Alpaca-Konto würden doppelt kaufen.
       schreibt das Urteil nach `docs\LATENZ-MESSUNG.md`. Lesen und die Datei sichern. Lautet es
       OFFEN, hier aufhören: Abschnitt 6. Nach der Verlängerung gelten Befehl und Datum aus
       Abschnitt 6.
-- [ ] Jetziger Rechner, PowerShell als Administrator, in dieser Reihenfolge. Entfernen allein
-      beendet ein laufendes Skript nicht:
+- [ ] Nur beim Umschalten an einem Werktag nach 15:25 Uhr: Auch das Protokoll dieses Tages in
+      `data\logs` enthält die Zeile „Ende, poll“. Sonst bricht der nächste Schritt das Laden ab.
+- [ ] Jetziger Rechner, PowerShell als Administrator: Aufgabe beenden, dann entfernen. Entfernen
+      allein beendet ein laufendes Skript nicht:
 
       ```powershell
       Stop-ScheduledTask -TaskName 'finance-AI Latenz-Messung'
-      Unregister-ScheduledTask -TaskName 'finance-AI Latenz-Messung'
-      Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'latency-day\.ps1|finance_ai\.latency' } | Select-Object ProcessId, CommandLine
+      Unregister-ScheduledTask -TaskName 'finance-AI Latenz-Messung' -Confirm:$false
       ```
 
-- [ ] Die letzte Zeile gibt nichts aus. Steht dort noch ein Prozess, ihn mit
-      `Stop-Process -Id <ProcessId>` beenden und die Zeile wiederholen. Erst dann kopieren.
+- [ ] Im selben Administratorfenster prüfen, dass nichts mehr läuft:
+
+      ```powershell
+      Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'latency-day\.ps1|finance_ai\.latency' -or ($_.Name -match '^(powershell|python|cmd)\.exe$' -and -not $_.CommandLine) } | Select-Object ProcessId, Name, CommandLine
+      ```
+
+      Erst kopieren, wenn die Ausgabe leer ist. Das gilt nur im Administratorfenster: Ein
+      normales Fenster sieht die Befehlszeile der Messung nicht.
+      - Zeile mit `latency-day.ps1` oder `finance_ai.latency`: mit `Stop-Process -Id <ProcessId>`
+        beenden, dann neu prüfen.
+      - Zeile ohne `CommandLine`: nichts beenden. Das Fenster hat keine Administratorrechte. Neu
+        als Administrator öffnen und beide Schritte wiederholen.
 - [ ] `data\latency.sqlite` und `data\prices_daily.sqlite` auf den alten Rechner nach
       `C:\finance-AI\data\` kopieren (USB-Stick oder Netzfreigabe). `data\logs` mitnehmen,
       damit die Protokolle der Messung beisammen bleiben. `.env` wird nicht kopiert.
