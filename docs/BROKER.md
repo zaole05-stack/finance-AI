@@ -225,7 +225,7 @@ Ist es doch passiert, hilft `ausbuchen`.
 
 Ein Probelauf mit `--probe --modus paper` handelt auf demselben Paper-Konto, schreibt sein
 Journal aber in die Kopie der Datenbank. Der gewertete Lauf kennt diese Orders nicht und hielte
-wegen des fremden Bestands an. Vor dem ersten gewerteten Lauf am 06.01.2027 muss das Konto
+wegen des fremden Bestands an. Vor dem ersten gewerteten Lauf muss das Konto
 darum leer sein: keine Positionen, keine offenen Orders.
 
 ## Noch offen

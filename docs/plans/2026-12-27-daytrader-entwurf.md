@@ -17,6 +17,11 @@ Abschnitt 8): Der eigene Testlauf (Stufe 3) beginnt, bevor das Urteil der
 Latenz-Messung (Stufe 0) vorliegt. Die Messung läuft unverändert bis 05.01.2027
 weiter und behält ihr eigenes Urteil.
 
+**Geändert am 29.12.2026 (Entscheidung des Kontoinhabers):** Vor dem
+endgültigen Urteil der Latenz-Messung gibt es nur Bau und Probeläufe. Der erste
+gewertete Lauf beginnt erst danach, frühestens am 06.01.2027, bei OFFEN nach dem
+03.02.2027. Das geht den Sätzen oben vor.
+
 ## Ziele, Nicht-Ziele, Fehlschläge
 
 **Ziele**
@@ -309,8 +314,10 @@ Sperre oben verhindert das.
 - Entwicklung in einem eigenen Worktree von `main` mit eigener `.venv`. Der
   Hauptordner bleibt bis zum Ende der Messung unverändert.
 - Der Daytrader schreibt nie in `latency.sqlite` und ruft die SEC nicht ab.
-- Der erste gewertete Lauf beginnt frühestens am 06.01.2027, direkt im
-  Paper-Modus. Vorher gibt es nur Probeläufe gegen eine Kopie der Datenbank.
+- Der erste gewertete Lauf beginnt erst nach dem endgültigen Urteil der
+  Latenz-Messung (Entscheidung des Kontoinhabers vom 29.12.2026), frühestens am
+  06.01.2027. Lautet das Urteil am 05.01. OFFEN, wartet er auf das Ende der
+  Verlängerung am 03.02.2027. Er läuft direkt im Paper-Modus. Vorher gibt es nur Probeläufe gegen eine Kopie der Datenbank.
   Grund: Das Dashboard von Alpaca zeigt Gewinn und Verlust sofort und würde vor
   dem 06.01. verraten, was der gesperrte Bericht der Messung noch verbirgt.
 - Der Rechner muss am Netzteil hängen und angemeldet sein, wie bei der Messung.
@@ -326,7 +333,8 @@ Sperre oben verhindert das.
    `freigeben`. Getestet gegen `FakeBroker`.
 6. Der Kontoinhaber legt das Paper Only Account an und trägt die Schlüssel in
    `.env` ein. Danach ein Probetag am echten Paper-Konto, der nicht zählt.
-7. Start des gewerteten Zeitraums, frühestens 06.01.2027.
+7. Start des gewerteten Zeitraums, erst nach dem endgültigen Urteil der
+   Latenz-Messung, frühestens 06.01.2027.
 8. Nachtrag in `docs/WEG-ZUM-ECHTEN-GELD.md` Abschnitt 8 und in
    `docs/daytrader.html`.
 

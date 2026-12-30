@@ -2,6 +2,9 @@
 
 Stand 29.12.2026. Der alte Rechner läuft mit Windows und hängt am Kabel.
 
+**Bedingung (Entscheidung vom 29.12.2026):** Kein gewerteter Lauf vor dem endgültigen Urteil
+der Latenz-Messung. Die Termine unten gelten nur, wenn sie am 05.01. nicht OFFEN endet.
+
 **Ziel:** Ab Montag, 11.01.2027, läuft der gewertete Daytrader-Lauf im Paper-Modus auf dem alten
 Rechner. Die Latenz-Messung läuft dort weiter, weil der Daytrader seine Signale aus ihrer
 Datenbank liest und die SEC nie selbst abfragt.
@@ -16,8 +19,9 @@ früheste Startdatum, ein späterer Start ist erlaubt.
 |---|---|---|
 | bis 05.01. | Alter Rechner vorbereitet (Abschnitt 1 und 2), auf dem jetzigen Rechner ändert sich nichts | du |
 | bis 05.01. | Code des Daytraders liegt auf `main` (Abschnitt 0) | du gibst frei, Claude pusht |
-| Di 05.01., nach 22:15 Uhr | Messung endet, Urteil lesen. Bei OFFEN: Abschnitt 6 | du |
-| Di 05.01. abends | Umschalten (Abschnitt 3) | du |
+| Di 05.01., nach 22:15 Uhr | Messung endet. Noch nichts umschalten: `report` ist bis Mitternacht New Yorker Zeit gesperrt | |
+| Mi 06.01., ab 06:00 Uhr | Urteil erzeugen und lesen. Bei OFFEN: Abschnitt 6, nicht umschalten | du |
+| Mi 06.01., vor 14:00 Uhr | Umschalten (Abschnitt 3) | du |
 | Mi 06.01. bis Fr 08.01. | Drei Probetage mit echten Paper-Orders (Abschnitt 4) | du startest, Claude liest die Protokolle |
 | Wochenende 09./10.01. | Probetage auswerten, Konto leeren, Aufgabe einrichten (Abschnitt 5) | du |
 | Mo 11.01. | Erster gewerteter Tag | läuft von selbst |
@@ -71,15 +75,46 @@ py -m venv .venv
       Das läuft nur bei dir, Claude führt keine Netz-Tests aus.
 - [ ] Noch keine Aufgabe einrichten.
 
-## 3. Umschalten (Di 05.01. nach 22:15 Uhr, oder später an einem Abend oder Wochenende)
+## 3. Umschalten (Mi 06.01. zwischen 06:00 und 14:00 Uhr, oder später)
+
+Erst das Urteil, dann der Umzug. Die Aufgabe der Messung startet um 14:00 Uhr und bei jeder
+Anmeldung. Meldest du dich am Vormittag an, läuft ihr Skript schon unsichtbar und wartet auf
+15:25 Uhr. Darum unten erst beenden, dann entfernen. Reicht die Zeit bis 14:00 Uhr nicht,
+schalte an einem späteren Vormittag, am Abend oder am Wochenende um. Am Abend erst, wenn das
+Skript fertig ist: Es lädt ab 22:12 Uhr noch Kurse und Insider-Daten, am 17.12. bis 23:09 Uhr.
+Die Probetage und der Start am 11.01. verschieben sich dann mit.
 
 Reihenfolge einhalten. Nie laufen Messung oder Daytrader auf beiden Rechnern zugleich: Zwei
 Läufe gegen dasselbe Alpaca-Konto würden doppelt kaufen.
 
 - [ ] Jetziger Rechner: Das Tagesprotokoll `data\logs\latency-2027-01-05.log` endet mit
-      „Ende, poll“, und das Urteil der Messung ist gelesen und gesichert.
-- [ ] Jetziger Rechner, PowerShell als Administrator:
-      `Unregister-ScheduledTask -TaskName 'finance-AI Latenz-Messung'`
+      „Ende, poll“.
+- [ ] Jetziger Rechner, ab Mi 06.01. um 06:00 Uhr: `.venv\Scripts\python -m finance_ai.latency report`
+      schreibt das Urteil nach `docs\LATENZ-MESSUNG.md`. Lesen und die Datei sichern. Lautet es
+      OFFEN, hier aufhören: Abschnitt 6. Nach der Verlängerung gelten Befehl und Datum aus
+      Abschnitt 6.
+- [ ] Nur beim Umschalten an einem Werktag nach 15:25 Uhr: Auch das Protokoll dieses Tages in
+      `data\logs` enthält die Zeile „Ende, poll“. Sonst bricht der nächste Schritt das Laden ab.
+- [ ] Jetziger Rechner, PowerShell als Administrator: Aufgabe beenden, dann entfernen. Entfernen
+      allein beendet ein laufendes Skript nicht:
+
+      ```powershell
+      Stop-ScheduledTask -TaskName 'finance-AI Latenz-Messung'
+      Unregister-ScheduledTask -TaskName 'finance-AI Latenz-Messung' -Confirm:$false
+      ```
+
+- [ ] Im selben Administratorfenster prüfen, dass nichts mehr läuft:
+
+      ```powershell
+      Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'latency-day\.ps1|finance_ai\.latency' -or ($_.Name -match '^(powershell|python|cmd)\.exe$' -and -not $_.CommandLine) } | Select-Object ProcessId, Name, CommandLine
+      ```
+
+      Erst kopieren, wenn die Ausgabe leer ist. Das gilt nur im Administratorfenster: Ein
+      normales Fenster sieht die Befehlszeile der Messung nicht.
+      - Zeile mit `latency-day.ps1` oder `finance_ai.latency`: mit `Stop-Process -Id <ProcessId>`
+        beenden, dann neu prüfen.
+      - Zeile ohne `CommandLine`: nichts beenden. Das Fenster hat keine Administratorrechte. Neu
+        als Administrator öffnen und beide Schritte wiederholen.
 - [ ] `data\latency.sqlite` und `data\prices_daily.sqlite` auf den alten Rechner nach
       `C:\finance-AI\data\` kopieren (USB-Stick oder Netzfreigabe). `data\logs` mitnehmen,
       damit die Protokolle der Messung beisammen bleiben. `.env` wird nicht kopiert.
@@ -138,13 +173,18 @@ Probewoche und Start am 18.01. fällt aus (Feiertag), also Di 19.01.
 
 ## 6. Wenn die Messung am 05.01. OFFEN endet
 
-Dann läuft sie bis 03.02.2027 weiter. Zwei Wege, die Wahl liegt bei dir:
+Dann läuft sie bis 03.02.2027 auf dem jetzigen Rechner weiter, und der Daytrader wartet
+(Entscheidung vom 29.12.2026). Kein Umzug vor dem Ende der Verlängerung. Danach gelten die
+Abschnitte 3 bis 5 mit neuen Terminen. Das kostet vier Wochen, dafür misst die ganze Messung
+auf demselben Gerät.
 
-- **Messung bleibt, Daytrader wartet.** Kein Umzug vor dem 03.02., der Daytrader startet danach
-  auf dem alten Rechner. Sauber für die Messung, kostet vier Wochen.
-- **Beide ziehen am 05.01. um.** Die Verlängerung misst dann auf anderem Gerät. Bleibt der
-  Internetanschluss derselbe, ist der Unterschied vermutlich klein, aber er ist nicht gemessen.
-  Im Bericht der Messung müsste der Wechsel stehen.
+In Abschnitt 3 ändern sich dann zwei Punkte:
+
+- Das Tagesprotokoll ist `data\logs\latency-2027-02-03.log`.
+- Das endgültige Urteil schreibt ab Do 04.02.2027 um 06:00 Uhr
+  `.venv\Scripts\python -m finance_ai.latency report --verlaengert`. Ohne `--verlaengert` wertet
+  der Befehl nur bis 05.01. aus und meldet wieder OFFEN. Dieses Urteil ist endgültig, eine
+  zweite Verlängerung gibt es nicht. Ein erneutes OFFEN hält den Umzug dann nicht mehr auf.
 
 ## Risiken
 

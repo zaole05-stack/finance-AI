@@ -132,9 +132,9 @@ Probelauf während der US-Handelszeit (`--bis` ist die Uhrzeit in New York), dan
 .venv\Scripts\python -m finance_ai.daytrader status --db data\probe-daytrader.sqlite
 ```
 
-### Start (Kontoinhaber), erst ab 06.01.2027
+### Start (Kontoinhaber), erst nach dem endgültigen Urteil der Latenz-Messung
 
-Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Dann entscheide vor dem Umstellen, ob sie mit dem Code aus `main` weiterlaufen darf. Bis zu dieser Entscheidung startest du den Daytrader nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
+Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Bis dahin bleibt der Hauptordner, wie er ist, und der Daytrader startet nicht (Entscheidung vom 29.12.2026). Der Code sperrt nur Starts vor dem 06.01.2027, das Urteil prüft er nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
 
 ```powershell
 Set-Location ..\finance-AI

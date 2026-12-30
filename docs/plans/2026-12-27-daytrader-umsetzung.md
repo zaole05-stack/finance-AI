@@ -22,7 +22,7 @@ Stand: 2026-12-27 · Bereich A (@zaole05-stack)
 - Grenzen: Budget 5.000 USD, 500 USD je Kauf in ganzen Stück (abgerundet), höchstens 10 Käufe je Tag, Tagesverlust 100 USD, Abschaltung bei 500 USD Verlust.
 - Zeiten: Halten 30 min, Meldung höchstens 120 s alt, Verarbeitung höchstens 30 s nach `seen_at`, Kaufschluss 45 min vor Börsenschluss, Räumen 10 min vor Börsenschluss, Kosten im Schattenbuch 1,0 %.
 - Urteil: 20 Handelstage, mindestens 100 Trades, 90-%-Intervall aus 10.000 Ziehungen ganzer Handelstage, Startwert 0.
-- Erster gewerteter Lauf frühestens am 06.01.2027. Vorher nur Probeläufe mit `--probe` gegen Kopien der Datenbanken.
+- Erster gewerteter Lauf erst nach dem endgültigen Urteil der Latenz-Messung, frühestens am 06.01.2027 (bei OFFEN nach dem 03.02.2027). Vorher nur Probeläufe mit `--probe` gegen Kopien der Datenbanken.
 - Kalender und Handelszeiten nur aus `finance_ai.boersenzeiten`, nicht aus `latency.analysis.HOLIDAYS` (endet im Februar 2027).
 - Tests: `.venv\Scripts\python -m pytest`. Tests gegen das echte Paper-Konto nur mit `-m network`.
 - Vor jedem Merge `/code-review`. Gemergt wird nur nach ausdrücklichem Ja des Kontoinhabers je PR, nie mit `gh --auto`.
@@ -1025,4 +1025,4 @@ In `tests/test_daytrader_befehle.py`: `notverkauf --ticker ABC` und `freigeben` 
 - [ ] **Schritt 2 (Kontoinhaber):** Bei Alpaca ein „Paper Only Account“ mit 5.000 USD Startguthaben anlegen, die beiden Schlüssel selbst in `.env` im Worktree und im Hauptordner eintragen. Nicht in den Chat schreiben.
 - [ ] **Schritt 3:** `.venv\Scripts\python -m pytest -m network tests/test_broker_alpaca.py` im Worktree: Das Konto antwortet.
 - [ ] **Schritt 4:** Probetag, der nicht zählt: `python -m finance_ai.daytrader lauf --modus paper --probe --db <Kopie> --latenz-db <Kopie>` während der Handelszeit, danach `bewerten` und `status`. Prüfen: Orders im Journal, Bestand am Ende leer, keine Sperre. Der Kontoinhaber schaut dabei nicht auf Gewinn und Verlust im Alpaca-Dashboard der gewerteten Periode; am Probetag ist es unschädlich.
-- [ ] **Schritt 5 (ab 06.01.2027):** Nach dem Ende der Latenz-Messung den Hauptordner auf `main` stellen (die nicht eingecheckten Kopien von Entwurf und Plan dort vorher löschen), `scripts\register-daytrader-task.ps1 -Modus paper` vom Kontoinhaber ausführen lassen. Der erste Lauf ohne `--probe` startet die Periode und speichert das Enddatum.
+- [ ] **Schritt 5 (nach dem endgültigen Urteil, frühestens 06.01.2027):** Nach dem Ende der Latenz-Messung den Hauptordner auf `main` stellen (die nicht eingecheckten Kopien von Entwurf und Plan dort vorher löschen), `scripts\register-daytrader-task.ps1 -Modus paper` vom Kontoinhaber ausführen lassen. Der erste Lauf ohne `--probe` startet die Periode und speichert das Enddatum.

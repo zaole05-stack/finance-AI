@@ -229,7 +229,7 @@ Arbeit, nicht für Geld.
 | 0 | Latenz-Messung: Bleibt nach einer Form-4-Meldung in 30 Minuten eine Bewegung über 1 % Kosten? ([Plan](plans/2026-12-06-latenz-messung.md)) | läuft seit 07.12.2026 als Windows-Aufgabe, Urteil etwa Anfang Januar 2027 |
 | N | Nachrichten und Social Media: Studienbeleg suchen, was die KI sieht, das der Markt in den ersten Minuten noch nicht eingepreist hat (Hürde 1 unten) | **zurückgestellt** (am 07.12.2026 verworfen, am 09.12.2026 auf zurückgestellt gesetzt). Begründung und Nachtrag in der [Studienlage](plans/2026-12-07-stufe-n-studienlage.md). Wiedervorlage: Studiensuche jedes Quartal, nächste im März 2027 |
 | 1 und 2 | Schnellere Quellen, Server in den USA | nur wenn Stufe 0 WEITER ergibt |
-| 3 | Hürden 2 bis 4 unten: Testlauf, Backtest mit Minutenkursen, eigenes Budget | nur wenn Stufe 0 einen Vorteil belegt. Der Testlauf ist vorgezogen (Nachtrag vom 27.12.2026 am Ende dieses Abschnitts) |
+| 3 | Hürden 2 bis 4 unten: Testlauf, Backtest mit Minutenkursen, eigenes Budget | nur wenn Stufe 0 einen Vorteil belegt. Der Testlauf ist vorgezogen (Nachträge vom 27.12. und 29.12.2026 am Ende dieses Abschnitts) |
 
 **Stufe N zurückgestellt:** Keine Studie belegt einen Vorteil aus Nachrichten oder
 Social Media, der nach 1 % Kosten für uns übrig bleibt. Die stärkste Studie
@@ -297,6 +297,12 @@ erste gewertete Lauf beginnt frühestens am 06.01.2027. Die Regeln stehen fest i
 Abweichend von Hürde 2 richtet sich das Urteil dieses Testlaufs nach dem Ertrag
 nach Kosten. Der Vergleich mit dem ETF steht nur als Nebenzahl im Bericht. Der
 Ertrag auf dem Paper-Konto kann ein WEITER nur verhindern, nie herbeiführen.
+
+**Nachtrag vom 29.12.2026 (Entscheidung des Kontoinhabers):** Der erste
+gewertete Lauf beginnt erst nach dem endgültigen Urteil der Stufe 0, frühestens
+am 06.01.2027. Lautet es OFFEN, wartet er auf das Ende der Verlängerung am
+03.02.2027. Vorher gibt es nur Probeläufe. Das ersetzt den Starttermin im
+Nachtrag vom 27.12.2026.
 
 WEITER heißt hier: das Urteil des Testlaufs. Es erlaubt nur, über Stufe 1,
 Stufe 2 und ein echtes Budget zu entscheiden. Die Bedingung der Tabelle für
