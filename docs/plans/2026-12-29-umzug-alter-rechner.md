@@ -19,8 +19,9 @@ früheste Startdatum, ein späterer Start ist erlaubt.
 |---|---|---|
 | bis 05.01. | Alter Rechner vorbereitet (Abschnitt 1 und 2), auf dem jetzigen Rechner ändert sich nichts | du |
 | bis 05.01. | Code des Daytraders liegt auf `main` (Abschnitt 0) | du gibst frei, Claude pusht |
-| Di 05.01., nach 22:15 Uhr | Messung endet, Urteil lesen. Bei OFFEN: Abschnitt 6 | du |
-| Di 05.01. abends | Umschalten (Abschnitt 3) | du |
+| Di 05.01., nach 22:15 Uhr | Messung endet. Noch nichts umschalten: `report` ist bis Mitternacht New Yorker Zeit gesperrt | |
+| Mi 06.01., ab 06:00 Uhr | Urteil erzeugen und lesen. Bei OFFEN: Abschnitt 6, nicht umschalten | du |
+| Mi 06.01., vor 14:00 Uhr | Umschalten (Abschnitt 3) | du |
 | Mi 06.01. bis Fr 08.01. | Drei Probetage mit echten Paper-Orders (Abschnitt 4) | du startest, Claude liest die Protokolle |
 | Wochenende 09./10.01. | Probetage auswerten, Konto leeren, Aufgabe einrichten (Abschnitt 5) | du |
 | Mo 11.01. | Erster gewerteter Tag | läuft von selbst |
@@ -74,13 +75,20 @@ py -m venv .venv
       Das läuft nur bei dir, Claude führt keine Netz-Tests aus.
 - [ ] Noch keine Aufgabe einrichten.
 
-## 3. Umschalten (Di 05.01. nach 22:15 Uhr, oder später an einem Abend oder Wochenende)
+## 3. Umschalten (Mi 06.01. zwischen 06:00 und 14:00 Uhr, oder später)
+
+Erst das Urteil, dann der Umzug. Um 14:00 Uhr startet die Aufgabe der Messung. Reicht die Zeit
+bis dahin nicht, schalte an einem späteren Vormittag, nach 22:15 Uhr oder am Wochenende um. Die
+Probetage und der Start am 11.01. verschieben sich dann mit.
 
 Reihenfolge einhalten. Nie laufen Messung oder Daytrader auf beiden Rechnern zugleich: Zwei
 Läufe gegen dasselbe Alpaca-Konto würden doppelt kaufen.
 
 - [ ] Jetziger Rechner: Das Tagesprotokoll `data\logs\latency-2027-01-05.log` endet mit
-      „Ende, poll“, und das Urteil der Messung ist gelesen und gesichert.
+      „Ende, poll“.
+- [ ] Jetziger Rechner, ab Mi 06.01. um 06:00 Uhr: `.venv\Scripts\python -m finance_ai.latency report`
+      schreibt das Urteil nach `docs\LATENZ-MESSUNG.md`. Lesen und die Datei sichern. Lautet es
+      OFFEN, hier aufhören: Abschnitt 6.
 - [ ] Jetziger Rechner, PowerShell als Administrator:
       `Unregister-ScheduledTask -TaskName 'finance-AI Latenz-Messung'`
 - [ ] `data\latency.sqlite` und `data\prices_daily.sqlite` auf den alten Rechner nach

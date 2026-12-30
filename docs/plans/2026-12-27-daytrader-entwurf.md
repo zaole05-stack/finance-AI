@@ -17,6 +17,11 @@ Abschnitt 8): Der eigene Testlauf (Stufe 3) beginnt, bevor das Urteil der
 Latenz-Messung (Stufe 0) vorliegt. Die Messung läuft unverändert bis 05.01.2027
 weiter und behält ihr eigenes Urteil.
 
+**Geändert am 29.12.2026 (Entscheidung des Kontoinhabers):** Vor dem
+endgültigen Urteil der Latenz-Messung gibt es nur Bau und Probeläufe. Der erste
+gewertete Lauf beginnt erst danach, frühestens am 06.01.2027, bei OFFEN nach dem
+03.02.2027. Das geht den Sätzen oben vor.
+
 ## Ziele, Nicht-Ziele, Fehlschläge
 
 **Ziele**
