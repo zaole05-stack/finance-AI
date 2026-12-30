@@ -304,6 +304,11 @@ am 06.01.2027. Lautet es OFFEN, wartet er auf das Ende der Verlängerung am
 03.02.2027. Vorher gibt es nur Probeläufe. Das ersetzt den Starttermin im
 Nachtrag vom 27.12.2026.
 
+**Nachtrag vom 30.12.2026 (Entscheidung des Kontoinhabers):** Der gewertete Lauf
+startet erst nach einer Freigabe, die das endgültige Urteil der Stufe 0 nennt
+(Befehl `startfreigabe`). WEITER braucht mindestens 50 verkaufte Paper-Trades mit
+einer unteren Grenze über null, auch nach Tagen im Schattenmodus.
+
 WEITER heißt hier: das Urteil des Testlaufs. Es erlaubt nur, über Stufe 1,
 Stufe 2 und ein echtes Budget zu entscheiden. Die Bedingung der Tabelle für
 Stufe 1 und 2 (Stufe 0 ergibt WEITER) bleibt bestehen. Oben steht, dass der

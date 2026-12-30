@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
-from daytrader_welt import T0, balken, sichtung
+from daytrader_welt import T0, balken, sichtung, starten
 
 from finance_ai.broker.alpaca import Kurs
 from finance_ai.broker.api import AbfrageLimit, BrokerError
@@ -16,7 +16,7 @@ from finance_ai.daytrader import buch
 from finance_ai.daytrader.__main__ import main
 from finance_ai.daytrader.bewertung import bewerten
 from finance_ai.daytrader.paper import PaperHandel, papertrades
-from finance_ai.daytrader.urteil import periode, periode_starten
+from finance_ai.daytrader.urteil import periode
 from finance_ai.latency import sightings
 
 KURSE = [balken(1, "10.00", "10.00"), balken(30, "10", "10.30")]
@@ -36,7 +36,7 @@ def abbruch(argv, now=T0) -> int:
 def test_status_zeigt_zahlen_aber_keine_ertraege(tmp_path, capsys):
     db = tmp_path / "d.sqlite"
     with closing(buch.connect(db)) as conn:
-        periode_starten(conn, date(2027, 1, 6))
+        starten(conn, date(2027, 1, 6))
         buch.entscheidung_speichern(conn, sichtung(), T0, None)
         bewerten(conn, date(2027, 1, 6), lambda *_: KURSE)
     main(["status", "--db", str(db)], clock=lambda: T0)
@@ -68,7 +68,7 @@ def test_status_nennt_modus_tage_gruende_stoerungen_und_sperren(tmp_path, capsys
 def test_urteil_vor_dem_enddatum_bricht_ab(tmp_path, capsys):
     db = tmp_path / "d.sqlite"
     with closing(buch.connect(db)) as conn:
-        periode_starten(conn, date(2027, 1, 6))
+        starten(conn, date(2027, 1, 6))
     assert abbruch(["urteil", "--db", str(db)]) == 2
     assert "Gesperrt bis einschließlich 2027-02-03" in capsys.readouterr().err
 
@@ -86,7 +86,7 @@ def test_urteil_meldet_das_ende_des_kalenders_ohne_traceback(tmp_path, capsys, m
 def test_urteil_nach_dem_enddatum_gibt_den_bericht_aus(tmp_path, capsys):
     db = tmp_path / "d.sqlite"
     with closing(buch.connect(db)) as conn:
-        periode_starten(conn, date(2027, 1, 6))
+        starten(conn, date(2027, 1, 6))
     main(["urteil", "--db", str(db)], clock=lambda: datetime(2027, 2, 4, 15, 0, tzinfo=UTC))
     assert "OFFEN, verlängert bis" in capsys.readouterr().out
 
@@ -98,7 +98,55 @@ def test_gewerteter_lauf_startet_nicht_vor_dem_6_januar(tmp_path, capsys):
     assert not (tmp_path / "d.sqlite").exists()
 
 
+def startfreigabe(tmp_path, *weitere):
+    return ["startfreigabe", "--db", str(tmp_path / "d.sqlite"), *weitere]
+
+
+def freigeben(tmp_path):
+    main(startfreigabe(tmp_path, "--urteil", "WEITER", "--bestaetigen"), clock=lambda: T0)
+
+
+def test_gewerteter_lauf_ohne_startfreigabe_bricht_ab(tmp_path, capsys):
+    assert abbruch(lauf_argumente(tmp_path), T0 + timedelta(minutes=1)) == 2
+    assert "startfreigabe" in capsys.readouterr().err
+    with closing(buch.connect(tmp_path / "d.sqlite")) as conn:
+        assert periode(conn) is None and buch.tage(conn) == []
+
+
+def test_startfreigabe_ohne_bestaetigung_aendert_nichts(tmp_path, capsys):
+    assert abbruch(startfreigabe(tmp_path, "--urteil", "WEITER")) == 2
+    text = capsys.readouterr().err
+    assert "WEITER" in text and "--bestaetigen" in text
+    assert not (tmp_path / "d.sqlite").exists()
+
+
+def test_startfreigabe_warnt_nach_verworfen(tmp_path, capsys):
+    assert abbruch(startfreigabe(tmp_path, "--urteil", "VERWORFEN")) == 2
+    assert "ruht der Modus" in capsys.readouterr().err
+
+
+def test_startfreigabe_vor_dem_endgueltigen_urteil_bricht_ab(tmp_path, capsys):
+    argv = startfreigabe(tmp_path, "--urteil", "OFFEN", "--bestaetigen")
+    assert abbruch(argv) == 2
+    assert "noch nicht endgültig" in capsys.readouterr().err
+
+
+def test_startfreigabe_verlangt_ein_urteil(tmp_path):
+    assert abbruch(startfreigabe(tmp_path, "--bestaetigen")) == 2
+
+
+def test_status_nennt_die_startfreigabe(tmp_path, capsys):
+    db = tmp_path / "d.sqlite"
+    buch.connect(db).close()
+    main(["status", "--db", str(db)], clock=lambda: T0)
+    assert "Startfreigabe: fehlt" in capsys.readouterr().out
+    freigeben(tmp_path)
+    main(["status", "--db", str(db)], clock=lambda: T0)
+    assert "Startfreigabe: Messung ergab WEITER" in capsys.readouterr().out
+
+
 def test_erster_lauf_startet_die_periode_und_der_zweite_laesst_sie(tmp_path):
+    freigeben(tmp_path)
     main(lauf_argumente(tmp_path), clock=lambda: T0 + timedelta(minutes=1))
     main(lauf_argumente(tmp_path), clock=lambda: T0 + timedelta(days=1, minutes=1))
     with closing(buch.connect(tmp_path / "d.sqlite")) as conn:
@@ -107,6 +155,7 @@ def test_erster_lauf_startet_die_periode_und_der_zweite_laesst_sie(tmp_path):
 
 def test_erster_lauf_an_einem_tag_ohne_handel_startet_nichts(tmp_path, capsys):
     samstag = datetime(2027, 1, 9, 15, 1, tzinfo=UTC)
+    freigeben(tmp_path)
     assert abbruch(lauf_argumente(tmp_path), samstag) == 2
     assert "kein Handelstag" in capsys.readouterr().err
     with closing(buch.connect(tmp_path / "d.sqlite")) as conn:
@@ -153,6 +202,7 @@ def test_paper_lauf_kauft_ueber_den_broker(tmp_path, monkeypatch):
 
 def test_schattenlauf_baut_keinen_broker(tmp_path, monkeypatch):
     monkeypatch.setattr(befehle, "_broker", lambda: pytest.fail("Broker gebaut"))
+    freigeben(tmp_path)
     main(lauf_argumente(tmp_path), clock=lambda: T0 + timedelta(minutes=1))
 
 

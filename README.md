@@ -134,7 +134,7 @@ Probelauf während der US-Handelszeit (`--bis` ist die Uhrzeit in New York), dan
 
 ### Start (Kontoinhaber), erst nach dem endgültigen Urteil der Latenz-Messung
 
-Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Bis dahin bleibt der Hauptordner, wie er ist, und der Daytrader startet nicht (Entscheidung vom 29.12.2026). Der Code sperrt nur Starts vor dem 06.01.2027, das Urteil prüft er nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
+Voraussetzung: Der Daytrader ist in `main` übernommen, und die Schlüssel stehen auch in der `.env` des Hauptordners. Lautet das Urteil der Latenz-Messung OFFEN, läuft sie bis 03.02.2027 im Hauptordner weiter. Bis dahin bleibt der Hauptordner, wie er ist, und der Daytrader startet nicht (Entscheidung vom 29.12.2026). Der Code verlangt dafür eine Freigabe, in der du das endgültige Urteil nennst (`startfreigabe`, unten). OFFEN nimmt er erst ab dem 04.02.2027 an. Ob das genannte Urteil stimmt, prüft er nicht. Liegen dort nicht eingecheckte Kopien von Entwurf, Plan oder `docs/daytrader.html`, räume sie vorher weg. Dann stellst du den Hauptordner auf `main` und richtest die Windows-Aufgabe von dort ein. Ohne `-Modus paper` läuft nur das Schattenbuch (Entscheidungen ohne Order). Der erste Lauf ohne `--probe` startet den Testzeitraum und legt das Enddatum fest. Die Aufgabe „finance-AI Latenz-Messung“ muss weiterlaufen, sie liefert die Meldungen.
 
 ```powershell
 Set-Location ..\finance-AI
@@ -148,11 +148,17 @@ git switch main
 git pull
 ```
 
+Freigabe mit dem Urteil aus dem Bericht der Latenz-Messung, hier `WEITER`. Ohne `--bestaetigen` zeigt der Befehl nur, was er täte. Ohne Freigabe endet jeder gewertete Lauf sofort (Exitcode 2).
+
+```powershell
+.venv\Scripts\python -m finance_ai.daytrader startfreigabe --urteil WEITER --bestaetigen
+```
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\register-daytrader-task.ps1 -Modus paper
 ```
 
-Starte `scripts\daytrader-day.ps1` im Testzeitraum nie von Hand. Ein zweiter Prozess kann den Tag zuerst eintragen, und ohne `-Modus paper` gilt der Tag dann als Schattentag. Schon ein solcher Tag schaltet die Paper-Bedingung des Urteils für den ganzen Testzeitraum ab.
+Starte `scripts\daytrader-day.ps1` im Testzeitraum nie von Hand. Ein zweiter Prozess kann den Tag zuerst eintragen, und ohne `-Modus paper` gilt der Tag dann als Schattentag. An einem Schattentag entstehen keine Paper-Trades, WEITER braucht aber mindestens 50 verkaufte. Die Bedingung gilt auch nach Schattentagen.
 
 Stand ansehen, und nach dem Ende des Testzeitraums das Urteil:
 

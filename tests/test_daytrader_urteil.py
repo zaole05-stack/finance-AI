@@ -1,10 +1,11 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from daytrader_welt import T0, sichtung
+from daytrader_welt import T0, sichtung, starten
 from finance_ai.boersenzeiten import ist_handelstag
 from finance_ai.daytrader import buch
+from finance_ai.daytrader import urteil as modul
 from finance_ai.daytrader.urteil import (
     Gesperrt,
     Periode,
@@ -15,6 +16,7 @@ from finance_ai.daytrader.urteil import (
     periode_starten,
     urteilen,
 )
+from finance_ai.latency.analysis import Verdict
 
 START = date(2027, 1, 6)
 ENDE = date(2027, 2, 3)
@@ -57,25 +59,28 @@ def laeufe_anlegen(conn, modus, tage_liste=HANDELSTAGE):
 
 
 def paper_anlegen(
-    conn, erloes, tage_liste=HANDELSTAGE, *, name="p", gekauft=True, verkauft=True, ohne_order=None
+    conn, erloes, tage_liste=HANDELSTAGE, *, je_tag=3, name=None, gekauft=True, verkauft=True,
+    ohne_order=None,
 ):
-    """Papertrades über 500 USD in `dt_paper`, Spalten wie im Plan."""
+    """Papertrades über 25 Stück zu 20 USD. Ohne `name` gehören sie zu `trades_anlegen`."""
     with conn:
         for tag in tage_liste:
             zeit = (T0 + (tag - START)).isoformat()
-            conn.execute(
-                "INSERT INTO dt_paper (accession, ticker, tag, kosten, gekauft_at, erloes,"
-                " verkauft_at, ohne_order) VALUES (?, 'ABC', ?, ?, ?, ?, ?, ?)",
-                (
-                    f"{name}-{tag}",
-                    tag.isoformat(),
-                    "500" if gekauft else "0",
-                    zeit if gekauft else None,
-                    erloes,
-                    zeit if verkauft else None,
-                    ohne_order,
-                ),
-            )
+            for i in range(je_tag):
+                conn.execute(
+                    "INSERT INTO dt_paper (accession, ticker, tag, stueck, kosten, gekauft_at,"
+                    " erloes, verkauft_at, ohne_order) VALUES (?, 'ABC', ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        f"{tag}-{i}" if name is None else f"{name}-{tag}-{i}",
+                        tag.isoformat(),
+                        "25" if gekauft else "0",
+                        "500" if gekauft else "0",
+                        zeit if gekauft else None,
+                        erloes,
+                        zeit if verkauft else None,
+                        ohne_order,
+                    ),
+                )
 
 
 def test_enddatum_ueberspringt_wochenenden_und_feiertag():
@@ -88,6 +93,7 @@ def test_kalenderende_bricht_ab():
 
 
 def test_kein_start_vor_dem_6_januar_und_nur_eine_periode(conn):
+    modul.start_freigeben(conn, Verdict.WEITER, T0)
     with pytest.raises(ValueError):
         periode_starten(conn, date(2027, 1, 5))
     assert periode_starten(conn, date(2027, 1, 6)).ende == date(2027, 2, 3)
@@ -95,9 +101,43 @@ def test_kein_start_vor_dem_6_januar_und_nur_eine_periode(conn):
         periode_starten(conn, date(2027, 1, 7))
 
 
+def test_ohne_freigabe_startet_keine_periode(conn):
+    with pytest.raises(ValueError, match="startfreigabe"):
+        periode_starten(conn, START)
+    assert periode(conn) is None
+
+
+@pytest.mark.parametrize("messurteil, now, erlaubt", [
+    (Verdict.WEITER, datetime(2027, 1, 5, 23, 0, tzinfo=UTC), False),  # Messung läuft noch
+    (Verdict.WEITER, T0, True),
+    (Verdict.VERWORFEN, T0, True),
+    (Verdict.OFFEN, T0, False),  # die Messung wird verlängert
+    (Verdict.OFFEN, datetime(2027, 2, 3, 23, 0, tzinfo=UTC), False),
+    (Verdict.OFFEN, datetime(2027, 2, 4, 15, 0, tzinfo=UTC), True),
+])
+def test_freigabe_nur_nach_dem_endgueltigen_messurteil(conn, messurteil, now, erlaubt):
+    if erlaubt:
+        modul.start_freigeben(conn, messurteil, now)
+        assert modul.startfreigabe(conn) is messurteil
+    else:
+        with pytest.raises(ValueError, match="noch nicht endgültig"):
+            modul.start_freigeben(conn, messurteil, now)
+        assert modul.startfreigabe(conn) is None
+
+
+def test_freigabe_ist_bis_zum_start_korrigierbar_danach_fest(conn):
+    modul.start_freigeben(conn, Verdict.VERWORFEN, T0)
+    modul.start_freigeben(conn, Verdict.WEITER, T0)
+    periode_starten(conn, START)
+    with pytest.raises(ValueError, match="läuft schon"):
+        modul.start_freigeben(conn, Verdict.VERWORFEN, T0)
+    assert modul.startfreigabe(conn) is Verdict.WEITER
+
+
 def test_gemerkter_samstag_zaehlt_nicht_und_startet_nichts(conn):
     samstag = date(2027, 1, 9)
     buch.tag_merken(conn, samstag, "schatten")
+    modul.start_freigeben(conn, Verdict.WEITER, T0)
     with pytest.raises(ValueError):
         periode_starten(conn, samstag)
     assert periode(conn) is None
@@ -107,18 +147,18 @@ def test_gemerkter_samstag_zaehlt_nicht_und_startet_nichts(conn):
     paper_anlegen(conn, "510")
     text = bericht(conn, DANACH)
     assert "Gelaufen an 20 von 20 Handelstagen" in text
-    assert "Paper-Ertrag (zählt für das Urteil)" in text
 
 
 @pytest.mark.parametrize("schatten, paper, erwartet", [
-    (tage(20, 5, 0.02), None, Urteil.WEITER),
-    (tage(20, 5, -0.02), None, Urteil.VERWORFEN),
-    (tage(11, 9, 0.02), None, Urteil.OFFEN),           # 99 Trades
+    (tage(20, 5, -0.02), {}, Urteil.VERWORFEN),        # braucht kein Paper
+    (tage(11, 9, 0.02), tage(20, 5, 0.01), Urteil.OFFEN),  # 99 Trades
+    (tage(20, 5, 0.02), tage(7, 7, 0.01), Urteil.OFFEN),   # 49 Paper-Trades
+    (tage(20, 5, 0.02), tage(10, 5, 0.01), Urteil.WEITER),  # 50 Paper-Trades
     (tage(20, 5, 0.02), tage(20, 5, -0.01), Urteil.OFFEN),
     (tage(20, 5, 0.02), tage(20, 5, 0.01), Urteil.WEITER),
     (tage(20, 5, -0.02), tage(20, 5, 0.01), Urteil.VERWORFEN),
-    ({}, None, Urteil.OFFEN),
-    (tage(20, 5, 0.02), {}, Urteil.OFFEN),             # Paper-Modus ohne Verkauf
+    ({}, {}, Urteil.OFFEN),
+    (tage(20, 5, 0.02), {}, Urteil.OFFEN),             # nur Schattenbuch
 ])
 def test_urteil(schatten, paper, erwartet):
     assert urteilen(schatten, paper) is erwartet
@@ -126,11 +166,11 @@ def test_urteil(schatten, paper, erwartet):
 
 def test_gemischte_tage_bleiben_offen():
     gemischt = tage(10, 5, 0.05) | {d + timedelta(days=30): [-0.05] * 5 for d in tage(10, 5, 0)}
-    assert urteilen(gemischt) is Urteil.OFFEN
+    assert urteilen(gemischt, tage(20, 5, 0.01)) is Urteil.OFFEN
 
 
 def test_bericht_ist_bis_zum_enddatum_gesperrt(conn):
-    periode_starten(conn, date(2027, 1, 6))
+    starten(conn, date(2027, 1, 6))
     with pytest.raises(Gesperrt):
         bericht(conn, date(2027, 2, 3))
 
@@ -141,14 +181,14 @@ def test_ohne_periode_gibt_es_keinen_bericht(conn):
 
 
 def test_offener_trade_sperrt_den_bericht(conn):
-    periode_starten(conn, date(2027, 1, 6))
+    starten(conn, date(2027, 1, 6))
     buch.entscheidung_speichern(conn, sichtung(), T0, None)
     with pytest.raises(Gesperrt):
         bericht(conn, date(2027, 2, 4))
 
 
 def test_erstes_offen_verlaengert_einmal_und_zeigt_keine_ertraege(conn):
-    periode_starten(conn, date(2027, 1, 6))
+    starten(conn, date(2027, 1, 6))
     text = bericht(conn, date(2027, 2, 4))
     assert "OFFEN" in text and "%" not in text
     assert periode(conn) == Periode(date(2027, 1, 6), handelstag_nach(date(2027, 2, 4), 20), True)
@@ -157,7 +197,7 @@ def test_erstes_offen_verlaengert_einmal_und_zeigt_keine_ertraege(conn):
 
 
 def test_nach_der_verlaengerung_ist_offen_endgueltig(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     bericht(conn, DANACH)
     verlaengert = periode(conn)
     text = bericht(conn, verlaengert.ende + timedelta(days=1))
@@ -167,8 +207,9 @@ def test_nach_der_verlaengerung_ist_offen_endgueltig(conn):
 
 
 def test_bericht_nennt_urteil_und_etf_vergleich(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
+    paper_anlegen(conn, "510")
     with conn:  # ein Trade ohne ETF-Wert zählt nur im Schatten-Mittel
         conn.execute(
             "UPDATE dt_schatten SET etf_ertrag = NULL WHERE accession = ?", (f"{START}-0",)
@@ -179,42 +220,58 @@ def test_bericht_nennt_urteil_und_etf_vergleich(conn):
 
 
 def test_etf_vergleich_ohne_jeden_etf_wert(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn, etf=None)
+    paper_anlegen(conn, "510")
     text = bericht(conn, DANACH)
     assert "kein Trade hat einen ETF-Wert" in text
     assert text.startswith("Urteil: WEITER")
 
 
 def test_etf_aendert_das_urteil_nicht(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn, etf="0.5")
+    paper_anlegen(conn, "510")
     assert bericht(conn, DANACH).startswith("Urteil: WEITER")
 
 
 def test_paper_verlust_verhindert_weiter_wenn_alles_im_paper_modus_lief(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
     laeufe_anlegen(conn, "paper")
     paper_anlegen(conn, "490")
     assert "OFFEN, verlängert bis" in bericht(conn, DANACH)
 
 
-def test_paper_ertrag_ist_nebenzahl_nach_einem_schattentag(conn):
-    periode_starten(conn, START)
+def test_schattentag_hebt_die_paper_bedingung_nicht_auf(conn):
+    starten(conn, START)
     trades_anlegen(conn)
     buch.tag_merken(conn, START, "schatten")
     laeufe_anlegen(conn, "paper")
     paper_anlegen(conn, "490")
+    assert "OFFEN, verlängert bis" in bericht(conn, DANACH)
+
+
+def test_reines_schattenbuch_ergibt_kein_weiter(conn):
+    starten(conn, START)
+    trades_anlegen(conn)
+    laeufe_anlegen(conn, "schatten")
+    assert "OFFEN, verlängert bis" in bericht(conn, DANACH)
+
+
+def test_bericht_nennt_die_mindestzahl_der_paper_trades(conn):
+    starten(conn, START)
+    trades_anlegen(conn)
+    paper_anlegen(conn, "510")
     text = bericht(conn, DANACH)
-    assert text.startswith("Urteil: WEITER")
-    assert "Paper-Ertrag (Nebenzahl): -2.00 %" in text
+    assert "Paper-Ertrag (WEITER braucht mindestens 50 Trades): +2.00 %" in text
 
 
 def test_gestoerte_tage_zaehlen_mit_und_stehen_daneben_ohne(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
-    laeufe_anlegen(conn, "schatten")
+    laeufe_anlegen(conn, "paper")
+    paper_anlegen(conn, "510")
     buch.stoerung(conn, START, "Signalquelle nicht lesbar")
     text = bericht(conn, DANACH)
     assert text.startswith("Urteil: WEITER")  # 100 Trades mit dem gestörten Tag
@@ -222,9 +279,10 @@ def test_gestoerte_tage_zaehlen_mit_und_stehen_daneben_ohne(conn):
 
 
 def test_trades_nach_dem_ende_und_ohne_kurs_zaehlen_nicht(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
     trades_anlegen(conn, ertrag="-0.9", tage_liste=[DANACH])
+    paper_anlegen(conn, "510")
     buch.entscheidung_speichern(conn, sichtung(accession="leer"), T0, None)
     with conn:
         conn.execute("UPDATE dt_schatten SET stand = 'ohne_kurs' WHERE accession = 'leer'")
@@ -233,48 +291,36 @@ def test_trades_nach_dem_ende_und_ohne_kurs_zaehlen_nicht(conn):
     assert "+2.00 %" in text
 
 
-def test_offene_paperposition_sperrt_wenn_paper_zaehlt(conn):
-    periode_starten(conn, START)
+@pytest.mark.parametrize("erster_tag", ["paper", "schatten"])
+def test_offene_paperposition_sperrt_auch_nach_einem_schattentag(conn, erster_tag):
+    starten(conn, START)
     trades_anlegen(conn)
+    buch.tag_merken(conn, START, erster_tag)
     laeufe_anlegen(conn, "paper")
     paper_anlegen(conn, "510")
-    paper_anlegen(conn, None, [START], name="offen", verkauft=False)
+    # Teilerlös ohne verkauft_at: offen, kein Ertrag
+    paper_anlegen(conn, "10", [START], je_tag=1, name="offen", verkauft=False)
     with pytest.raises(Gesperrt, match="1 Paper-Positionen"):
         bericht(conn, DANACH)
     assert periode(conn) == Periode(START, ENDE, False)
 
 
-def test_offene_paperposition_steht_im_gemischten_modus_im_text(conn):
-    periode_starten(conn, START)
-    trades_anlegen(conn)
-    buch.tag_merken(conn, START, "schatten")
-    laeufe_anlegen(conn, "paper")
-    paper_anlegen(conn, "510")
-    # Teilerlös ohne verkauft_at: offen, kein Ertrag
-    paper_anlegen(conn, "10", [START], name="offen", verkauft=False)
-    text = bericht(conn, DANACH)
-    assert text.startswith("Urteil: WEITER")
-    assert "(20 Trades), 1 Paper-Positionen noch offen" in text
-    assert "Paper-Ertrag (Nebenzahl): +2.00 %" in text
-
-
 def test_nie_ausgefuehrter_kauf_sperrt_nicht_und_zaehlt_nicht(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
     laeufe_anlegen(conn, "paper")
     paper_anlegen(conn, "510")
     paper_anlegen(
-        conn, None, [START], name="leer",
+        conn, None, [START], je_tag=1, name="leer",
         gekauft=False, verkauft=False, ohne_order="nicht ausgeführt",
     )
     text = bericht(conn, DANACH)
     assert text.startswith("Urteil: WEITER")
-    assert "(20 Trades)" in text
-    assert "noch offen" not in text
+    assert "(60 Trades)" in text
 
 
 def test_tag_ohne_lauf_hebt_das_paper_veto_nicht_auf(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
     laeufe_anlegen(conn, "paper", HANDELSTAGE[1:])
     paper_anlegen(conn, "490")
@@ -285,28 +331,73 @@ def ausbuchen(conn, name):
     with conn:
         conn.execute(
             "UPDATE dt_paper SET ausgebucht_at = gekauft_at WHERE accession = ?",
-            (f"{name}-{START}",),
+            (f"{name}-{START}-0",),
         )
 
 
 @pytest.mark.parametrize("modus", ["schatten", "paper"])
 def test_ausgebuchter_papertrade_sperrt_nicht_und_steht_im_bericht(conn, modus):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
     laeufe_anlegen(conn, modus)
     paper_anlegen(conn, "510")
-    paper_anlegen(conn, None, [START], name="weg", verkauft=False)
+    paper_anlegen(conn, None, [START], je_tag=1, name="weg", verkauft=False)
     ausbuchen(conn, "weg")
     text = bericht(conn, DANACH)
     assert text.startswith("Urteil: WEITER")
-    assert "(20 Trades), 1 Paper-Trades ausgebucht" in text  # ohne erfundenen Ertrag
-    assert "noch offen" not in text
+    assert "(60 Trades), 1 Paper-Trades ausgebucht" in text  # ohne erfundenen Ertrag
 
 
 def test_nur_ausgebuchte_papertrades_erlauben_kein_weiter(conn):
-    periode_starten(conn, START)
+    starten(conn, START)
     trades_anlegen(conn)
     laeufe_anlegen(conn, "paper")
-    paper_anlegen(conn, None, [START], name="weg", verkauft=False)
+    paper_anlegen(conn, None, [START], je_tag=1, name="weg", verkauft=False)
     ausbuchen(conn, "weg")
     assert "OFFEN, verlängert bis" in bericht(conn, DANACH)
+
+
+def kurse_setzen(conn, einstieg, ausstieg):
+    with conn:
+        conn.execute("UPDATE dt_schatten SET einstieg = ?, ausstieg = ?", (einstieg, ausstieg))
+
+
+def test_vergleich_je_trade_rechnet_gegen_den_schatten_ohne_pauschale(conn):
+    """Schatten +2 % nach Kosten, also +3 % davor. Paper: 500 zu 510, also +2 %."""
+    starten(conn, START)
+    trades_anlegen(conn)
+    paper_anlegen(conn, "510")
+    text = bericht(conn, DANACH)
+    assert (
+        "Paper minus Schatten am selben Trade (Nebenzahl): -1.00 % je Trade,"
+        " 90-%-Intervall -1.00 % bis -1.00 % (60 Trades). Das Schattenbuch rechnet mit -1.00 %"
+    ) in text
+
+
+def test_vergleich_nennt_abweichung_bei_einstieg_und_ausstieg(conn):
+    """Paper kauft zu 20.00 und verkauft zu 20.40."""
+    starten(conn, START)
+    trades_anlegen(conn)
+    kurse_setzen(conn, "16", "24")
+    paper_anlegen(conn, "510")
+    assert "Paper-Kurs gegen Schatten-Kurs: Kauf +25.00 %, Verkauf -15.00 %" in bericht(conn, DANACH)
+
+
+def test_vergleich_nennt_trades_ohne_paper_mit_ihrem_schatten_ertrag(conn):
+    """Fallen gerade die guten Trades im Paper aus, zeigt es diese Zeile."""
+    starten(conn, START)
+    trades_anlegen(conn)
+    with conn:
+        conn.execute("UPDATE dt_schatten SET ertrag = '0.05' WHERE accession LIKE '%-4'")
+    paper_anlegen(conn, "510", je_tag=4)
+    text = bericht(conn, DANACH)
+    assert "Schatten-Ertrag mit Paper-Verkauf +2.00 % (80 Trades), ohne +5.00 % (20 Trades)" in text
+
+
+def test_vergleich_ohne_gemeinsame_trades(conn):
+    starten(conn, START)
+    trades_anlegen(conn, ertrag="-0.02")
+    paper_anlegen(conn, "510", name="fremd")
+    text = bericht(conn, DANACH)
+    assert text.startswith("Urteil: VERWORFEN")
+    assert "Paper minus Schatten am selben Trade (Nebenzahl): kein gemeinsamer Trade" in text
