@@ -130,7 +130,8 @@ liest nur Kontowert und Bestand.
 
 `python -m finance_ai.daytrader lauf --modus paper` schickt die Orders des Daytraders über
 das Journal (Konto `daytrader-paper`) an Alpaca. Ohne `--modus paper` läuft nur das
-Schattenbuch, auch im Tagesskript `scripts/daytrader-day.ps1`. Im Schattenmodus verkauft das
+Schattenbuch, auch im Tagesskript `scripts/daytrader-day.ps1`. Ein gewerteter Lauf (ohne
+`--probe`) braucht vorher die `startfreigabe`. Im Schattenmodus verkauft das
 Programm nichts: Wer mit offenen Positionen zurückwechselt, verkauft sie vorher mit
 `notverkauf`.
 

@@ -1,5 +1,6 @@
 """Kommandozeile des Daytraders.
 
+    python -m finance_ai.daytrader startfreigabe --urteil WEITER|VERWORFEN|OFFEN [--bestaetigen] [--db PFAD]
     python -m finance_ai.daytrader lauf     [--modus schatten|paper] [--bis 16:05] [--probe] [--db ...] [--latenz-db ...]
     python -m finance_ai.daytrader bewerten [--tag JJJJ-MM-TT] [--db data/daytrader.sqlite]
     python -m finance_ai.daytrader status   [--db data/daytrader.sqlite]
@@ -8,10 +9,12 @@
     python -m finance_ai.daytrader ausbuchen  --ticker ABC [--bestaetigen] [--db PFAD]
     python -m finance_ai.daytrader freigeben  [--bestaetigen] [--db PFAD]
 
+`startfreigabe` hält das endgültige Urteil der Latenz-Messung fest. Ohne sie startet kein
+gewerteter Lauf.
 `bewerten` ohne `--tag` holt alle Tage mit offenen Schattentrades bis heute nach.
 `status` zeigt nur Zahlen. Erträge gibt es erst mit `urteil` nach dem Ende der Periode.
-`notverkauf`, `ausbuchen` und `freigeben` nennen ohne `--bestaetigen` nur, was sie täten
-(docs/BROKER.md).
+`startfreigabe`, `notverkauf`, `ausbuchen` und `freigeben` nennen ohne `--bestaetigen` nur,
+was sie täten (docs/BROKER.md).
 """
 
 from __future__ import annotations
@@ -48,11 +51,17 @@ from finance_ai.daytrader.paper import (
 from finance_ai.daytrader.regeln import tag
 from finance_ai.daytrader.urteil import (
     FRUEHESTER_START,
+    MIN_PAPER,
     Gesperrt,
     bericht,
+    freigabe_pruefen,
+    paper_stand,
     periode,
     periode_starten,
+    start_freigeben,
+    startfreigabe,
 )
+from finance_ai.latency.analysis import Verdict
 from finance_ai.latency.minute_prices import fetch_yahoo_minutes
 
 DEFAULT_DB = Path("data/daytrader.sqlite")
@@ -89,6 +98,29 @@ def _broker() -> AlpacaBroker:
         _abbruch(str(err))
 
 
+def _startfreigabe(args: argparse.Namespace, clock: Uhr) -> None:
+    messurteil = Verdict(args.urteil)
+    now = clock()
+    warnung = (
+        " Achtung: Nach VERWORFEN ruht der Modus laut docs/WEG-ZUM-ECHTEN-GELD.md. Ob der"
+        " Testlauf trotzdem startet, entscheidet der Kontoinhaber."
+        if messurteil is Verdict.VERWORFEN else ""
+    )
+    try:
+        if args.bestaetigen:
+            with _buch(args.db) as conn:
+                start_freigeben(conn, messurteil, now)
+            print(f"Freigegeben: Messung ergab {messurteil.value}.{warnung}")
+            return
+        freigabe_pruefen(messurteil, tag(now))
+    except ValueError as err:
+        _abbruch(f"Nicht freigegeben: {err}")
+    _abbruch(
+        f"Würde den gewerteten Start freigeben, mit {messurteil.value} als endgültigem Urteil"
+        f" der Latenz-Messung.{warnung} Ausführen mit --bestaetigen"
+    )
+
+
 def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
     heute = tag(clock())
     if args.probe:
@@ -109,8 +141,15 @@ def _lauf(args: argparse.Namespace, clock: Uhr) -> None:
         if not args.probe and periode(conn) is None:
             try:
                 periode_starten(conn, heute)
-            except ValueError as err:  # Tag ohne Handel oder Kalender zu kurz
+            except ValueError as err:  # keine Freigabe, Tag ohne Handel, Kalender zu kurz
                 _abbruch(f"Periode nicht gestartet: {err}")
+            if broker is None:
+                print(
+                    "Achtung: Die Periode startet im Schattenmodus, dabei entstehen keine"
+                    f" Paper-Trades. WEITER braucht mindestens {MIN_PAPER} verkaufte, also"
+                    " Läufe mit --modus paper (Aufgabe: -Modus paper).",
+                    file=sys.stderr,
+                )
         try:
             lauf(
                 conn,
@@ -144,6 +183,8 @@ def _bewerten(args: argparse.Namespace, clock: Uhr) -> None:
 def _status(args: argparse.Namespace, clock: Uhr) -> None:
     with _buch(_vorhanden(args.db)) as conn:
         p = periode(conn)
+        verkauft = None if p is None else paper_stand(conn, p)
+        freigabe = startfreigabe(conn)
         tage = buch.tage(conn)
         gruende = buch.entscheidungen_je_grund(conn)
         staende = Counter(t.stand for t in buch.schattentrades(conn))
@@ -152,11 +193,13 @@ def _status(args: argparse.Namespace, clock: Uhr) -> None:
         orders = Counter(e.side for e in OrderJournal(conn, None, KONTO).entries())
 
     print(f"Modus: {tage[-1].modus if tage else 'noch nicht gelaufen'}")
+    print(f"Startfreigabe: {f'Messung ergab {freigabe.value}' if freigabe else 'fehlt'}")
     if p is None:
         print("Periode: noch nicht gestartet")
     else:
         verlaengert = " (verlängert)" if p.verlaengert else ""
         print(f"Periode: {p.start} bis {p.ende}{verlaengert}")
+        print(verkauft)
     print(f"Gelaufene Tage: {sum(ist_handelstag(t.tag) for t in tage)}")
     print("Entscheidungen:")
     for grund, anzahl in gruende.items():
@@ -267,6 +310,12 @@ def _freigeben(args: argparse.Namespace, clock: Uhr) -> None:
 def main(argv: list[str] | None = None, *, clock: Uhr = lambda: datetime.now(UTC)) -> None:
     parser = argparse.ArgumentParser(prog="python -m finance_ai.daytrader")
     sub = parser.add_subparsers(dest="command", required=True)
+    p_start = sub.add_parser(
+        "startfreigabe", help="Gewerteten Start nach dem Urteil der Latenz-Messung freigeben"
+    )
+    p_start.add_argument("--urteil", required=True, choices=[v.value for v in Verdict],
+                         help="endgültiges Urteil der Latenz-Messung")
+    p_start.set_defaults(handler=_startfreigabe)
     p_lauf = sub.add_parser("lauf", help="Neue Sichtungen entscheiden (Strg+C beendet)")
     p_lauf.add_argument("--modus", choices=("schatten", "paper"), default="schatten")
     p_lauf.add_argument("--bis", type=uhrzeit.fromisoformat, default=None,
@@ -298,7 +347,7 @@ def main(argv: list[str] | None = None, *, clock: Uhr = lambda: datetime.now(UTC
     p_ausbuchen.set_defaults(handler=_ausbuchen)
     p_freigeben = sub.add_parser("freigeben", help="Halt und Abschaltung aufheben")
     p_freigeben.set_defaults(handler=_freigeben)
-    for p in (p_notverkauf, p_ausbuchen, p_freigeben):
+    for p in (p_start, p_notverkauf, p_ausbuchen, p_freigeben):
         p.add_argument("--bestaetigen", action="store_true", help="ohne: nur anzeigen")
         p.add_argument("--db", type=Path, default=DEFAULT_DB)
     args = parser.parse_args(argv)

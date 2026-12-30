@@ -58,6 +58,11 @@ CREATE TABLE IF NOT EXISTS dt_periode (
     ende           TEXT NOT NULL,
     verlaengert    INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dt_startfreigabe (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    messurteil     TEXT NOT NULL CHECK (messurteil IN ('WEITER', 'VERWORFEN', 'OFFEN')),
+    freigegeben_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS dt_paper (
     accession      TEXT PRIMARY KEY,
     ticker         TEXT NOT NULL,

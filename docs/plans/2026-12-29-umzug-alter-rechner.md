@@ -166,6 +166,8 @@ Probewoche und Start am 18.01. fällt aus (Feiertag), also Di 19.01.
 - [ ] Verbindungstest aus Abschnitt 2 wiederholen, mit den Schlüsseln, die jetzt in der `.env` stehen.
 - [ ] Auf diesem Konto: 5.000 USD, kein Bestand, keine offene Order.
 - [ ] `data\daytrader.sqlite` gibt es noch nicht.
+- [ ] `.venv\Scripts\python -m finance_ai.daytrader startfreigabe --urteil … --bestaetigen` mit dem
+      endgültigen Urteil der Messung. Ohne Freigabe endet jeder gewertete Lauf sofort.
 - [ ] PowerShell (ohne Administrator): `scripts\register-daytrader-task.ps1 -Modus paper`
 - [ ] Ab jetzt `scripts\daytrader-day.ps1` nie von Hand starten: Jeder Start ohne `--probe` ist
       ein gewerteter Lauf.

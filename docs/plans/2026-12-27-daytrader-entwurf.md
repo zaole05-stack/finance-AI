@@ -237,6 +237,7 @@ Daytrader dazukommt. Der langfristige Modus ruft es nicht auf.
 
 | Befehl | Wofür |
 |---|---|
+| `startfreigabe --urteil … --bestaetigen` | endgültiges Urteil der Latenz-Messung festhalten. Ohne Freigabe startet kein gewerteter Lauf |
 | `lauf [--modus schatten\|paper]` | ein Handelstag, läuft bis nach Börsenschluss |
 | `bewerten [--tag …]` | Schatten-Bewertung nach Schluss, nachdem `latency prices` gelaufen ist |
 | `status` | Zustand, offene Bestände, Käufe heute, Störungen. Ohne Erträge |
@@ -251,18 +252,24 @@ den Tag, nach dem Muster von `latency-day.ps1`.
 
 Steht fest, bevor der erste Trade gewertet wird.
 
+**Geändert am 30.12.2026 (Kontoinhaber), vor dem ersten gewerteten Trade:** WEITER
+braucht immer mindestens 50 verkaufte Paper-Trades, auch wenn ein Tag im
+Schattenmodus lief. Der Bericht vergleicht Paper und Schatten am selben Trade. Der
+Start verlangt eine Freigabe mit dem endgültigen Urteil der Latenz-Messung.
+
 | Begriff | Festlegung |
 |---|---|
 | Zeitraum | 20 Handelstage nach `boersenzeiten`, ab dem ersten Lauf. Das Enddatum wird beim Start berechnet und gespeichert. Es läuft immer nur ein Zeitraum |
-| Wechsel der Betriebsart | Beginnt der Paper-Modus mitten im Zeitraum, läuft der Zeitraum unverändert weiter und das Urteil fällt nur nach dem Schatten-Ertrag. Der Paper-Ertrag ist dann Nebenangabe. Die Paper-Bedingung gilt erst für einen Zeitraum, der ganz im Paper-Modus lief |
+| Wechsel der Betriebsart | Der Zeitraum läuft unverändert weiter, die Paper-Bedingung gilt trotzdem. Ein Zeitraum ganz im Schattenmodus kann nur VERWORFEN oder OFFEN ergeben |
 | Trade | Ein Schatten-Trade nach den fünf Kaufregeln. Abgesagte Signale zählen nicht, werden aber mit Grund gezählt |
 | Schatten-Ertrag | Einstieg: Eröffnung des ersten Minutenbalkens ab dem Zeitpunkt der Entscheidung. Ausstieg: Schluss des letzten Balkens bis 30 Minuten danach. Ertrag = Ausstieg / Einstieg − 1 − 1,0 % Kosten. Liegt ein Balken mehr als 5 Minuten vom Ziel entfernt, zählt der Trade als „ohne Kurs“ und wird berichtet. Das sind die Festlegungen der Messung, nur zählt der Moment der Entscheidung statt `seen_at`, und der Kurs vor der Meldung wird nicht gebraucht |
 | Paper-Ertrag | Verkaufserlös / Kaufkosten − 1 aus den Ausführungen des Paper-Kontos, nach dessen Gebühren |
 | Unsicherheit | 90-%-Intervall des Mittelwerts aus 10.000 Ziehungen ganzer Handelstage, Seed 0 |
-| **WEITER** | mindestens 100 Trades mit Ertrag **und** die untere Grenze des Schatten-Ertrags > 0. Im Paper-Modus zusätzlich: untere Grenze des Paper-Ertrags > 0 |
+| **WEITER** | mindestens 100 Trades mit Ertrag **und** die untere Grenze des Schatten-Ertrags > 0. Zusätzlich mindestens 50 verkaufte Paper-Trades und die untere Grenze des Paper-Ertrags > 0 |
 | **VERWORFEN** | mindestens 100 Trades und die obere Grenze des Schatten-Ertrags < 0 |
 | **OFFEN** | alles andere. Einmal um 20 Handelstage verlängern, danach als OFFEN berichten |
 | Gestörte Tage | zählen mit, wie sie liefen. Der Bericht nennt das Urteil zusätzlich ohne sie, das ändert das Urteil nicht |
+| Vergleich je Trade | Nebenangabe: Paper-Ertrag minus Schatten-Ertrag vor der Kostenpauschale, nur für Trades, die es in beiden gibt. Dazu die Abweichung der Kurse bei Kauf und Verkauf und der Schatten-Ertrag der Trades ohne Paper-Verkauf. Das Paper-Konto simuliert Ausführungen, die Zahl belegt also keine echten Kosten |
 | Vergleich mit dem ETF | Nebenangabe: Ertrag des Budgets über den Zeitraum gegen den ETF des Projekts im selben Zeitraum |
 
 Der Schatten-Ertrag ist die Hauptzahl, weil er mit der Messung vergleichbar ist

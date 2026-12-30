@@ -86,7 +86,7 @@ while ((Get-Eastern).TimeOfDay -lt $stopAt) {
     $attempt++
     Write-Log "lauf bis $Until ET (Versuch $attempt)"
     $code = Invoke-Daytrader "lauf --modus $Modus --bis $Until $dbArgs"
-    # Code 2 ändert sich nicht durch einen Neustart: falsche Argumente, zu früher Start, Kalender.
+    # Code 2 ändert sich nicht durch einen Neustart: falsche Argumente, zu früher Start, fehlende Freigabe, Kalender.
     if ($code -eq 2) {
         Write-Log 'lauf abgelehnt (Code 2), kein neuer Versuch'
         $abgelehnt = $true
