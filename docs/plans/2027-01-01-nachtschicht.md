@@ -120,7 +120,12 @@ Zwischenlauf auf `179eed6`: 2 durchgefallen, beide in `test_scan_abruffehler.py`
 Eine zweite Gegenprüfung fand Fehler in der 7-Tage-Grenze und im Stichtag aus `179eed6`.
 Beides ist in `a085779` zurückgenommen, siehe Fragen 21 und 22.
 
-Endlauf auf `a085779`, alle 73 Testdateien: 1935 bestanden, 0 durchgefallen, 12 abgewählt (`network`).
+Endlauf auf `a085779`, alle 73 Testdateien: 1935 bestanden, 3 durchgefallen, 12 abgewählt (`network`).
+Durchgefallen sind Latenztests, bei hoher Last auf dem Rechner (CPU kurz danach bei 100 %):
+`test_slow_answer_times_out_fast_and_next_request_reconnects` und `test_retries_once_when_asked`
+in `test_latency_keepalive.py`, dazu `test_day_keeps_restarting_poll_until_end` in
+`test_latency_day_script.py`. Beide Dateien allein wiederholt: 7 und 5 bestanden. Der Branch
+ändert am Latenz-Code nichts. Auf `5e0f663` liefen alle 1940 Tests in einem Durchgang grün.
 
 - ruff mit `E9,F` ohne F811 (Fixtures): sauber.
 - gitleaks über alle Commits des Branches: keine Funde.
