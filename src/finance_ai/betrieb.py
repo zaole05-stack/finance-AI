@@ -129,11 +129,6 @@ NAMED_FAILURES = 5
 # 21:32:56 Uhr New York in einem späteren Abruf. Ohne Überlappung ginge sie verloren.
 FEED_OVERLAP = timedelta(minutes=30)
 
-# So viele Tagesindizes liest ein Scan höchstens nach. Die Aufgabenplanung
-# beendet einen Lauf nach 30 Minuten (docs/BETRIEB.md), und ein Tag hat oft
-# mehrere Hundert Meldungen. Nach einer langen Pause holt jeder Lauf einen Teil.
-MAX_INDEX_DAYS = 7
-
 # So lange wartet der Lauf auf eine gesperrte Datenbank. Mit den 5 Sekunden von
 # sqlite3 fehlten sonst das Protokoll, der Pilot und das Lebenszeichen.
 LOCK_WAIT_MS = 60_000
@@ -496,9 +491,6 @@ def edgar_scan(
     Form-4-Meldung bleibt mit einer Warnung aus. Sonst stünde der Scan-Zeitraum
     für immer.
 
-    Nach einer langen Pause liest ein Scan höchstens `MAX_INDEX_DAYS` Tage nach,
-    der nächste macht dort weiter.
-
     Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
     5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
     übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
@@ -538,12 +530,8 @@ def edgar_scan(
             missing_before = (feed.oldest or now).astimezone(insider_history.NEW_YORK)
             today = now.astimezone(insider_history.NEW_YORK).date()
             day = since.astimezone(insider_history.NEW_YORK).date()
-            last_day = day + timedelta(days=MAX_INDEX_DAYS)
             while day <= missing_before.date() and open_gap is None:
-                if day == last_day:
-                    open_gap = f"mehr als {MAX_INDEX_DAYS} Tage holt er nicht in einem Lauf nach"
-                else:
-                    open_gap = _fill_from_index(client, day, today, check, signals)
+                open_gap = _fill_from_index(client, day, today, check, signals)
                 if open_gap:
                     done = datetime(
                         day.year, day.month, day.day, tzinfo=insider_history.NEW_YORK

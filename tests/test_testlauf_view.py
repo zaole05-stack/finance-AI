@@ -135,25 +135,6 @@ def test_bugfixes_and_end_are_shown():
     assert view.run.ended_at == AT and view.operations == []
 
 
-def test_ended_run_is_valued_at_its_end():
-    """Sonst änderte jeder spätere Kurs das Ergebnis eines abgeschlossenen Laufs."""
-    conn = storage.connect()
-    run = filled(conn)
-    end = T0 + 24 * HOUR
-    run = end_test_run(conn, run.id, end)
-
-    later = tv.view(conn, run, PRICES, AT)
-
-    assert later.at == end
-    assert [p.report for p in later.portfolios] == [
-        p.report for p in tv.view(conn, run, PRICES, end).portfolios
-    ]
-    assert later.portfolios[0].report.return_delayed != evaluate(
-        storage.list_orders(conn, run.portfolio(run.portfolios[0])), PRICES, "IWM", START, AT,
-        RULES.start_cash, FROZEN.costs,
-    )[0].return_delayed
-
-
 def test_missing_price_hides_only_the_portfolio_that_needs_it(monkeypatch):
     conn = storage.connect()
     run = filled(conn)

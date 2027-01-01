@@ -53,9 +53,11 @@ def list_runs(conn: sqlite3.Connection) -> list[TestRun]:
 
 
 def view(conn: sqlite3.Connection, run: TestRun, prices: PriceSource, at: datetime) -> TestRunView:
-    """Stand zum Zeitpunkt `at`, bei einem beendeten Testlauf höchstens zu seinem Ende."""
-    if run.ended_at is not None:
-        at = min(at, run.ended_at)
+    """Stand zum Zeitpunkt `at`, auch bei einem beendeten Testlauf.
+
+    Seine letzten Orders werden erst mit dem nächsten Kursbalken nach dem Ende
+    ausgeführt. Bestände schwanken danach weiter mit den Kursen.
+    """
     settings = run.settings
     reports: dict[str, PortfolioReport] = {}
     missing: dict[str, None] = {}  # jede Meldung einmal, in der Reihenfolge der Portfolios

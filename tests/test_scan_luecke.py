@@ -525,26 +525,3 @@ def test_cli_run_tells_the_scan_when_the_test_run_started(db, tmp_path, monkeypa
                   "lauf", "--testlauf", run.id])
 
     assert seen["test_start"] == run.started_at
-
-
-# --- Lange Pause: höchstens MAX_INDEX_DAYS Tage je Lauf --------------------------------
-
-
-def test_long_gap_is_filled_in_parts():
-    """Die Aufgabenplanung beendet einen Lauf nach 30 Minuten. Ohne Teilstand begänne jeder neu."""
-    since, now = new_york("2026-11-24T08:00:00"), new_york("2026-12-15T10:00:00")
-    page = constructed_feed(entry(DBD, "2026-12-15T09:00:00"))
-    first = GapClient([page], {"form.20261124.idx": TUESDAY})
-
-    with pytest.raises(betrieb.IncompleteScan, match="in einem Lauf") as gap:
-        betrieb.edgar_scan(first)(since, now)
-
-    assert ALDX_SIGNAL in ids(gap.value.signals)
-    assert len(first.index_requests) == betrieb.MAX_INDEX_DAYS
-    assert gap.value.complete_until == new_york("2026-12-01T00:00:00")
-
-    second = GapClient([page])
-    with pytest.raises(betrieb.IncompleteScan) as next_gap:
-        betrieb.edgar_scan(second)(gap.value.complete_until, now)
-    assert second.index_requests[0] == "form.20261201.idx"
-    assert next_gap.value.complete_until == new_york("2026-12-08T00:00:00")

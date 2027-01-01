@@ -14,9 +14,8 @@ Branch `claude/nacht-finance-f2c187`, Basis `main` (`fedf204`, mit PR #86). Nich
 | Scan bricht ab | Eine Meldung mit übergroßer Zahl ließ jeden Scan scheitern, Stunde für Stunde. Sie wird jetzt übersprungen. | `1914995` |
 | Dashboard, Meldungstext | Begründungen mit Text aus Meldungen erscheinen nicht mehr als Markdown. Links darin sind dadurch nicht mehr anklickbar. | `1914995` |
 | `.gitignore` | `.env.*` ausgeschlossen, `.env.example` bleibt. | `1914995` |
-| Lange Pause | Ein Scan liest höchstens 7 Tagesindizes nach, der nächste macht weiter. Vorher hätte das Zeitlimit von 30 Minuten jeden Versuch verworfen (Grenze geschätzt, nicht gemessen). | `179eed6` |
 | Gesperrte Datenbank | `betrieb.py` wartet bis zu 60 statt 5 Sekunden. Sonst fehlten Protokoll, Pilot und Lebenszeichen. | `179eed6` |
-| Tab „Testläufe“ | Beendete Läufe zeigen den Stand am Ende. Fehlt ein Kurs, fehlt nur das betroffene Portfolio. | `179eed6` |
+| Tab „Testläufe“ | Fehlt ein Kurs, fehlt nur das betroffene Portfolio. | `179eed6` |
 
 Jede Korrektur ab `1914995` außer `.gitignore` hat einen Test, und die Tests zum
 Scan und zum Dashboard fielen vorher durch.
@@ -94,6 +93,19 @@ heißt: von den Prüfern mit ausgedachten Daten ohne Netz reproduziert.
     offen ist. Eine Abschreibung wäre eine neue Bewertungsregel.
 20. **`latency/sightings.py`** fängt bei übergroßen Zahlen weiter nur `ValueError`.
     *Empfehlung:* nach der Messung angleichen.
+21. **Stichtag bei beendeten Testläufen:** Der Tab zeigt sie mit heutigen Kursen, das Ergebnis
+    bewegt sich also nach dem Ende weiter. Genau zum Ende gerechnet, fehlten dagegen die
+    letzten Orders, weil sie erst mit dem nächsten Kursbalken zählen. *Empfehlung:* Stichtag
+    ist der erste Balken, mit dem alle Orders ausgeführt sind. Daran hängt das Endergebnis.
+22. **Scan nach langer Pause:** Er holt alle Tage in einem Lauf nach. Dauert das länger als die
+    30 Minuten der Aufgabenplanung, beginnt der nächste Lauf von vorn. Ob das vorkommt, ist
+    nicht gemessen. Eine Begrenzung auf 7 Tage je Lauf habe ich gebaut und zurückgenommen:
+    Signale wurden dadurch zu alt, und über den Jahreswechsel bekamen sie falsche Tags.
+    *Empfehlung:* Nach einer Pause von mehr als einer Woche `lauf` einmal von Hand starten,
+    dort gilt das Zeitlimit nicht.
+23. **„Kurse aktualisieren“ im Dashboard** lädt den ETF aus den heutigen Einstellungen, nicht den
+    eingefrorenen eines Testlaufs (stand schon so auf `main`). Der stündliche Lauf lädt den
+    richtigen. *Empfehlung:* angleichen, sobald beide sich unterscheiden.
 
 ## Prüfungen
 
