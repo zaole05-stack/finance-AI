@@ -22,10 +22,16 @@ where = ["src"]
 [project.optional-dependencies]
 # Genau diese Fassung: Der Adapter (broker/ibkr.py) ist gegen ihren Quelltext geprüft.
 ibkr = ["ib_async==3.1.0"]
-dev = ["pytest>=8", "finance-ai[ibkr]"]
+dev = ["pytest>=8", "ruff>=0.17", "finance-ai[ibkr]"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-m 'not network'"
 markers = ["network: braucht Internet (Yahoo Finance); ausführen mit -m network"]
+
+[tool.ruff.lint]
+# Nur echte Fehler: ungültiger Code, unbekannte Namen, ungenutzte Importe.
+select = ["E9", "F"]
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["F811"]  # Fixtures, die ein Test unter ihrem eigenen Namen importiert

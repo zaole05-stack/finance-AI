@@ -19,7 +19,7 @@ from typing import Protocol
 
 from finance_ai.boersenzeiten import boerse_offen, sitzung
 from finance_ai.broker.abgleich import Difference, reconcile
-from finance_ai.broker.alpaca import Kurs
+from finance_ai.broker.alpaca import KURS_VORAUS, Kurs
 from finance_ai.broker.api import ZERO, BrokerError, KuendbarerBroker, NotSent, OrderStatus
 from finance_ai.broker.journal import JournalEntry, OrderJournal
 from finance_ai.core.models import Order, Side
@@ -119,7 +119,10 @@ def papertrades(conn: sqlite3.Connection, tag: date | None = None) -> list[Paper
 def verlust(
     conn: sqlite3.Connection, *, tag: date | None = None, seit: datetime | None = None
 ) -> Decimal:
-    """Kosten minus Erlös der abgeschlossenen Trades, Gewinne gegengerechnet, mindestens 0.
+    """Kosten minus Erlös, Gewinne gegengerechnet, mindestens 0.
+
+    Aus einem laufenden Trade zählen die schon verkauften Stück mit ihrem Anteil an den
+    Kosten. Ist er abgeschlossen, zählt er ganz am Tag des letzten Verkaufs.
 
     `tag` ist der Tag des Verkaufs in New York: Was über Nacht liegen blieb, zählt
     an dem Tag, an dem der Verlust entsteht.
@@ -134,6 +137,17 @@ def verlust(
         ),
         Decimal(0),
     )
+    for r in conn.execute(
+        "SELECT p.stueck, p.kosten, v.gesendet_at, o.filled_quantity, o.avg_price"
+        " FROM dt_paper p JOIN dt_verkaeufe v ON v.accession = p.accession"
+        " JOIN broker_orders o ON o.client_order_id = v.order_id AND o.account = ?"
+        " WHERE p.verkauft_at IS NULL AND o.avg_price IS NOT NULL",
+        (KONTO,),
+    ):
+        gesendet, verkauft = from_db_time(r["gesendet_at"]), Decimal(r["filled_quantity"])
+        if (tag is None or regeln.tag(gesendet) == tag) and (seit is None or gesendet >= seit):
+            anteil = Decimal(r["kosten"]) / Decimal(r["stueck"])
+            summe += verkauft * (anteil - Decimal(r["avg_price"]))
     return max(summe, Decimal(0))
 
 
@@ -205,6 +219,8 @@ class PaperHandel:
         messung = {"alter": alter.total_seconds(), "dauer": dauer}
         if alter > regeln.KURS_ALTER:
             return self._ohne_order(s, now, "kurs_zu_alt", **messung)
+        if alter < -KURS_VORAUS:  # die eigene Uhr geht nach, das Alter stimmt nicht
+            return self._ohne_order(s, now, "kurs_aus_zukunft", **messung)
         stueck = stueckzahl(kurs.preis)
         if not stueck:
             return self._ohne_order(s, now, "kurs_ueber_grenze", **messung)

@@ -75,6 +75,9 @@ class Kurs:
 
 # So lange gilt der Kurs aus `letzter_kurs` für die Prüfung vor dem nächsten Kauf.
 KURS_GILT = timedelta(seconds=5)
+# So weit darf ein Kurs vor der eigenen Uhr liegen. Mehr heißt: Die Uhr geht nach, und
+# ein alter Kurs sähe frisch aus.
+KURS_VORAUS = timedelta(seconds=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,8 +252,12 @@ class AlpacaBroker:
         if self._je_kauf is not None and betrag > self._je_kauf:
             return f"Kurs gestiegen, die Order läge über {self._je_kauf} USD"
         # Nach der letzten Abfrage: Auch Kurs und Bargeld brauchen Zeit.
-        if self._kurs_alter is not None and self._clock() - kurs.zeit > self._kurs_alter:
-            return f"Kurs älter als {self._kurs_alter.total_seconds():.0f} Sekunden"
+        if self._kurs_alter is not None:
+            alter = self._clock() - kurs.zeit
+            if alter > self._kurs_alter:
+                return f"Kurs älter als {self._kurs_alter.total_seconds():.0f} Sekunden"
+            if alter < -KURS_VORAUS:
+                return "Kurs liegt in der Zukunft, die Uhr des Rechners geht nach"
         return None
 
     # --- Anfragen und Antworten ---------------------------------------------------------

@@ -28,5 +28,7 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Abhängigkeiten installieren
         run: python -m pip install -e ".[dev]"
+      - name: ruff
+        run: python -m ruff check src tests
       - name: Tests ohne Netz
         run: python -m pytest -q
