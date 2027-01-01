@@ -37,7 +37,8 @@ Lauf zu alt waren.
 Der Depotbestand ergibt sich aus den bisherigen Orders, nicht aus den
 Ausführungen. Wird eine Kauforder in der Simulation abgelehnt (z. B. zu wenig
 Bargeld), zählt die Aktie trotzdem als gehalten. Die spätere Verkaufsorder
-wird dann ebenfalls abgelehnt. Das ist harmlos, belegt aber einen Platz.
+wird dann ebenfalls abgelehnt. So lange belegt sie einen Platz. Weil das Budget
+aus dem Startkapital kommt, passiert das nach Verlusten öfter.
 """
 
 from __future__ import annotations

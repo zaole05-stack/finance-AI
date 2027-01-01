@@ -129,6 +129,15 @@ NAMED_FAILURES = 5
 # 21:32:56 Uhr New York in einem späteren Abruf. Ohne Überlappung ginge sie verloren.
 FEED_OVERLAP = timedelta(minutes=30)
 
+# So viele Tagesindizes liest ein Scan höchstens nach. Die Aufgabenplanung
+# beendet einen Lauf nach 30 Minuten (docs/BETRIEB.md), und ein Tag hat oft
+# mehrere Hundert Meldungen. Nach einer langen Pause holt jeder Lauf einen Teil.
+MAX_INDEX_DAYS = 7
+
+# So lange wartet der Lauf auf eine gesperrte Datenbank. Mit den 5 Sekunden von
+# sqlite3 fehlten sonst das Protokoll, der Pilot und das Lebenszeichen.
+LOCK_WAIT_MS = 60_000
+
 
 class _WatchedDownloads:
     """Reicht Abrufe von Meldungen an den Client weiter und merkt sich die gescheiterten.
@@ -156,6 +165,10 @@ class _WatchedDownloads:
         else:
             self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
         return text
+
+    def unreadable(self, accession: str, error: Exception) -> None:
+        """Abgerufen, aber nicht lesbar, etwa eine Fehlerseite der SEC mit HTTP 200."""
+        self.failed.setdefault(accession, f"nicht lesbar: {error}")
 
     def _missing(self, accession: str, why: str) -> None:
         """Steht eine Meldung im Tagesindex und im Feed, zählt der Abruf, der gelingt."""
@@ -487,8 +500,11 @@ def edgar_scan(
     Form-4-Meldung bleibt mit einer Warnung aus. Sonst stünde der Scan-Zeitraum
     für immer.
 
+    Nach einer langen Pause liest ein Scan höchstens `MAX_INDEX_DAYS` Tage nach,
+    der nächste macht dort weiter.
+
     Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
-    5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
+    5xx nach den Wiederholungen des Clients, 404, leere oder unlesbare Antwort), zählen die
     übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
     Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. In der
     Überlappung kann er auch eine nennen, die der letzte Scan schon gelesen hat. Der
@@ -514,7 +530,8 @@ def edgar_scan(
         downloads = _WatchedDownloads(client)
 
         def check(refs) -> list[Signal]:
-            return scan_filings(downloads, refs, classify=classify, on_filing=on_filing)
+            return scan_filings(downloads, refs, classify=classify, on_filing=on_filing,
+                                on_skip=downloads.unreadable)
 
         read_from = since - FEED_OVERLAP
         if test_start is not None:
@@ -526,8 +543,12 @@ def edgar_scan(
             missing_before = (feed.oldest or now).astimezone(insider_history.NEW_YORK)
             today = now.astimezone(insider_history.NEW_YORK).date()
             day = since.astimezone(insider_history.NEW_YORK).date()
+            last_day = day + timedelta(days=MAX_INDEX_DAYS)
             while day <= missing_before.date() and open_gap is None:
-                open_gap = _fill_from_index(client, day, today, check, signals)
+                if day == last_day:
+                    open_gap = f"mehr als {MAX_INDEX_DAYS} Tage holt er nicht in einem Lauf nach"
+                else:
+                    open_gap = _fill_from_index(client, day, today, check, signals)
                 if open_gap:
                     done = datetime(
                         day.year, day.month, day.day, tzinfo=insider_history.NEW_YORK
@@ -1198,6 +1219,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
         return _check_heartbeat()
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
+    conn.execute(f"PRAGMA busy_timeout = {LOCK_WAIT_MS}")
     try:
         if args.command == "startklar":
             return _ready(conn, args, db, backup_dir, clock())

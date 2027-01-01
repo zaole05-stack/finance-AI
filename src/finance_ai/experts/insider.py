@@ -79,6 +79,8 @@ Classify = Callable[[str, str, datetime], str]
 # Bekommt jede abgerufene Meldung, auch ohne Signal, und alle Meldungen eines Scans,
 # bevor die erste eingestuft wird. `ValueError` oder `OSError` heißt: Diese Meldung
 # wird übersprungen, auch ihr Signal. Jeder andere Fehler bricht den Scan ab.
+# Bekommt die Nummer einer Meldung, die der Scan auslässt, und den Fehler.
+OnSkip = Callable[[str, Exception], None]
 OnFiling = Callable[[Filing], None]
 
 
@@ -213,9 +215,10 @@ def scan_filings(
     clock: Clock = _now,
     classify: Classify | None = None,
     on_filing: OnFiling | None = None,
+    on_skip: OnSkip | None = None,
 ) -> list[Signal]:
     """Prüft vorgegebene Meldungen, etwa aus einem Tagesindex, den der Aufrufer selbst gelesen hat."""
-    return list(_scan(client, refs, min_value, clock, classify, on_filing))
+    return list(_scan(client, refs, min_value, clock, classify, on_filing, on_skip))
 
 
 def scan_recent(
@@ -238,7 +241,14 @@ def scan_recent(
     )
 
 
-def _scan(client, refs, min_value, clock, classify=None, on_filing=None) -> Iterable[Signal]:
+def _scan(
+    client, refs, min_value, clock, classify=None, on_filing=None, on_skip=None
+) -> Iterable[Signal]:
+    def skip(accession: str, error: Exception) -> None:
+        log.warning("Meldung %s übersprungen: %s", accession, error)
+        if on_skip:
+            on_skip(accession, error)
+
     # Erst alle Meldungen abrufen und weiterreichen, dann einstufen. Der Feed
     # liefert die neueste Meldung zuerst; die Einstufung soll aber alles kennen,
     # was dieser Scan gesehen hat, sonst hinge der Tag an der Reihenfolge.
@@ -251,7 +261,7 @@ def _scan(client, refs, min_value, clock, classify=None, on_filing=None) -> Iter
         except (ValueError, ArithmeticError, OSError) as error:
             # Kaputte Meldung oder Netzfehler trotz Wiederholung: Rest des Tages
             # trotzdem prüfen. Ein erneuter Lauf holt Fehlendes nach, ohne Duplikate.
-            log.warning("Meldung %s übersprungen: %s", ref.accession, error)
+            skip(ref.accession, error)
             continue
         if filing:
             filings.append(filing)
@@ -259,7 +269,7 @@ def _scan(client, refs, min_value, clock, classify=None, on_filing=None) -> Iter
         try:
             signal = signal_from_filing(filing, clock(), min_value, classify)
         except (ValueError, ArithmeticError, OSError) as error:
-            log.warning("Meldung %s übersprungen: %s", filing.ref.accession, error)
+            skip(filing.ref.accession, error)
             continue
         if signal is not None:
             yield signal

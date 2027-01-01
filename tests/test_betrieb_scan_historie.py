@@ -253,3 +253,21 @@ def test_cli_run_records_into_its_database(db, tmp_path, monkeypatch):
     check = sqlite3.connect(path)
     assert check.execute("SELECT accession FROM insider_trades").fetchall() == [(ALDX,)]
     check.close()
+
+
+def test_cli_waits_a_minute_for_a_locked_database(db, tmp_path, monkeypatch):
+    """Mit den 5 Sekunden von sqlite3 fehlten nach einer Sperre Protokoll und Lebenszeichen."""
+    conn, run, backups = db
+    conn.close()
+    seen = []
+
+    def fake_run(conn, *args):
+        seen.append(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+        return 0
+
+    monkeypatch.setattr(betrieb, "_run", fake_run)
+
+    betrieb.main(["--db", str(tmp_path / "finance_ai.sqlite"), "--backup-dir", str(backups),
+                  "lauf", "--testlauf", run.id])
+
+    assert seen == [60_000]

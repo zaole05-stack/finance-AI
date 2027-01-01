@@ -274,8 +274,9 @@ def page_test_runs(conn, prices, at: datetime) -> None:
     st.caption(f"Start {when(v.run.started_at)} · {state} · Verantwortlich: {v.run.owner} · "
                f"Stand {when(v.at)}")
     if v.changed_rules:
-        st.error("Regeln im Code weichen vom eingefrorenen Stand ab, dieser Testlauf entscheidet "
-                 "nicht mehr: " + ", ".join(v.changed_rules))
+        effect = "" if v.run.is_ended else ", dieser Testlauf entscheidet nicht mehr"
+        st.error(f"Regeln im Code weichen vom eingefrorenen Stand ab{effect}: "
+                 + ", ".join(v.changed_rules))
     if v.error:
         st.warning(v.error)
 

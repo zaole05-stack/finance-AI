@@ -53,20 +53,21 @@ def list_runs(conn: sqlite3.Connection) -> list[TestRun]:
 
 
 def view(conn: sqlite3.Connection, run: TestRun, prices: PriceSource, at: datetime) -> TestRunView:
-    names = {run.portfolio(spec) for spec in run.portfolios}
-    settings, error = run.settings, None
+    """Stand zum Zeitpunkt `at`, bei einem beendeten Testlauf höchstens zu seinem Ende."""
+    if run.ended_at is not None:
+        at = min(at, run.ended_at)
+    settings = run.settings
     reports: dict[str, PortfolioReport] = {}
-    try:
-        reports = {
-            r.portfolio: r
-            for r in evaluate(
-                [o for o in storage.list_orders(conn) if o.portfolio in names],
-                prices, settings.benchmark_ticker, run.started_at, at,
-                settings.rules.start_cash, settings.costs,
-            )
-        }
-    except NoPriceError as missing:
-        error = f"Kurse fehlen: {missing}"
+    missing: dict[str, None] = {}  # jede Meldung einmal, in der Reihenfolge der Portfolios
+    for portfolio in map(run.portfolio, run.portfolios):
+        try:
+            for report in evaluate(
+                storage.list_orders(conn, portfolio), prices, settings.benchmark_ticker,
+                run.started_at, at, settings.rules.start_cash, settings.costs,
+            ):
+                reports[portfolio] = report
+        except NoPriceError as error:
+            missing[str(error)] = None
     frozen = json.loads(run.code_rules)
     return TestRunView(
         run=run,
@@ -79,7 +80,7 @@ def view(conn: sqlite3.Connection, run: TestRun, prices: PriceSource, at: dateti
         changed_rules=changed_rules(frozen, code_rules()),
         operations=list_operation_runs(conn, run.id),
         bugfixes=list_bugfixes(conn, run.id),
-        error=error,
+        error=f"Kurse fehlen: {' '.join(missing)}" if missing else None,
     )
 
 
