@@ -81,7 +81,7 @@ def page_briefings(conn) -> None:
             for order in run.orders:
                 verb = "Kauf" if order.side is Side.BUY else "Verkauf"
                 st.markdown(f"#### {verb} {order.quantity.normalize():f} {order.ticker}")
-                st.markdown(order.rationale)
+                st.text(order.rationale)  # enthält Freitext aus der Meldung, daher kein Markdown
             if run.rejected:
                 st.markdown("#### Nicht gekauft")
                 for reason, rows in sorted(run.rejected.items()):

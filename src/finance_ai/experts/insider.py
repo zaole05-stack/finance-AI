@@ -248,7 +248,7 @@ def _scan(client, refs, min_value, clock, classify=None, on_filing=None) -> Iter
             filing = fetch_filing(client, ref)
             if filing and on_filing:
                 on_filing(filing)
-        except (ValueError, OSError) as error:
+        except (ValueError, ArithmeticError, OSError) as error:
             # Kaputte Meldung oder Netzfehler trotz Wiederholung: Rest des Tages
             # trotzdem prüfen. Ein erneuter Lauf holt Fehlendes nach, ohne Duplikate.
             log.warning("Meldung %s übersprungen: %s", ref.accession, error)
@@ -258,7 +258,7 @@ def _scan(client, refs, min_value, clock, classify=None, on_filing=None) -> Iter
     for filing in filings:
         try:
             signal = signal_from_filing(filing, clock(), min_value, classify)
-        except (ValueError, OSError) as error:
+        except (ValueError, ArithmeticError, OSError) as error:
             log.warning("Meldung %s übersprungen: %s", filing.ref.accession, error)
             continue
         if signal is not None:

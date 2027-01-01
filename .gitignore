@@ -6,6 +6,8 @@ __pycache__/
 
 # Lokale Daten und Geheimnisse
 .env
+.env.*
+!.env.example
 *.sqlite
 *.db
 # Downloads, Kurse und Backtest-Ergebnisse. Nur im Projektordner, nicht src/finance_ai/data/.

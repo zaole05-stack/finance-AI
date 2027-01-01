@@ -1,5 +1,7 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
+from pathlib import Path
 
 import pytest
 
@@ -140,3 +142,23 @@ def test_refresh_prices_downloads_tracked_tickers():
     assert missing == ["BBB"]
     assert [c[0] for c in calls] == ["AAA", "BBB", "IWM"]
     assert calls[0][1] == T0 - timedelta(days=1)
+
+
+def test_text_from_a_filing_is_not_rendered_as_markdown(tmp_path, monkeypatch):
+    """Name und Titel schreibt der Melder. Ein Bild darin verriete beim Öffnen die IP-Adresse."""
+    testing = pytest.importorskip("streamlit.testing.v1")
+    image = "![x](https://example.com/x.png)"
+    path = tmp_path / "test.sqlite"
+    conn = storage.connect(path)
+    storage.save_new_signals(conn, [replace(sig("AAA"), summary=f"Doe ({image}) kaufte")])
+    run_decisions(conn, T0, PRICES, ["insider"], RULES)
+    conn.close()
+    monkeypatch.setenv("FINANCE_AI_DB", str(path))
+    monkeypatch.setenv("FINANCE_AI_BACKTEST_DB", str(tmp_path / "fehlt.sqlite"))
+
+    app = Path(data.__file__).with_name("app.py")
+    page = testing.AppTest.from_file(str(app), default_timeout=60).run()
+
+    assert not page.exception
+    assert any(image in t.value for t in page.text)
+    assert not any(image in m.value for m in page.markdown)

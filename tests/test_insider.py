@@ -1,5 +1,6 @@
 """Tests für M2 mit echten Form-4-Meldungen vom 24.11.2026 (SEC EDGAR, gemeinfrei)."""
 
+import re
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -351,6 +352,21 @@ def test_filing_that_is_no_form4_is_skipped_and_the_rest_of_the_day_is_checked(c
 
     assert [s.ticker for s in signals] == ["ALDX"]
     assert LEE in caplog.text and "Kein Form-4-Dokument" in caplog.text
+
+
+@pytest.mark.parametrize("shares", ["1" + "0" * 29, "1E999999"])
+def test_filing_with_an_absurd_number_is_skipped_like_a_broken_one(shares, caplog):
+    """`decimal` meldet das als ArithmeticError. Ungefangen bräche jeder Lauf daran ab."""
+    class OneHuge(DayClient):
+        def get(self, url):
+            text = super().get(url)
+            return re.sub(r"(<transactionShares>\s*<value>)[^<]*", rf"\g<1>{shares}", text) \
+                if CBK in url else text
+
+    signals = insider.scan_day(OneHuge(), date(2026, 11, 24), clock=lambda: LATER)
+
+    assert [s.ticker for s in signals] == ["ALDX"]
+    assert CBK in caplog.text
 
 
 def test_failure_while_handing_a_filing_on_stops_the_scan():
