@@ -17,7 +17,10 @@ Branch `claude/nacht-finance-f2c187`, Basis `main` (`fedf204`, mit PR #86). Nich
 | Gesperrte Datenbank | `betrieb.py` wartet bis zu 60 statt 5 Sekunden. Sonst fehlten Protokoll, Pilot und Lebenszeichen. | `179eed6` |
 | Tab „Testläufe“ | Fehlt ein Kurs, fehlt nur das betroffene Portfolio. | `179eed6` |
 
-Jede Korrektur ab `1914995` außer `.gitignore` hat einen Test, und die Tests zum
+Die Entscheidungsrunde steckt in `26a02e1`, `32c70ee`, `39544bb`, `c0d91ad`, `239647e` und
+`bfb85ce`, Einzelheiten unter „Entscheidungen“.
+
+Jede Korrektur von `1914995` bis `179eed6` außer `.gitignore` hat einen Test, und die Tests zum
 Scan und zum Dashboard fielen vorher durch.
 
 ## Entscheidungen vom 01.01.2027
@@ -42,7 +45,7 @@ verglichen. Sonst wäre der Backtest schon verbraucht. Die Fragen im Wortlaut st
 | E9 Fenster-Regel | **`vor-etf`** · `5pp` · nur Mittelwert | Bei echten 5 Punkten Vorsprung und 15 % Streuung bestehen 47 / 17 / 50 %. Ohne Vorsprung 3,1 / 0,6 / 3,3 %. Tragen wenige Ausreißer alles, bestehen 0,1 / 0 / 59 %. | simuliert |
 | E10 Dünner Handel | Volumengrenze · höhere Kosten fest · **muss auch bei doppelter Slippage bestehen** | Für eine Volumengrenze fand ich keine Quelle. 1 % je Seite liegt über den typischen Kosten bei Novy-Marx und Velikov. | Studie |
 | E11 ETF | **IWM** · IWC · beide | War schon eingestellt. IWC läuft im Backtest als Vergleich mit. | abgewogen |
-| 11 Budget je Platz | Startkapital · **aktueller Depotwert, höchstens das freie Geld je freiem Platz** · nur freies Geld je Platz | In fallenden Kursen fehlt für 26 / 1,5 / 0 % der Käufe das Geld. Bargeld je Platz macht die Positionen ungleich groß. | simuliert |
+| 11 Budget je Platz | Startkapital · Depotwert · **Depotwert, höchstens das freie Geld je freiem Platz** | In fallenden Kursen fehlt für 24 / 2,5 / 0 % der Käufe das Geld, in steigenden für 0,5 / 3 / 0 %. Erst Depotwert, nach der Gegenprüfung ergänzt. | simuliert |
 | 13 Kürzel passt nicht zur Firma | nur melden · Liste aller Kürzel laden · **Abgleich mit den SEC-Firmendaten** | Die Firmendaten lädt E8 ohnehin. Bei Widerspruch kein Kauf. | abgewogen |
 
 ### Technik und Betrieb
@@ -104,7 +107,17 @@ Zwischenlauf auf `179eed6`: 2 durchgefallen, beide in `test_scan_abruffehler.py`
 Eine zweite Gegenprüfung fand Fehler in der 7-Tage-Grenze und im Stichtag aus `179eed6`.
 Beides ist in `a085779` zurückgenommen, siehe Entscheidungen 21 und 22.
 
-Endlauf auf `a085779`, alle 73 Testdateien: 1935 bestanden, 3 durchgefallen, 12 abgewählt (`network`).
+**Endlauf auf `bfb85ce`** (nach der Entscheidungsrunde), alle 74 Testdateien: **1965 bestanden,
+0 durchgefallen**, 12 abgewählt (`network`). Die Latenztests liefen dabei getrennt vom Rest.
+Im Lauf davor auf `239647e` fiel `test_retries_once_when_asked` unter Last durch.
+
+Eine dritte Gegenprüfung fand nach der Entscheidungsrunde drei Fehler, behoben in `bfb85ce`: Eine
+SEC-Sperre mitten im Scan blieb unerkannt, nach Kursgewinnen fehlte Bargeld für den letzten Platz,
+und eine fremde Meldung sperrte ein Kürzel bis zu 30 Tage (jetzt 4). Dazu überholte Texte.
+Bewusst so gelassen: Bei einer SEC-Störung wartet ein Signal auf den Börsenwert und verfällt
+nach 3 Tagen. Testläufe ohne Broker-Konto haben keine Verlustwarnung mehr.
+
+Früherer Endlauf auf `a085779`, alle 73 Testdateien: 1935 bestanden, 3 durchgefallen, 12 abgewählt (`network`).
 Durchgefallen sind Latenztests, bei hoher Last auf dem Rechner (CPU kurz danach bei 100 %):
 `test_slow_answer_times_out_fast_and_next_request_reconnects` und `test_retries_once_when_asked`
 in `test_latency_keepalive.py`, dazu `test_day_keeps_restarting_poll_until_end` in
@@ -113,6 +126,6 @@ in `test_latency_keepalive.py`, dazu `test_day_keeps_restarting_poll_until_end` 
 
 - ruff mit `E9,F` ohne F811 (Fixtures): sauber.
 - gitleaks über alle Commits des Branches: keine Funde.
-- Sicherheitsprüfung des Diffs durch einen lesenden Prüfer: kein Fund.
-- Browser, mit Testdatenbank: Tabs „Testläufe“ und „Briefings“ angesehen.
+- Sicherheitsprüfung des Diffs durch lesende Prüfer, vor und nach der Entscheidungsrunde: kein Fund.
+- Browser, mit Testdatenbank: Tabs „Testläufe“ und „Briefings“ angesehen, vor der Entscheidungsrunde.
 - Nicht geprüft: bekannte Schwachstellen in Abhängigkeiten, echtes Yahoo und echte SEC (12 Netztests).
