@@ -132,6 +132,7 @@ def _owner(row: dict[str, str]) -> Owner:
         is_officer="officer" in roles,
         is_ten_percent_owner="tenpercentowner" in roles,
         officer_title=(row.get("RPTOWNER_TITLE") or "").strip(),
+        cik=(row.get("RPTOWNERCIK") or "").strip(),
     )
 
 

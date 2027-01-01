@@ -8,16 +8,17 @@ import pytest
 from finance_ai.core import storage
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side, Signal, shadow_portfolio
 from finance_ai.decision.agent import (
+    NO_PRICE,
     DecisionRules,
+    Holding,
     MarketCapUnavailable,
     decide,
     holdings_from_orders,
-    yahoo_market_cap,
 )
 from finance_ai.decision.run import run_decisions
 from finance_ai.evaluation.report import Verdict, evaluate, verdict
 from finance_ai.paper_trading.costs import CostModel
-from finance_ai.paper_trading.prices import StaticPriceSource
+from finance_ai.paper_trading.prices import NoPriceError, StaticPriceSource
 
 DAY = timedelta(days=1)
 T0 = datetime(2026, 11, 24, 15, tzinfo=UTC)
@@ -56,7 +57,8 @@ def test_ranking_and_position_size():
     assert d.orders[0].quantity == D("245")  # 10000 / 2 * 0.98 / 20
     assert d.orders[1].signal_ids == ("insider:CCC:0", "politik:CCC:0")
     reasons = {sid: reason for sid, _, reason in d.outcomes}
-    assert reasons["insider:AAA:0"] == "kein freier Platz (Rang 3)"
+    assert "insider:AAA:0" not in reasons  # wartet auf einen freien Platz
+    assert d.deferred == [("insider:AAA:0", "kein freier Platz (Rang 3)")]
     assert reasons["politik:CCC:0"] == "gekauft (Rang 2)"
 
 
@@ -187,78 +189,21 @@ def test_run_gives_every_portfolio_the_same_failed_lookup():
     assert asked == ["AAA"]
 
 
-def _yahoo(monkeypatch, **answers):
-    """Ersatz für yfinance.Ticker: je Ticker Antworten in Reihenfolge, Ausnahmen werden geworfen.
-
-    Die letzte Antwort eines Tickers gilt für alle weiteren Abrufe.
-    """
-    import yfinance
-
-    asked = []
-    hidden = []
-
-    class Ticker:
-        def __init__(self, ticker):
-            self.ticker = ticker
-
-        @property
-        def fast_info(self):
-            asked.append(self.ticker)
-            hidden.append(yfinance.config.debug.hide_exceptions)
-            queue = answers[self.ticker]
-            answer = queue.pop(0) if len(queue) > 1 else queue[0]
-            if isinstance(answer, Exception):
-                raise answer
-            return {"marketCap": answer}
-
-    monkeypatch.setattr("yfinance.Ticker", Ticker)
-    return asked, hidden
+def test_after_gains_the_last_slot_gets_only_the_free_cash():
+    """Ein Depot von 13.000 USD, davon 9.000 im Bestand: für den Platz bleiben 4.000, nicht 6.500."""
+    held = {"AAA": Holding("AAA", D("90"), T0 - DAY, ("x",))}
+    source = prices(AAA="100", BBB="10")
+    d = decide(MAIN_PORTFOLIO, [sig("BBB")], held, T0, source, RULES, equity=D("13000"))
+    assert [o.quantity for o in d.orders] == [D("392")]  # 4.000 x 0,98 / 10
 
 
-REFERENCE = "AAPL"
-DOWN = ConnectionError("keine Verbindung")
+def test_market_cap_without_price_waits_for_the_price():
+    def no_price(ticker):
+        raise NoPriceError("noch kein Kurs")
 
-
-def test_yahoo_outage_is_not_an_unknown_market_cap(monkeypatch):
-    _yahoo(monkeypatch, AAA=[DOWN], **{REFERENCE: [DOWN]})
-    with pytest.raises(MarketCapUnavailable, match="ConnectionError"):
-        yahoo_market_cap("AAA")
-
-
-def test_yahoo_without_reference_value_counts_as_outage(monkeypatch):
-    _yahoo(monkeypatch, AAA=[KeyError("currentTradingPeriod")], **{REFERENCE: [None]})
-    with pytest.raises(MarketCapUnavailable, match="KeyError"):
-        yahoo_market_cap("AAA")
-
-
-def test_ticker_that_always_fails_is_unknown_when_yahoo_works(monkeypatch):
-    """TSMWF und CYBN werfen bei gesundem Yahoo immer. Das ist keine Störung."""
-    asked, _ = _yahoo(monkeypatch, TSMWF=[KeyError("currentTradingPeriod")],
-                      **{REFERENCE: [3e12]})
-    assert yahoo_market_cap("TSMWF") is None
-    assert asked == ["TSMWF", REFERENCE, "TSMWF"]
-
-
-def test_single_failed_call_is_asked_again(monkeypatch):
-    _yahoo(monkeypatch, AAA=[TimeoutError("timed out"), 5e8], **{REFERENCE: [3e12]})
-    assert yahoo_market_cap("AAA") == D("500000000.0")
-
-
-@pytest.mark.parametrize("answer", [None, float("nan"), 0])
-def test_yahoo_without_a_value_is_an_unknown_market_cap(monkeypatch, answer):
-    asked, _ = _yahoo(monkeypatch, AAA=[answer])
-    assert yahoo_market_cap("AAA") is None
-    assert asked == ["AAA"]
-
-
-def test_yahoo_lookup_does_not_let_yfinance_swallow_errors(monkeypatch):
-    """Sonst sieht ein gescheiterter Abruf der Aktienzahl aus wie „unbekannt“."""
-    import yfinance
-
-    _, hidden = _yahoo(monkeypatch, AAA=[5e8])
-    yahoo_market_cap("AAA")
-    assert hidden == [False]
-    assert yfinance.config.debug.hide_exceptions is True
+    d = decide(MAIN_PORTFOLIO, [sig("AAA")], {}, T0, PRICES, DecisionRules(), no_price)
+    assert d.orders == [] and d.outcomes == []
+    assert d.deferred == [("insider:AAA:0", NO_PRICE)]
 
 
 def test_holding_period_sells_and_frees_slot():
@@ -403,7 +348,53 @@ def test_held_positions_take_up_slots():
     d = decide(MAIN_PORTFOLIO, [sig("AAA", conf=0.6), sig("BBB")], holdings_from_orders([buy]), T0, PRICES, RULES)
     # Zwei Plätze, einer ist belegt.
     assert [o.ticker for o in d.orders] == ["AAA"]
-    assert ("insider:BBB:0", None, "kein freier Platz (Rang 2)") in d.outcomes
+    assert d.deferred == [("insider:BBB:0", "kein freier Platz (Rang 2)")]
+
+
+def test_signal_without_slot_waits_until_it_is_too_old():
+    """Der Backtest legt Signale täglich neu vor. Der Betrieb muss dasselbe tun."""
+    conn = storage.connect()
+    storage.save_new_signals(conn, [sig("AAA", conf=0.6), sig("BBB")])
+    rules = replace(RULES, max_positions=1, holding_period=2 * DAY)
+
+    def main(at):
+        return run_decisions(conn, at, PRICES, [], rules)[0]
+
+    assert [(o.side, o.ticker) for o in main(T0).orders] == [(Side.BUY, "AAA")]
+    assert main(T0 + DAY).orders == []
+    later = main(T0 + 2 * DAY)
+    assert [(o.side, o.ticker) for o in later.orders] == [(Side.SELL, "AAA"), (Side.BUY, "BBB")]
+
+
+def test_signal_without_slot_is_rejected_for_good_when_too_old():
+    buy = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("1"), T0 - DAY, ("alt",), "Kauf")
+    old = sig("BBB", observed=T0 - RULES.max_signal_age - timedelta(hours=1))
+    rules = replace(RULES, max_positions=1)
+    d = decide(MAIN_PORTFOLIO, [old], holdings_from_orders([buy]), T0, PRICES, rules)
+    assert d.deferred == [] and [o[0] for o in d.outcomes] == [old.id]
+
+
+def test_budget_follows_the_account_value():
+    d = decide(MAIN_PORTFOLIO, [sig("BBB")], {}, T0, PRICES, RULES, equity=D("5000"))
+    assert d.orders[0].quantity == D("122")  # 5000 / 2 * 0.98 / 20 = 122,5
+
+
+def test_run_takes_the_budget_from_the_delayed_account_after_a_loss():
+    conn = storage.connect()
+    storage.save_new_signals(conn, [sig("AAA")])
+    halved = StaticPriceSource({
+        "AAA": [(T0 - DAY, D("10")), (T0, D("10")), (T0 + timedelta(hours=1), D("10")), (T0 + DAY, D("5"))],
+        "BBB": [(T0 - DAY, D("20"))],
+    })
+    run_decisions(conn, T0, halved, [], RULES)
+    seen = T0 + timedelta(hours=20)
+    signal = replace(sig("BBB"), observed_at=seen, created_at=seen)
+    storage.save_new_signals(conn, [signal])
+
+    (order,) = run_decisions(conn, T0 + DAY, halved, [], RULES)[0].orders
+
+    # 490 Stück zu 10 USD, jetzt 5 USD: Vom Startkapital ist gut ein Viertel weg (ohne Kosten 7550).
+    assert D("170") <= order.quantity <= D("184")
 
 
 @pytest.mark.parametrize("price", ["3000", "4900"])

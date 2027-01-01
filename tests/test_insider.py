@@ -1,5 +1,6 @@
 """Tests für M2 mit echten Form-4-Meldungen vom 24.11.2026 (SEC EDGAR, gemeinfrei)."""
 
+import re
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -351,6 +352,21 @@ def test_filing_that_is_no_form4_is_skipped_and_the_rest_of_the_day_is_checked(c
 
     assert [s.ticker for s in signals] == ["ALDX"]
     assert LEE in caplog.text and "Kein Form-4-Dokument" in caplog.text
+
+
+@pytest.mark.parametrize("shares", ["1" + "0" * 29, "1E999999"])
+def test_filing_with_an_absurd_number_is_skipped_like_a_broken_one(shares, caplog):
+    """`decimal` meldet das als ArithmeticError. Ungefangen bräche jeder Lauf daran ab."""
+    class OneHuge(DayClient):
+        def get(self, url):
+            text = super().get(url)
+            return re.sub(r"(<transactionShares>\s*<value>)[^<]*", rf"\g<1>{shares}", text) \
+                if CBK in url else text
+
+    signals = insider.scan_day(OneHuge(), date(2026, 11, 24), clock=lambda: LATER)
+
+    assert [s.ticker for s in signals] == ["ALDX"]
+    assert CBK in caplog.text
 
 
 def test_failure_while_handing_a_filing_on_stops_the_scan():
@@ -748,14 +764,6 @@ def test_live_current_feed():
     assert all(e.ref.accession for e in page.entries)
 
 
-def test_confidence_ranks_top_executives_higher():
-    from finance_ai.data.form4 import Owner
-
-    def owner(title, officer=True, director=False):
-        return Owner("X", director, officer, False, title)
-
-    assert insider.signal_from_filing(filing(ALDX), LATER).confidence == 0.6
-    assert insider._confidence([owner("Chief Financial Officer")]) == 0.6
-    assert insider._confidence([owner("Chairman of the Board")]) == 0.6
-    assert insider._confidence([owner("Executive Vice President, Sales")]) == 0.5
-    assert insider._confidence([owner("", officer=False, director=True)]) == 0.5
+def test_confidence_is_the_same_for_every_insider():
+    """Entscheidung E6: kein Vorrang der obersten Führung."""
+    assert insider.signal_from_filing(filing(ALDX), LATER).confidence == 0.5

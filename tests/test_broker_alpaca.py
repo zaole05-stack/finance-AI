@@ -618,3 +618,10 @@ def test_journal_sendet_ueber_alpaca_nur_einmal():
 def test_echtes_paper_konto_antwortet():
     b = AlpacaBroker(alpaca_zugang())
     assert b.account_value() > 0 and isinstance(b.positions(), dict)
+
+
+def test_kurs_aus_der_zukunft_wird_abgelehnt():
+    """Die Uhr des Rechners geht nach: Das Alter des Kurses stimmt dann nicht."""
+    b, leitung = begrenzt(KURS, KONTO, clock=lambda: T0 - timedelta(minutes=1))
+    stand = b.place_order("c1", "ABC", Side.BUY, D("25"))
+    assert stand.status is OrderStatus.REJECTED and "Zukunft" in stand.reason

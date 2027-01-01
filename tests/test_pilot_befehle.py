@@ -142,7 +142,7 @@ def test_create_account_with_its_own_short_test_run(tmp_path, capsys):
     assert (konto.test_run, konto.deposit, konto.max_loss) == ("p1", D(5000), D("0.005"))
     # Die allgemeinen Einstellungen bleiben, wie sie sind.
     from finance_ai.core.settings import load_settings
-    assert load_settings(conn).rules.holding_period == 91 * DAY
+    assert load_settings(conn).rules.holding_period == 30 * DAY
     conn.close()
     with pytest.raises(SystemExit, match="gibt es schon"):
         befehl(path, *ANLEGEN)

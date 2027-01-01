@@ -168,6 +168,29 @@ def test_command_refuses_second_run_before_loading_any_data(tmp_path):
         runs.main(["run", "--fenster-regel", "5pp", "--data", str(tmp_path), "--db", str(db)])
 
 
+@pytest.mark.parametrize(
+    ("stress_mean", "expected"),
+    [("0.1", runs.BacktestVerdict.PASSED), ("0.01", runs.BacktestVerdict.CLOSE),
+     ("-0.1", runs.BacktestVerdict.CLOSE)],
+)
+def test_passed_needs_double_slippage_to_pass_too(monkeypatch, stress_mean, expected):
+    """Entscheidung E10."""
+    real = runs._measure
+
+    def measured(signals, prices, r, tier, etf, costs, starts, draws):
+        out, key, trace = real(signals, prices, r, tier, etf, costs, starts, draws)
+        mean = D("0.1") if costs == r.costs else D(stress_mean)
+        key[Section.VERDICT.value] = (runs.m.Summary(10, mean, 1.0, 1.0), D("0.05"), 0.01)
+        return out, key, trace
+
+    monkeypatch.setattr(runs, "_measure", measured)
+    flat = series(date(2015, 2, 2), date(2015, 10, 30), "10")
+    prices = StaticPriceSource({"ABC": flat, "IWM": flat, "IWC": flat})
+    starts = {Section.STRESS: [], Section.VERDICT: [date(2015, 3, 1)]}
+
+    assert runs.compute([bsignal()], prices, regelwerk(), starts=starts, draws=20).verdict is expected
+
+
 def test_quarters_cover_the_whole_period():
     q = runs._quarters(regelwerk())
     assert min(q) == "2006q1" and "2026q3" in q and "2026q4" not in q
@@ -202,7 +225,7 @@ def test_compute_stores_window_series_and_every_signal_for_the_dashboard():
     from finance_ai.evaluation.backtest import SignalStatus
 
     prices = StaticPriceSource({
-        "ABC": series(date(2015, 2, 2), date(2015, 10, 30), lambda d: "10" if d < date(2015, 6, 8) else "12"),
+        "ABC": series(date(2015, 2, 2), date(2015, 10, 30), lambda d: "10" if d < date(2015, 4, 1) else "12"),
         "IWM": series(date(2015, 2, 2), date(2015, 10, 30), "100"),
         "IWC": series(date(2015, 2, 2), date(2015, 10, 30), "50"),
     })

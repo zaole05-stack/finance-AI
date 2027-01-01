@@ -102,9 +102,8 @@ kostenlos ist.
 Damals offen, Stand heute:
 - [x] Atom-Feed der SEC statt Tagesindex: Signale nach Minuten statt nach
   einem Tag (PR #12). Der Tagesindex bleibt für Lücken über einen Tag.
-- [ ] Routinemäßige Käufer erkennen (Cohen, Malloy & Pomorski 2012). Regel,
-  Tabelle und Tag-Filter stehen in `core/` und `decision/`, wirken aber noch
-  nicht: Die Historie ist nicht geladen, und kein Signal wird eingestuft
+- [x] Routinemäßige Käufer erkennen (Cohen, Malloy & Pomorski 2012). Regel,
+  Tabelle und Tag-Filter wirken im Lauf, sobald die Historie geladen ist
   ([BEREICH-A.md](BEREICH-A.md), Stand der Umsetzung).
 - [x] Filter auf kleine Firmen nach Börsenwert: in M3 umgesetzt (bis 2 Mrd. USD).
 
@@ -115,15 +114,16 @@ Damals offen, Stand heute:
 - [x] Jedes Expertensignal wird zusätzlich einzeln im Schatten bewertet
 - [x] Vorfilter: keine Fonds, BDCs, REITs, SPACs; Börsenwert bis 2 Mrd. USD;
       oberste Führung (CEO, CFO …) mit höherem Rang. Den Vorrang deckt keine
-      Studie, er steht zur Prüfung ([BEREICH-A.md](BEREICH-A.md), Beschluss 11
-      und Offen 4).
+      Studie, er ist seit dem 01.01.2027 gestrichen
+      ([BEREICH-A.md](BEREICH-A.md), Beschluss 11).
 - [x] Auswertung je Portfolio gegen den ETF mit Urteil nach den Konzept-Regeln
 - [x] **Prüfung:** Für jede Order lässt sich nachvollziehen, welche Signale dazu
   geführt haben. Auch jedes abgelehnte Signal ist mit Grund gespeichert.
 
-Gesetzte Standardwerte (in `DecisionRules`, noch nicht bestätigt):
-10 Plätze zu je 10 % des Startkapitals, Haltedauer 91 Tage, Signale höchstens
-3 Tage alt. Für das Urteil zählt die Ausführung mit 1 Stunde Verzögerung.
+Standardwerte (in `DecisionRules`, entschieden am 01.01.2027, siehe
+[Nachtschicht](plans/2027-01-01-nachtschicht.md)): 15 Plätze zu gleichen Teilen
+des aktuellen Depotwerts, Startkapital 15.000 USD, Haltedauer 30 Tage, Signale
+höchstens 3 Tage alt. Für das Urteil zählt die Ausführung mit 1 Stunde Verzögerung.
 Ein LLM kann später die übrig gebliebenen Kandidaten zusätzlich prüfen,
 sobald das Budget feststeht.
 
@@ -146,8 +146,9 @@ sobald das Budget feststeht.
   friert sie zusammen mit den Regeln im Code ein, `betrieb lauf` entscheidet
   damit. Scan und Entscheidung starten bewusst nicht aus dem Dashboard, sondern
   aus der Aufgabenplanung ([BETRIEB.md](BETRIEB.md)).
-- Offen: Das Dashboard zeigt Testläufe und deren eingefrorene Regeln noch nicht
-  ([BEREICH-A.md](BEREICH-A.md), Offen 7).
+- Erledigt: Der Tab „Testläufe“ zeigt Testläufe, deren eingefrorene Regeln und
+  die Auswertung damit. Offen: Die Übersicht rechnet weiter mit den aktuellen
+  Einstellungen ([BEREICH-A.md](BEREICH-A.md), Offen 7).
 
 ### Backtest des Insider-Experten (Bereich B)
 

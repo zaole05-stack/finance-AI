@@ -166,6 +166,8 @@ Alpaca begrenzt die Zahl der Abfragen.
   stammt. Ein zweiter Kurs ließe Käufe bevorzugt dann ausfallen, wenn der Preis steigt.
   Der Kurs kommt von der Börse IEX; bei wenig gehandelten Aktien kann ihr letzter Handel länger
   zurückliegen, dann fällt der Paper-Kauf aus. Der Schatten-Trade läuft trotzdem.
+  Liegt der Kurs mehr als 5 Sekunden in der Zukunft, kauft der Lauf auch nicht
+  (`kurs_aus_zukunft`): Dann geht die Uhr des Rechners nach.
 - Meldet Alpaca einen Fehler, fällt der Schritt aus und der Tag gilt als gestört. Der Text steht
   als Störung im `status` und im Protokoll: 401 heißt falsche Schlüssel, 429 Abfragegrenze.
 - Alpaca erlaubt 200 Abfragen je Minute und Konto. Der Lauf zählt mit und setzt Schritte aus,
@@ -189,7 +191,7 @@ Alpaca begrenzt die Zahl der Abfragen.
 können nebeneinander stehen. „Bestand fehlt“ steht auch als Störung im `status`.
 
 Alle anderen Verkäufe laufen trotz Sperre weiter. Der Tagesverlust (100 USD) ist keine Sperre,
-er stoppt Käufe nur bis zum nächsten Tag.
+er stoppt Käufe nur bis zum nächsten Tag. Verluste aus Teilverkäufen zählen sofort anteilig mit.
 
 Beide Verlustgrenzen stoppen nur neue Käufe, sie begrenzen den Verlust nicht. Zehn offene
 Positionen können an einem Tag mehr verlieren, denn einen Stop-Loss gibt es nicht.

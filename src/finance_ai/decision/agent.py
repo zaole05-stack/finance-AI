@@ -17,18 +17,22 @@ Regeln je Lauf:
 4. Die übrigen Kandidaten werden gereiht: zuerst nach höchster Konfidenz,
    dann nach Anzahl der Signale, dann nach Alter. Gekauft wird, solange
    Plätze frei sind.
-5. Jede Position bekommt denselben Betrag: Startkapital / Anzahl Plätze,
-   abzüglich 2 % Puffer für Kosten. Gekauft werden ganze Aktien.
+5. Jede Position bekommt denselben Betrag: aktueller Depotwert / Anzahl
+   Plätze, höchstens aber das freie Geld / freie Plätze, abzüglich 2 % Puffer
+   für Kosten. Gekauft werden ganze Aktien. Den
+   Depotwert reicht der Aufrufer (`equity`), sonst gilt das Startkapital.
 
 Über jedes Signal wird je Portfolio genau einmal entschieden. Abgelehnte
 Signale werden mit Grund gespeichert und später nicht erneut geprüft.
-Zwei Ausnahmen: Ist der Abruf des Börsenwerts gestört
-(`MarketCapUnavailable`) oder liegt für die Aktie noch kein Kurs vor, gibt es
-kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut, bis
-es zu alt ist. Yahoo liefert für einzelne Ticker zeitweise nichts. Das soll
-keine endgültige Ablehnung sein. Beim Warten zählt das Alter jedes einzelnen
-Signals, nicht das des jüngsten zum Ticker. Sonst blieben alte Signale offen,
-solange neue dazukommen, und zählten später bei der Reihung mit.
+Drei Ausnahmen: Ist der Abruf des Börsenwerts gestört
+(`MarketCapUnavailable`), liegt für die Aktie noch kein Kurs vor oder ist kein
+Platz frei, gibt es kein Ergebnis. Das Signal bleibt offen, der nächste Lauf
+prüft es erneut, bis es zu alt ist. Yahoo liefert für einzelne Ticker zeitweise
+nichts. Das soll keine endgültige Ablehnung sein. Auf einen freien Platz wartet
+auch der Backtest: Er legt jeden Tag alle Signale der letzten Tage neu vor. Beim
+Warten zählt das Alter jedes einzelnen Signals, nicht das des jüngsten zum
+Ticker. Sonst blieben alte Signale offen, solange neue dazukommen, und zählten
+später bei der Reihung mit.
 
 Der Grund „… bis dahin kein Kurs“ heißt: Bis zum Zeitpunkt der Entscheidung
 lag kein Kurs im Speicher. Er steht auch bei Signalen, die schon beim ersten
@@ -37,7 +41,8 @@ Lauf zu alt waren.
 Der Depotbestand ergibt sich aus den bisherigen Orders, nicht aus den
 Ausführungen. Wird eine Kauforder in der Simulation abgelehnt (z. B. zu wenig
 Bargeld), zählt die Aktie trotzdem als gehalten. Die spätere Verkaufsorder
-wird dann ebenfalls abgelehnt. Das ist harmlos, belegt aber einen Platz.
+wird dann ebenfalls abgelehnt. So lange belegt sie einen Platz. Damit das nach
+Verlusten nicht öfter passiert, richtet sich das Budget nach dem Depotwert.
 """
 
 from __future__ import annotations
@@ -56,6 +61,8 @@ COST_BUFFER = Decimal("0.98")
 
 
 NO_PRICE = "kein aktueller Kurs"
+NO_MARKET_CAP = "Börsenwert nicht abrufbar"
+NO_SLOT = "kein freier Platz"
 
 
 class MarketCapUnavailable(Exception):
@@ -64,9 +71,9 @@ class MarketCapUnavailable(Exception):
 
 @dataclass(frozen=True, slots=True)
 class DecisionRules:
-    start_cash: Decimal = Decimal("10000")
-    max_positions: int = 10
-    holding_period: timedelta = timedelta(days=91)
+    start_cash: Decimal = Decimal("15000")
+    max_positions: int = 15
+    holding_period: timedelta = timedelta(days=30)
     max_signal_age: timedelta = timedelta(days=3)
     min_confidence: float = 0.5
     # Russell-2000-Bereich. None schaltet den Filter ab.
@@ -80,7 +87,11 @@ class DecisionRules:
 
     @property
     def position_budget(self) -> Decimal:
-        return self.start_cash / self.max_positions * COST_BUFFER
+        return self.budget(self.start_cash)
+
+    def budget(self, equity: Decimal) -> Decimal:
+        """Betrag je Position bei einem Depotwert von `equity`."""
+        return equity / self.max_positions * COST_BUFFER
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +156,7 @@ def decide(
     prices: PriceSource,
     rules: DecisionRules = DecisionRules(),
     market_cap: MarketCapLookup | None = None,
+    equity: Decimal | None = None,
 ) -> Decision:
     signals = [s for s in signals if s.created_at <= at]
     by_id = {s.id: s for s in signals}
@@ -172,6 +184,14 @@ def decide(
             )
             del held[holding.ticker]
 
+    free = rules.max_positions - len(held)
+    budget = rules.position_budget if equity is None else rules.budget(equity)
+    if equity is not None and free > 0:
+        # Nach Kursgewinnen steckt mehr als ein gleicher Teil in den Beständen. Ohne
+        # diese Grenze fehlte für den letzten Platz das Bargeld.
+        cash = equity - sum(_value(h, at, prices) for h in held.values())
+        budget = min(budget, cash / free * COST_BUFFER)
+
     # 2. Bündeln je Ticker
     groups: dict[str, list[Signal]] = defaultdict(list)
     for signal in signals:
@@ -198,7 +218,10 @@ def decide(
             try:
                 reason = _rejection(ticker, group, held, rules, market_cap)
             except MarketCapUnavailable as error:
-                wait(group, f"Börsenwert nicht abrufbar ({error})", expired)
+                wait(group, f"{NO_MARKET_CAP} ({error})", expired)
+                continue
+            except NoPriceError:  # Der Börsenwert braucht denselben Kurs wie der Kauf.
+                wait(group, NO_PRICE, f"{expired}, bis dahin kein Kurs")
                 continue
         if reason is None:
             try:
@@ -210,7 +233,7 @@ def decide(
         elif reason is None and price is None:
             wait(group, NO_PRICE, f"{expired}, bis dahin kein Kurs")
             continue
-        if reason is None and (rules.position_budget / price) < 1:
+        if reason is None and (budget / price) < 1:
             reason = f"Kurs {price} USD zu hoch für das Budget je Position"
         if reason is not None:
             outcomes.extend((s.id, None, reason) for s in group)
@@ -226,12 +249,12 @@ def decide(
             c[0],
         )
     )
-    free = rules.max_positions - len(held)
     for rank, (ticker, group, price) in enumerate(candidates, start=1):
         if free <= 0:
-            outcomes.extend((s.id, None, f"kein freier Platz (Rang {rank})") for s in group)
+            reason = f"{NO_SLOT} (Rang {rank})"
+            wait(group, reason, reason)
             continue
-        quantity = (rules.position_budget / price).to_integral_value(rounding=ROUND_DOWN)
+        quantity = (budget / price).to_integral_value(rounding=ROUND_DOWN)
         order = Order(
             portfolio=portfolio,
             ticker=ticker,
@@ -246,6 +269,13 @@ def decide(
         free -= 1
 
     return Decision(portfolio, at, orders, outcomes, by_id, deferred)
+
+
+def _value(holding: Holding, at: datetime, prices: PriceSource) -> Decimal:
+    try:
+        return holding.quantity * prices.last_at_or_before(holding.ticker, at)[1]
+    except NoPriceError:
+        return Decimal(0)
 
 
 def _rejection(ticker, group, held, rules, market_cap) -> str | None:
@@ -305,60 +335,3 @@ def write_briefing(decision: Decision) -> str:
         for reason, tickers in sorted(waiting.items()):
             lines.append(f"- {reason}: {', '.join(sorted(set(tickers)))}")
     return "\n".join(lines) + "\n"
-
-
-REFERENCE_TICKER = "AAPL"  # hat bei Yahoo immer einen Börsenwert
-
-
-def yahoo_market_cap(ticker: str) -> Decimal | None:
-    """Aktueller Börsenwert laut Yahoo Finance (Netzwerkzugriff), None wenn unbekannt.
-
-    Eine Ausnahme allein sagt nicht, ob Yahoo gestört ist: Bei manchen Tickern
-    wirft yfinance immer (gesehen bei TSMWF und CYBN), und eine Störung kann
-    dieselbe Ausnahme liefern. Deshalb entscheidet ein zweiter Abruf für
-    `REFERENCE_TICKER`. Scheitert auch der, ist Yahoo gestört:
-    `MarketCapUnavailable`. Antwortet er, wird der Ticker einmal nachgefragt.
-    Scheitert er wieder, liegt es am Ticker, der Börsenwert ist unbekannt.
-    """
-    try:
-        value = _yahoo_cap(ticker)
-    except Exception as error:  # noqa: BLE001 – yfinance wirft sehr verschiedene Ausnahmen
-        if not _yahoo_answers():
-            raise MarketCapUnavailable(type(error).__name__) from error
-        try:
-            value = _yahoo_cap(ticker)
-        except Exception:  # noqa: BLE001
-            return None
-    return _positive(value)
-
-
-def _yahoo_cap(ticker: str):
-    """Der Abruf selbst. yfinance soll Fehler dabei melden und nicht schlucken.
-
-    In der Voreinstellung wird aus einem gescheiterten Abruf der Aktienzahl
-    still ein Börsenwert None, also „unbekannt“.
-    """
-    import yfinance as yf
-
-    debug = getattr(getattr(yf, "config", None), "debug", None)
-    hidden = getattr(debug, "hide_exceptions", None)
-    if hidden is not None:
-        debug.hide_exceptions = False
-    try:
-        return yf.Ticker(ticker).fast_info["marketCap"]
-    finally:
-        if hidden is not None:
-            debug.hide_exceptions = hidden
-
-
-def _yahoo_answers() -> bool:
-    try:
-        return _positive(_yahoo_cap(REFERENCE_TICKER)) is not None
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _positive(value) -> Decimal | None:
-    if value is None or value != value or value <= 0:  # None, NaN, 0
-        return None
-    return Decimal(str(value))

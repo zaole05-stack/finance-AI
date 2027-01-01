@@ -79,8 +79,8 @@ def test_funnel_follows_the_filters_of_the_decision():
     assert report.patterns == {ROUTINE: 1, OPPORTUNISTIC: 1, UNCLASSIFIED: 1}
     assert report.groups["alle Signale"].total == 5
     assert report.groups["Börsenwert bis Grenze"].total == 3
-    # Das Haupt-Portfolio schließt nur Routine aus, „unclassified“ läuft mit (Beschluss 17).
-    assert report.groups["Haupt-Portfolio"].total == 2
+    # Das Haupt-Portfolio kauft nur opportunistische Käufe (Entscheidung E3).
+    assert report.groups["Haupt-Portfolio"].total == 1
 
 
 def test_count_reads_a_quarter_and_classifies_each_signal(tmp_path):

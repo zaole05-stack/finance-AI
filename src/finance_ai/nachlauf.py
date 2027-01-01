@@ -22,9 +22,9 @@ Der Weg einer Meldung, in der Reihenfolge der Filter:
 4. Börsenwert am Meldetag bekannt und höchstens `max_market_cap` der
    Entscheidungsregeln. Er wird wie im Backtest aus damals öffentlichen Daten
    berechnet (Aktienzahl der SEC × Schlusskurs, ersatzweise × gemeldeter
-   Kaufpreis). Der laufende Betrieb fragt dagegen den heutigen Wert bei Yahoo ab.
+   Kaufpreis). Der laufende Betrieb rechnet genauso, mit dem letzten Kurs.
 5. Einstufung als Routine, opportunistisch oder nicht einstufbar
-   (core/insider_history.py). Das Haupt-Portfolio schließt nur Routine aus.
+   (core/insider_history.py). Das Haupt-Portfolio nimmt nur opportunistische.
 
 Nicht abgebildet sind die Filter, die vom Zustand des Portfolios abhängen:
 schon gehalten, kein Platz frei, Kurs über dem Budget, Signal älter als drei Tage.
@@ -52,7 +52,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED
+from finance_ai.core.models import EXCLUDED_PATTERNS, OPPORTUNISTIC, ROUTINE, UNCLASSIFIED
 from finance_ai.data.sec_company import CompanyInfo
 from finance_ai.data.sec_insider_datasets import DatasetFiling
 from finance_ai.evaluation.backtest import (
@@ -175,7 +175,7 @@ def summarize(
     with_cap = [c for c in candidates if c.market_cap is not None]
     cap_ok = [c for c in with_cap if c.market_cap <= max_cap]
     counted = Counter(c.pattern for c in cap_ok)
-    main = [c for c in cap_ok if c.pattern != ROUTINE]
+    main = [c for c in cap_ok if c.pattern not in EXCLUDED_PATTERNS]
     return Report(
         first=first,
         last=last,
@@ -210,7 +210,7 @@ def count(
     `owners` nennt je Meldung die Owner-CIKs der Führungskräfte.
     """
     if last > END:
-        # build_signals ließe spätere Meldungen ohne Hinweis weg.
+        # build_signals zählt spätere Meldungen nur und wertet sie nicht aus.
         raise ValueError(f"Der Backtest endet am {END:%d.%m.%Y}, der Zeitraum reicht darüber hinaus")
     total = 0
     eligible = []

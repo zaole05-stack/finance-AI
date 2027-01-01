@@ -1,14 +1,18 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
+from pathlib import Path
 
 import pytest
 
 from finance_ai.core import storage
-from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side, Signal
+from finance_ai.core.models import MAIN_PORTFOLIO, Side, Signal
 from finance_ai.core.settings import Settings, load_settings, save_settings
+from finance_ai.core.testrun import create_test_run, default_portfolios
 from finance_ai.dashboard import data
 from finance_ai.decision.agent import DecisionRules
-from finance_ai.decision.run import run_decisions
+from finance_ai.decision.regelwerk import code_rules
+from finance_ai.decision.run import run_decisions, run_test_run
 from finance_ai.evaluation.report import evaluate
 from finance_ai.paper_trading.costs import CostModel
 from finance_ai.paper_trading.prices import StaticPriceSource
@@ -79,13 +83,36 @@ def test_overview_numbers_equal_evaluation():
     assert [r.portfolio for r in view.reports] == [MAIN_PORTFOLIO, "shadow:insider", "shadow:politik"]
 
 
-def test_warning_when_stop_rule_applies():
+def test_overview_gives_no_verdict():
+    """AAA halbiert sich. Die Abbruchregel mit 20 % gilt seit dem 25.12.2026 nicht mehr."""
+    view = data.overview(filled_db(), Settings(rules=RULES), PRICES, T0 + 48 * HOUR)
+    assert view.reports and view.warnings == []
+
+
+def test_overview_leaves_test_runs_to_their_own_tab():
     conn = filled_db()
+    run = create_test_run(conn, "lauf", "Lauf", "a", T0 - 2 * HOUR, Settings(rules=RULES),
+                          default_portfolios(["insider"]), code_rules=code_rules())
+    run_test_run(conn, run, T0, PRICES)
+    assert any(name.startswith("lauf/") for name in data.portfolios(conn))
     view = data.overview(conn, Settings(rules=RULES), PRICES, T0 + 48 * HOUR)
-    errors = {w.portfolio for w in view.warnings if w.level == "error"}
-    # AAA halbiert sich: Haupt-Portfolio und Insider-Schatten verlieren über 20 %.
-    assert errors == {MAIN_PORTFOLIO, "shadow:insider"}
-    assert not any(w.portfolio == "shadow:politik" and w.level == "error" for w in view.warnings)
+    assert [r.portfolio for r in view.reports] == [MAIN_PORTFOLIO, "shadow:insider", "shadow:politik"]
+
+
+def test_prices_of_frozen_benchmarks_are_refreshed_from_their_start():
+    conn = filled_db()
+    started = T0 - 30 * 24 * HOUR
+    create_test_run(conn, "lauf", "Lauf", "a", started, Settings(benchmark_ticker="SPY"),
+                    default_portfolios(["insider"]), code_rules={})
+    calls = {}
+
+    class Source:
+        def download(self, ticker, start, end):
+            calls[ticker] = start
+
+    data.refresh_prices(conn, Settings(rules=RULES), Source(), T0)
+    assert set(calls) == {"AAA", "BBB", "IWM", "SPY"}
+    assert calls["SPY"] == started - timedelta(days=1)
 
 
 def test_orders_without_price_yet_are_pending_not_rejected():
@@ -121,7 +148,7 @@ def test_runs_show_orders_and_rejections():
     (run,) = data.runs(conn, MAIN_PORTFOLIO)
     assert run.decided_at == T0
     assert [o.ticker for o in run.orders] == ["AAA"]
-    assert [r["ticker"] for r in run.rejected["kein freier Platz"]] == ["BBB"]
+    assert run.rejected == {}  # BBB wartet auf einen freien Platz
     assert data.portfolios(conn) == [MAIN_PORTFOLIO, "shadow:insider", "shadow:politik"]
 
 
@@ -140,3 +167,23 @@ def test_refresh_prices_downloads_tracked_tickers():
     assert missing == ["BBB"]
     assert [c[0] for c in calls] == ["AAA", "BBB", "IWM"]
     assert calls[0][1] == T0 - timedelta(days=1)
+
+
+def test_text_from_a_filing_is_not_rendered_as_markdown(tmp_path, monkeypatch):
+    """Name und Titel schreibt der Melder. Ein Bild darin verriete beim Öffnen die IP-Adresse."""
+    testing = pytest.importorskip("streamlit.testing.v1")
+    image = "![x](https://example.com/x.png)"
+    path = tmp_path / "test.sqlite"
+    conn = storage.connect(path)
+    storage.save_new_signals(conn, [replace(sig("AAA"), summary=f"Doe ({image}) kaufte")])
+    run_decisions(conn, T0, PRICES, ["insider"], RULES)
+    conn.close()
+    monkeypatch.setenv("FINANCE_AI_DB", str(path))
+    monkeypatch.setenv("FINANCE_AI_BACKTEST_DB", str(tmp_path / "fehlt.sqlite"))
+
+    app = Path(data.__file__).with_name("app.py")
+    page = testing.AppTest.from_file(str(app), default_timeout=60).run()
+
+    assert not page.exception
+    assert any(image in t.value for t in page.text)
+    assert not any(image in m.value for m in page.markdown)

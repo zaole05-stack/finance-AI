@@ -89,7 +89,7 @@ from finance_ai.core.testrun import (
     get_test_run,
     list_test_runs,
 )
-from finance_ai.decision.agent import NO_PRICE, MarketCapLookup, holdings_from_orders
+from finance_ai.decision.agent import NO_MARKET_CAP, MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
@@ -124,37 +124,56 @@ class IncompleteScan(Exception):
 # einer Sperre der SEC scheitern alle, und die Zeile soll lesbar bleiben.
 NAMED_FAILURES = 5
 
+# Scheitern so viele Abrufe hintereinander, gilt das als Sperre oder Ausfall der SEC: Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
+BLOCKED_AFTER = 5
+
 # So weit vor den letzten Scan liest jeder Scan den Feed noch einmal. Die SEC
 # zeigt eine Meldung erst nach ihrem Zeitstempel: Am 18.12.2026 fehlte eine von
 # 21:32:56 Uhr New York in einem späteren Abruf. Ohne Überlappung ginge sie verloren.
 FEED_OVERLAP = timedelta(minutes=30)
 
+# So lange wartet der Lauf auf eine gesperrte Datenbank. Mit den 5 Sekunden von
+# sqlite3 fehlten sonst das Protokoll, der Pilot und das Lebenszeichen.
+LOCK_WAIT_MS = 60_000
+
 
 class _WatchedDownloads:
     """Reicht Abrufe von Meldungen an den Client weiter und merkt sich die gescheiterten.
 
-    Der Experte überspringt eine Meldung, deren Abruf scheitert, mit einer
-    Warnung, und eine, die es nicht gibt, ganz still. Ohne diese Liste erführe
-    der Lauf nie, dass ihm eine fehlt.
+    Der Experte überspringt eine Meldung, deren Abruf scheitert oder die er nicht
+    lesen kann, mit einer Warnung, und eine, die es nicht gibt, ganz still. Ohne
+    diese Liste erführe der Lauf nie, dass ihm eine fehlt.
     """
 
     def __init__(self, client) -> None:
         self._client = client
         self._fetched: set[str] = set()
         self.failed: dict[str, str] = {}  # Nummer der Meldung -> Grund
+        self._errors = 0  # Netzfehler in Folge
+
+    @property
+    def blocked(self) -> bool:
+        return self._errors >= BLOCKED_AFTER
 
     def get(self, url: str) -> str | None:
         accession = url.rsplit("/", 1)[-1].removesuffix(".txt")
+        if self.blocked:
+            self._missing(accession, "nicht mehr versucht")
+            raise OSError("nicht mehr versucht, die SEC antwortet nicht")
         try:
             text = self._client.get(url)
         except OSError as error:
+            self._errors += 1
             self._missing(accession, str(error))
             raise
-        if text:
+        self._errors = 0
+        if not text:
+            self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
+        elif not _readable(accession, text):
+            self._missing(accession, "nicht lesbar")
+        else:
             self._fetched.add(accession)
             self.failed.pop(accession, None)
-        else:
-            self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
         return text
 
     def _missing(self, accession: str, why: str) -> None:
@@ -171,6 +190,21 @@ class _WatchedDownloads:
             f"{count} Meldungen ist gescheitert, sie fehlen"
         )
         return f"Der Abruf von {which}: {', '.join(named[:NAMED_FAILURES])}{more}."
+
+
+def _readable(accession: str, text: str) -> bool:
+    """Kann der Experte die Meldung lesen? Was er nach der Branche ohnehin weglässt, zählt als gelesen."""
+    from finance_ai.data.form4 import parse_form4
+    from finance_ai.data.sec_edgar import FilingRef, parse_submission
+    from finance_ai.experts.insider import EXCLUDED_SIC
+
+    try:
+        filing = parse_submission(FilingRef(accession, "", ""), text)
+        if filing.issuer_sic is not None and filing.issuer_sic not in EXCLUDED_SIC:
+            parse_form4(filing.xml)
+    except (ValueError, ArithmeticError):
+        return False
+    return True
 
 
 Clock = Callable[[], datetime]
@@ -314,7 +348,7 @@ def run_once(
                 orders = sum(len(d.orders) for d in decisions)
                 unavailable = sorted({
                     d.signals[sid].ticker
-                    for d in decisions for sid, reason in d.deferred if reason != NO_PRICE
+                    for d in decisions for sid, reason in d.deferred if reason.startswith(NO_MARKET_CAP)
                 })
                 if unavailable:
                     errors.append(
@@ -488,13 +522,15 @@ def edgar_scan(
     für immer.
 
     Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
-    5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
-    übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
+    5xx nach den Wiederholungen des Clients, 404, leere Antwort) oder lässt sie
+    sich nicht lesen, zählen die übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
     Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. In der
     Überlappung kann er auch eine nennen, die der letzte Scan schon gelesen hat. Der
     Zeitraum rückt trotzdem vor. Ihn festzuhalten hieße, in jedem Lauf alles
     seit dem letzten vollständigen Scan neu zu laden, und jeder neue
-    Abruffehler dabei hielte ihn weiter fest.
+    Abruffehler dabei hielte ihn weiter fest. Scheitern dagegen
+    `BLOCKED_AFTER` Abrufe hintereinander, ist die SEC gesperrt oder gestört:
+    Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
 
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
@@ -544,9 +580,11 @@ def edgar_scan(
         if downloads.failed:
             reasons.append(downloads.reason())
         if reasons:
-            raise IncompleteScan(
-                signals, " ".join(reasons), complete_until=done if open_gap else now
-            )
+            until = done if open_gap else now
+            if downloads.blocked:
+                reasons.append("Die SEC antwortet nicht. Der nächste Lauf holt den Zeitraum nach.")
+                until = None
+            raise IncompleteScan(signals, " ".join(reasons), complete_until=until)
         return signals
 
     return scan
@@ -858,7 +896,7 @@ def history_checked(conn: sqlite3.Connection, run: TestRun, scan: Scan) -> Scan:
     """Scannt erst, wenn die Insider-Historie für die Einstufung vollständig ist.
 
     Ein gespeichertes Signal behält seinen Tag. Fehlen der Historie Tage, wäre
-    ein Routinekäufer für immer `unclassified` und käme ins Hauptportfolio.
+    ein Routinekäufer für immer `unclassified` und fehlte in Haupt- und Kontroll-Portfolio.
     Deshalb wartet der Scan, bis die Lücke geladen ist; der Lauf meldet den
     Fehler, und der nächste Lauf scannt ab derselben Stelle (Beschluss 14).
     Geprüft werden alle Jahre, aus denen der Scan Signale liefern kann.
@@ -896,19 +934,21 @@ def next_year_gaps(conn: sqlite3.Connection, run: TestRun, now: datetime) -> str
 def _run(conn: sqlite3.Connection, args, backup_dir: Path, clock: Clock) -> int:
     from finance_ai.config import sec_user_agent
     from finance_ai.data.sec_edgar import EdgarClient
-    from finance_ai.decision.agent import yahoo_market_cap
+    from finance_ai.decision.market_cap import sec_market_cap
     from finance_ai.pilot.lauf import nach_dem_lauf
     from finance_ai.regime.check import check_im_lauf
 
     run = _require_run(conn, args.testlauf)
     prices = CachedPriceSource(conn, adjust=True)
+    client = EdgarClient(sec_user_agent())
+    companies = _paths(args)[0].parent / "betrieb_firmen"
     result = run_once(
         conn, run,
         history_checked(conn, run, edgar_scan(
-            EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
+            client, history_classifier(conn), history_recorder(conn),
             test_start=run.started_at,
         )),
-        prices, yahoo_market_cap, backup_dir,
+        prices, sec_market_cap(conn, client, prices, companies), backup_dir,
     )
     print(_line(result, run))
     pilot = nach_dem_lauf(conn, run, prices, clock())
@@ -1198,6 +1238,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = lambda: datetime.now(
         return _check_heartbeat()
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(db, backup_dir=backup_dir)
+    conn.execute(f"PRAGMA busy_timeout = {LOCK_WAIT_MS}")
     try:
         if args.command == "startklar":
             return _ready(conn, args, db, backup_dir, clock())

@@ -2,13 +2,13 @@
 
 Ein Testlauf friert seine Einstellungen ein (core/testrun.py). Ein Teil der
 Strategie steht aber im Code: welche Insider-Käufe ein Signal werden und wie
-Routinekäufer erkannt werden. Ändert sich das während eines Testlaufs, misst
+Routinekäufer erkannt werden. Auch Budget und Warteregel der Entscheidung stehen dort. Ändert sich das während eines Testlaufs, misst
 er eine andere Strategie als die, mit der er begonnen hat.
 
 Deshalb speichert der Testlauf beim Anlegen `code_rules()`, und
 `run_test_run` vergleicht vor jeder Entscheidung den Fingerabdruck. Weicht er
-ab, braucht es einen neuen Testlauf. Der Backtest soll dieselbe Funktion
-nutzen, damit beide dasselbe Regelwerk meinen.
+ab, braucht es einen neuen Testlauf. Der Backtest nutzt dieselbe Funktion,
+damit beide dasselbe Regelwerk meinen.
 
 Neue Regeln im Code gehören hier hinein. Sonst sind sie nicht eingefroren.
 """
@@ -20,6 +20,7 @@ import json
 from collections.abc import Mapping
 
 from finance_ai.core import insider_history
+from finance_ai.decision import agent
 from finance_ai.experts import insider
 
 
@@ -29,8 +30,14 @@ def code_rules() -> dict:
         "Insider": {
             "Mindestbetrag": str(insider.DEFAULT_MIN_VALUE),
             "ausgeschlossene_SIC": sorted(insider.EXCLUDED_SIC),
-            "Konfidenz": [insider.DEFAULT_CONFIDENCE, insider.TOP_EXECUTIVE_CONFIDENCE],
-            "Top-Titel": list(insider.TOP_TITLES),
+            "Konfidenz": insider.CONFIDENCE,
+        },
+        # Die Logik steht in decision/agent.py und decision/run.py. Ändert sie sich, hier anpassen.
+        "Entscheidung": {
+            "Budget": f"Depotwert / Plätze x {agent.COST_BUFFER}, höchstens freies Geld / freie Plätze",
+            "Depotwert": "verzögertes Konto nach Verkauf aller Bestände",
+            "Börsenwert": "Aktienzahl laut SEC x letzter Kurs, Kürzel beim Emittenten geführt",
+            "Kein freier Platz": "offen bis zum höchsten Signalalter",
         },
         "Routine": {
             "Vorjahre": insider_history.ROUTINE_YEARS,

@@ -20,6 +20,7 @@ vollständigen Antworten. Diese sind bei großen Firmen mehrere MB groß.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from enum import Enum
@@ -178,11 +179,18 @@ def _shares(facts: dict | None) -> tuple[ShareCount, ...]:
     return tuple(sorted(counts, key=lambda s: (s.filed, s.end, s.cover_page)))
 
 
-def load_company(client: Client, cik: str, cache_dir: Path) -> CompanyInfo | None:
-    """Firmendaten aus dem Zwischenspeicher oder von der SEC. None, wenn unbekannt."""
+def load_company(
+    client: Client, cik: str, cache_dir: Path, max_age: timedelta | None = None
+) -> CompanyInfo | None:
+    """Firmendaten aus dem Zwischenspeicher oder von der SEC. None, wenn unbekannt.
+
+    Ohne `max_age` gilt der Zwischenspeicher unbegrenzt, so wie es der Backtest braucht.
+    """
     padded = f"{int(cik):010d}"
     cache = cache_dir / f"CIK{padded}.json"
-    if cache.exists():
+    if cache.exists() and (
+        max_age is None or time.time() - cache.stat().st_mtime < max_age.total_seconds()
+    ):
         return _from_cache(json.loads(cache.read_text(encoding="utf-8")))
     raw = client.get(f"{SUBMISSIONS}CIK{padded}.json")
     if not raw:

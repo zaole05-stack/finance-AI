@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal as D
 from types import SimpleNamespace
 
@@ -38,14 +38,20 @@ class Kurse:
     def __init__(self, broker): self.broker = broker
     def letzter_kurs(self, ticker):
         preis = self.broker.prices.get(ticker)
-        return None if preis is None else Kurs(preis, self.zeit)
-    zeit = datetime.max.replace(tzinfo=UTC)  # nie zu alt, solange ein Test nichts anderes setzt
+        return None if preis is None else Kurs(preis, self.zeit or self.jetzt)
+    zeit = None  # ganz frisch, solange ein Test nichts anderes setzt
+
+
+class Handel(PaperHandel):
+    def kaufen(self, s, now):
+        self.kurse.jetzt = now
+        return super().kaufen(s, now)
 
 
 def welt(preise=None, cash="5000"):
     conn = buch.connect()
     broker = FakeBroker(D(cash), preise or {"ABC": D("20")})
-    return conn, broker, PaperHandel(conn, broker, Kurse(broker))
+    return conn, broker, Handel(conn, broker, Kurse(broker))
 
 
 def trades_in_abc(monkeypatch, handel, *nummern):
@@ -485,14 +491,14 @@ def test_raeumen_zehn_minuten_vor_schluss():
 
 def test_neustart_verkauft_ueberfaellige_position_sofort():
     conn, broker, _ = gekauft()
-    neu = PaperHandel(conn, broker, Kurse(broker))
+    neu = Handel(conn, broker, Kurse(broker))
     neu.schritt(T0 + timedelta(minutes=40))
     assert broker.positions() == {}
 
 
 def test_neustart_kauft_nicht_noch_einmal():
     conn, broker, _ = gekauft()
-    neu = PaperHandel(conn, broker, Kurse(broker))
+    neu = Handel(conn, broker, Kurse(broker))
     neu.kaufen(sichtung(), T0 + timedelta(seconds=5))
     assert broker.positions() == {"ABC": D("25")}
 
@@ -521,7 +527,7 @@ def test_kein_nachkauf_solange_ein_alter_kauf_ungeklaert_ist():
     conn, broker, handel = welt()
     broker.timeout_next()
     handel.kaufen(sichtung(), T0)
-    neu = PaperHandel(conn, broker, Kurse(broker))
+    neu = Handel(conn, broker, Kurse(broker))
     morgen_offen = T0 + timedelta(days=1) - timedelta(minutes=25)
     assert neu.kaufen(weitere(2), morgen_offen) == "bestand_offen"
     assert broker.positions() == {"ABC": D("25")} and len(broker.received) == 1
@@ -778,7 +784,7 @@ def test_absturz_vor_dem_senden_des_verkaufs_wird_nach_einer_minute_nachgeholt(m
         m.setattr(handel.journal, "send", absturz)
         with pytest.raises(RuntimeError):
             handel.schritt(T0 + timedelta(minutes=30))
-    neu = PaperHandel(conn, broker, Kurse(broker))
+    neu = Handel(conn, broker, Kurse(broker))
     neu.schritt(T0 + timedelta(minutes=31))
     assert broker.positions() == {} and len(broker.received) == 2
 
@@ -822,7 +828,7 @@ def test_notverkauf_sendet_nichts_solange_ein_ausgang_unbekannt_ist():
 
 def test_notverkauf_und_lauf_verkaufen_dieselbe_position_nicht_doppelt(monkeypatch):
     conn, broker, handel = gekauft()
-    zweiter = PaperHandel(conn, broker, Kurse(broker))
+    zweiter = Handel(conn, broker, Kurse(broker))
     echt = broker.positions
 
     def positions():
@@ -909,7 +915,7 @@ def test_notverkauf_mit_unbekanntem_ausgang_gilt_nicht_als_verkauft():
 @pytest.mark.parametrize("geklaert", [False, True])
 def test_notverkauf_laesst_stuecke_eines_neuen_kaufs_liegen(monkeypatch, geklaert):
     conn, broker, handel = welt()
-    lauf = PaperHandel(conn, broker, Kurse(broker))
+    lauf = Handel(conn, broker, Kurse(broker))
     echt = broker.positions
 
     def positions():
@@ -927,7 +933,7 @@ def test_notverkauf_laesst_stuecke_eines_neuen_kaufs_liegen(monkeypatch, geklaer
 
 def test_notverkauf_verkauft_den_eigenen_trade_und_laesst_den_neuen_kauf_liegen(monkeypatch):
     conn, broker, handel = gekauft()
-    lauf = PaperHandel(conn, broker, Kurse(broker))
+    lauf = Handel(conn, broker, Kurse(broker))
     echt = broker.positions
 
     def positions():
@@ -1077,7 +1083,7 @@ def test_ausbuchen_nennt_einen_rest_beim_broker():
 
 def test_ausbuchen_kommt_einem_verkauf_des_laufs_nicht_in_die_quere(monkeypatch):
     conn, broker, handel = gekauft()
-    lauf = PaperHandel(conn, broker, Kurse(broker))
+    lauf = Handel(conn, broker, Kurse(broker))
     echt = broker.positions
 
     def positions():
@@ -1095,7 +1101,7 @@ def test_ausbuchen_kommt_einem_verkauf_des_laufs_nicht_in_die_quere(monkeypatch)
 def test_ausbuchen_schluckt_keinen_verkauf_der_gerade_ausgefuehrt_wurde(monkeypatch):
     """Der Lauf sendet nach der Prüfung auf laufende Orders, Alpaca führt sofort aus."""
     conn, broker, handel = gekauft()
-    lauf = PaperHandel(conn, broker, Kurse(broker))
+    lauf = Handel(conn, broker, Kurse(broker))
     echt = handel._ticker_abschliessen
 
     def abschliessen(ticker, now):
@@ -1434,7 +1440,7 @@ def test_kein_kauf_solange_ein_verkauf_im_ticker_ungeklaert_ist():
 def test_nach_dem_ausbuchen_beginnt_die_wartezeit_fuer_einen_neuen_trade_von_vorn():
     """`ausbuchen` läuft in einem anderen Prozess, der Lauf hat den Ticker noch gemerkt."""
     conn, broker, lauf, now = ohne_bestand()
-    PaperHandel(conn, broker, Kurse(broker)).ausbuchen("ABC", now)
+    Handel(conn, broker, Kurse(broker)).ausbuchen("ABC", now)
     lauf.schritt(now)
     buch.freigeben(conn, now)
     assert lauf.kaufen(weitere(2), now) is None
@@ -1442,3 +1448,28 @@ def test_nach_dem_ausbuchen_beginnt_die_wartezeit_fuer_einen_neuen_trade_von_vor
     broker._positions.clear()
     lauf.schritt(now + timedelta(minutes=30))
     assert "Bestand fehlt: ABC" not in buch.sperrgruende(conn, "halt")
+
+
+def test_teilverkauf_mit_verlust_zaehlt_sofort_und_nur_einmal():
+    """Sonst greift der Tagesverlust erst, wenn auch das letzte Stück verkauft ist."""
+    conn, broker, handel = gekauft()  # 25 Stück zu 20 USD
+    broker.prices["ABC"] = D("5")
+    broker.fill_next_partially(D("10"))
+    handel.schritt(T0 + timedelta(minutes=30))
+    handel.schritt(T0 + timedelta(minutes=30, seconds=1))
+    assert papertrades(conn)[0].verkauft_at is None
+    assert verlust(conn) == verlust(conn, tag=date(2027, 1, 6)) == D("150")
+    assert verlust(conn, tag=date(2027, 1, 7)) == D("0")
+    assert verlust(conn, seit=T0 + timedelta(hours=1)) == D("0")
+    for s in (30, 60, 61):
+        handel.schritt(T0 + timedelta(minutes=30, seconds=s))
+    trade = papertrades(conn)[0]
+    assert trade.verkauft_at is not None and verlust(conn) == trade.kosten - trade.erloes == D("375")
+
+
+@pytest.mark.parametrize("voraus, grund", [(5, None), (6, "kurs_aus_zukunft")])
+def test_kurs_aus_der_zukunft_gilt_nicht_als_frisch(voraus, grund):
+    conn, broker, handel = welt()
+    handel.kurse.zeit = T0 + timedelta(seconds=voraus)
+    assert handel.kaufen(sichtung(), T0) == grund
+    assert len(broker.received) == (grund is None)

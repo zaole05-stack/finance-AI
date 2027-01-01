@@ -15,9 +15,8 @@ import streamlit as st
 from finance_ai.core import storage
 from finance_ai.core.models import Side
 from finance_ai.core.settings import Settings, load_settings, save_settings
-from finance_ai.dashboard import backtest_view, data
+from finance_ai.dashboard import backtest_view, data, testlauf_view
 from finance_ai.decision.agent import DecisionRules
-from finance_ai.evaluation.report import TEST_DURATION
 from finance_ai.paper_trading.costs import CostModel
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
@@ -34,14 +33,12 @@ def page_overview(view: data.Overview) -> None:
     if view.error:
         st.warning(view.error)
     if view.test_start is None:
-        st.info("Noch keine Orders. Der Test beginnt mit der ersten Order.")
+        st.info("Noch keine Orders außerhalb der Testläufe. Testläufe stehen im Tab „Testläufe“.")
         return
     elapsed = (view.at - view.test_start).days
     st.caption(
-        f"Teststart {when(view.test_start)} · Tag {elapsed} von {TEST_DURATION.days} · "
-        f"Stand {when(view.at)}"
+        f"Teststart {when(view.test_start)} · Tag {elapsed} · Stand {when(view.at)}"
     )
-    st.progress(min(elapsed / TEST_DURATION.days, 1.0))
     for w in view.warnings:
         (st.error if w.level == "error" else st.info)(w.text)
     if not view.reports:
@@ -57,16 +54,15 @@ def page_overview(view: data.Overview) -> None:
                 "ETF": pct(r.benchmark_return),
                 "Vorsprung (verzögert)": pct(r.excess_delayed),
                 "Kosten der Freigabe": pct(r.approval_cost),
-                "Urteil": str(r.verdict),
             }
             for r in view.reports
         ],
         hide_index=True,
-        use_container_width=True,
     )
     st.caption(
+        "Nur Portfolios außerhalb der Testläufe, gerechnet mit den heutigen Einstellungen. "
         "Renditen nach Gebühren, Slippage und Steuern (Liquidationswert). Maßgeblich "
-        "für das Urteil ist die verzögerte Ausführung (1 Stunde Freigabe)."
+        "ist die verzögerte Ausführung (1 Stunde Freigabe)."
     )
 
 
@@ -82,7 +78,7 @@ def page_briefings(conn) -> None:
             for order in run.orders:
                 verb = "Kauf" if order.side is Side.BUY else "Verkauf"
                 st.markdown(f"#### {verb} {order.quantity.normalize():f} {order.ticker}")
-                st.markdown(order.rationale)
+                st.text(order.rationale)  # enthält Freitext aus der Meldung, daher kein Markdown
             if run.rejected:
                 st.markdown("#### Nicht gekauft")
                 for reason, rows in sorted(run.rejected.items()):
@@ -115,7 +111,6 @@ def page_signals(conn) -> None:
             for s in sorted(signals, key=lambda s: s.observed_at, reverse=True)
         ],
         hide_index=True,
-        use_container_width=True,
         column_config={"Quelle": st.column_config.LinkColumn("Quelle", display_text="öffnen")},
     )
 
@@ -123,8 +118,8 @@ def page_signals(conn) -> None:
 def page_settings(conn, settings: Settings) -> None:
     rules, costs = settings.rules, settings.costs
     st.caption(
-        "Regeln wirken auf künftige Entscheidungen. Startkapital, Kosten, ETF und "
-        "Teststart ändern auch die Auswertung rückwirkend."
+        "Vorlage für den nächsten Testlauf. Angelegte Testläufe behalten ihre eingefrorenen "
+        "Einstellungen. Die Übersicht rechnet mit den Werten hier, auch rückwirkend."
     )
     with st.form("settings"):
         st.markdown("#### Vergleich")
@@ -186,7 +181,7 @@ def page_settings(conn, settings: Settings) -> None:
 
 
 def _table(rows: list[dict]) -> None:
-    st.dataframe(rows, hide_index=True, use_container_width=True)
+    st.dataframe(rows, hide_index=True)
 
 
 def page_backtest() -> None:
@@ -250,7 +245,6 @@ def page_backtest() -> None:
         st.dataframe(
             [{**s, "Vorsprung": None if s["Vorsprung"] is None else s["Vorsprung"] * 100} for s in v.signals],
             hide_index=True,
-            use_container_width=True,
             column_config={
                 "Quelle": st.column_config.LinkColumn("Quelle", display_text="öffnen"),
                 "Vorsprung": st.column_config.NumberColumn("Vorsprung (Pp)", format="%+.1f"),
@@ -262,6 +256,80 @@ def page_backtest() -> None:
         _table(v.regelwerk)
     st.markdown("#### Alle Läufe")
     _table(v.runs)
+
+
+def page_test_runs(conn, prices, at: datetime) -> None:
+    runs = {r.id: r for r in testlauf_view.list_runs(conn)}
+    if not runs:
+        st.info("Noch kein Testlauf. Anlegen mit `python -m finance_ai.betrieb testlauf-anlegen` "
+                "(docs/BETRIEB.md).")
+        return
+    chosen = st.selectbox("Testlauf", list(runs), key="testlauf",
+                          format_func=lambda i: f"{runs[i].name} ({i})")
+    v = testlauf_view.view(conn, runs[chosen], prices, at)
+    state = f"beendet {when(v.run.ended_at)}" if v.run.is_ended else "läuft"
+    st.caption(f"Start {when(v.run.started_at)} · {state} · Verantwortlich: {v.run.owner} · "
+               f"Stand {when(v.at)}")
+    if v.changed_rules:
+        effect = "" if v.run.is_ended else ", dieser Testlauf entscheidet nicht mehr"
+        st.error(f"Regeln im Code weichen vom eingefrorenen Stand ab{effect}: "
+                 + ", ".join(v.changed_rules))
+    if v.error:
+        st.warning(v.error)
+    if v.without_quote:
+        st.warning("Seit über 7 Tagen ohne Kurs: " + ", ".join(v.without_quote) + ". Bleibt das nach "
+                   "„Kurse aktualisieren“ so, wird die Aktie wohl nicht mehr gehandelt. Die Order "
+                   "bleibt offen, ein Bestand zählt mit dem letzten Kurs.")
+
+    st.markdown("#### Portfolios")
+    if any(p.report and p.report.benchmark_pending for p in v.portfolios):
+        st.info("Der ETF hat seit Teststart noch keinen Kurs. Er wird zum ersten Kurs gekauft.")
+    _table([
+        {
+            "Portfolio": p.key,
+            "Zählt fürs Urteil": "ja" if p.counts_for_verdict else "nein, nur Beobachtung",
+            "Rendite verzögert": pct(r.return_delayed) if r else "–",
+            "ETF": pct(r.benchmark_return) if r else "–",
+            "Vorsprung (verzögert)": pct(r.excess_delayed) if r else "–",
+            "Rendite sofort": pct(r.return_immediate) if r else "–",
+            "Orders": str(r.orders) if r else "–",
+            "Offen (verzögert)": str(r.pending_delayed) if r else "–",
+            "Abgelehnt (verzögert)": str(r.rejected_delayed) if r else "–",
+            "Signale": p.signals,
+        }
+        for p in v.portfolios
+        for r in [p.report]
+    ])
+    st.caption("Nur Orders dieses Testlaufs, gerechnet mit seinen eingefrorenen Einstellungen. "
+               "Nach Gebühren, Slippage und Steuern (Liquidationswert). „–“: noch keine Orders "
+               "oder Kurse fehlen.")
+
+    st.markdown("#### Letzte Läufe")
+    if v.operations:
+        _table([
+            {
+                "Start": when(o.started_at),
+                "Neue Signale": o.new_signals,
+                "Orders": o.orders,
+                "Ohne Kurs": ", ".join(o.missing_prices),
+                "Fehler": o.error or "",
+            }
+            for o in v.operations
+        ])
+    else:
+        st.caption("Noch kein Lauf im Protokoll.")
+
+    st.markdown("#### Bug-Fixes")
+    if v.bugfixes:
+        _table([
+            {"Zeitpunkt": when(f.fixed_at), "Regel": f.rule, "Grund": f.reason, "Commit": f.commit}
+            for f in v.bugfixes
+        ])
+    else:
+        st.caption("Keine eingetragen.")
+
+    with st.expander("Eingefrorene Regeln"):
+        _table(v.rules)
 
 
 def main() -> None:
@@ -284,11 +352,13 @@ def main() -> None:
             else:
                 st.success("Kurse aktuell.")
 
-    overview, briefings, signals, backtest, config = st.tabs(
-        ["Übersicht", "Briefings", "Signale", "Backtest", "Einstellungen"]
+    overview, test_runs, briefings, signals, backtest, config = st.tabs(
+        ["Übersicht", "Testläufe", "Briefings", "Signale", "Backtest", "Einstellungen"]
     )
     with overview:
         page_overview(data.overview(conn, settings, prices))
+    with test_runs:
+        page_test_runs(conn, prices, datetime.now(UTC))
     with briefings:
         page_briefings(conn)
     with signals:

@@ -16,7 +16,8 @@ from pathlib import Path
 from finance_ai.core import storage
 from finance_ai.core.models import Order
 from finance_ai.core.settings import Settings
-from finance_ai.evaluation.report import PortfolioReport, Verdict, evaluate
+from finance_ai.core.testrun import list_test_runs
+from finance_ai.evaluation.report import PortfolioReport, evaluate
 from finance_ai.paper_trading.market_data import CachedPriceSource
 from finance_ai.paper_trading.prices import NoPriceError, PriceSource
 
@@ -63,13 +64,19 @@ def test_start(conn: sqlite3.Connection, settings: Settings) -> datetime | None:
 def overview(
     conn: sqlite3.Connection, settings: Settings, prices: PriceSource, at: datetime | None = None
 ) -> Overview:
+    """Die Portfolios außerhalb der Testläufe, mit den heutigen Einstellungen.
+
+    Testläufe haben eigene, eingefrorene Einstellungen und stehen in ihrem Tab.
+    """
     at = at or datetime.now(UTC)
-    start = test_start(conn, settings)
-    if start is None:
+    in_runs = {run.portfolio(spec) for run in list_test_runs(conn) for spec in run.portfolios}
+    orders = [o for o in storage.list_orders(conn) if o.portfolio not in in_runs]
+    if not orders:
         return Overview(at, None, [], [])
+    start = settings.test_start or orders[0].created_at
     try:
         reports = evaluate(
-            storage.list_orders(conn),
+            orders,
             prices,
             settings.benchmark_ticker,
             start,
@@ -89,12 +96,6 @@ def warnings(reports: list[PortfolioReport]) -> list[Warning_]:
             Warning_("info", "", "Der ETF hat seit Teststart noch keinen Kurs. Er wird zum ersten Kurs gekauft.")
         )
     for r in reports:
-        if r.verdict is Verdict.STOP:
-            result.append(
-                Warning_("error", r.portfolio, f"Abbruchregel greift: {r.portfolio} einstellen.")
-            )
-        elif r.verdict is Verdict.BEHIND:
-            result.append(Warning_("info", r.portfolio, f"{r.portfolio} liegt hinter dem ETF."))
         if r.pending_immediate or r.pending_delayed:
             result.append(
                 Warning_(
@@ -146,9 +147,10 @@ def portfolios(conn: sqlite3.Connection) -> list[str]:
 
 
 def tracked_tickers(conn: sqlite3.Connection, settings: Settings) -> set[str]:
-    """Alle Ticker, für die Kurse gebraucht werden: Orders plus Vergleichs-ETF."""
+    """Alle Ticker, für die Kurse gebraucht werden: Orders plus Vergleichs-ETFs, auch eingefrorene."""
     tickers = {o.ticker for o in storage.list_orders(conn)}
     tickers.add(settings.benchmark_ticker)
+    tickers.update(run.settings.benchmark_ticker for run in list_test_runs(conn))
     return tickers
 
 
@@ -156,7 +158,8 @@ def refresh_prices(
     conn: sqlite3.Connection, settings: Settings, source: CachedPriceSource, at: datetime
 ) -> list[str]:
     """Lädt Stundenkurse ab Teststart für alle Ticker. Gibt die Ticker ohne Kurse zurück."""
-    start = test_start(conn, settings) or at
+    starts = [run.started_at for run in list_test_runs(conn)]
+    start = min([test_start(conn, settings) or at, *starts])
     missing = []
     for ticker in sorted(tracked_tickers(conn, settings)):
         try:

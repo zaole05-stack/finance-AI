@@ -4,11 +4,13 @@ Geprüft wird nur, welche Signale entstehen und welchen Status sie haben.
 Renditen kommen erst in Schritt 6.
 """
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
 
+from finance_ai.core.models import OPPORTUNISTIC, ROUTINE, UNCLASSIFIED
 from finance_ai.data.form4 import Form4, Owner, Transaction
 from finance_ai.data.sec_company import CompanyInfo, Event, MissingPrice, ShareCount
 from finance_ai.data.sec_insider_datasets import DatasetFiling
@@ -92,7 +94,7 @@ def test_stress_section_does_not_need_market_cap():
 
 @pytest.mark.parametrize(
     ("day", "section"),
-    [(date(2005, 12, 30), None), (date(2006, 1, 3), bt.Section.STRESS),
+    [(date(2008, 12, 31), None), (date(2009, 1, 2), bt.Section.STRESS),
      (date(2011, 6, 30), bt.Section.STRESS), (date(2011, 7, 1), bt.Section.VERDICT),
      (date(2026, 9, 30), bt.Section.VERDICT), (date(2026, 10, 1), None)],
 )
@@ -147,7 +149,36 @@ def test_build_signals_skips_unknown_companies_and_counts_them():
     filings = [filing(cik="1", n=1), filing(cik="2", n=2)]
     result = bt.build_signals(filings, {"1": company("1")}.get, FakePrices(), HOLD, NOW)
     assert [s.signal.id for s in result.signals] == ["insider:0000000000-15-000001"]
-    assert result.no_company == 1
+    assert (result.no_company, result.outside_period) == (1, 0)
+
+
+def test_build_signals_counts_filings_outside_the_backtest_period():
+    filings = [
+        filing(cik="1", n=n, day=day)
+        for n, day in enumerate([date(2005, 12, 30), bt.END, date(2026, 10, 1)], 1)
+    ]
+    result = bt.build_signals(filings, {"1": company("1")}.get, FakePrices(), HOLD, NOW)
+    assert (len(result.signals), result.outside_period) == (1, 2)
+
+
+@pytest.mark.parametrize("pattern", [ROUTINE, UNCLASSIFIED, OPPORTUNISTIC])
+def test_build_signals_keeps_only_what_the_test_run_buys(pattern):
+    asked = []
+
+    def pattern_of(owner_cik, issuer_cik, at):
+        asked.append((owner_cik, issuer_cik, at.date()))
+        return pattern
+
+    owner = replace(CEO, cik="77")
+    f = filing()
+    f = replace(f, form4=replace(f.form4, owners=(owner,)))
+    result = bt.build_signals([f], {"1": company("1")}.get, FakePrices(), HOLD, NOW, pattern_of)
+
+    kept = pattern == OPPORTUNISTIC
+    assert (len(result.signals), result.excluded_pattern) == (int(kept), int(not kept))
+    assert set(asked) == {("77", "1", DAY)}
+    if kept:
+        assert result.signals[0].signal.tags == {OPPORTUNISTIC}
 
 
 def test_signal_knows_later_bankruptcy_and_takeover_for_the_report():

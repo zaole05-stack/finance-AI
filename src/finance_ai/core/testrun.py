@@ -20,7 +20,14 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from finance_ai.core.models import MAIN_PORTFOLIO, ROUTINE, Signal, require_tags, shadow_portfolio
+from finance_ai.core.models import (
+    EXCLUDED_PATTERNS,
+    MAIN_PORTFOLIO,
+    ROUTINE,
+    Signal,
+    require_tags,
+    shadow_portfolio,
+)
 from finance_ai.core.settings import Settings, settings_from_json, settings_to_json
 from finance_ai.core.storage import from_db_time, to_db_time
 
@@ -121,17 +128,17 @@ ROUTINE_CONTROL = "kontrolle:routine"
 
 
 def default_portfolios(experts: Iterable[str]) -> tuple[PortfolioSpec, ...]:
-    """Portfolios nach Beschluss 17.
+    """Portfolios nach Beschluss 17 und E3.
 
     Haupt-Portfolio über alle Experten und ein Schattenportfolio je Experte,
-    jeweils ohne Routinekäufe. Ist der Insider-Experte dabei, kommt ein
+    jeweils nur mit opportunistischen Insider-Käufen: Routinekäufe und Käufe von
+    Personen ohne dreijährige Historie fallen weg. Ist der Insider-Experte dabei, kommt ein
     Kontroll-Portfolio nur mit Routinekäufen dazu, das nur beobachtet.
     """
     names = sorted(set(experts))
-    no_routine = frozenset({ROUTINE})
-    specs = [PortfolioSpec(MAIN_PORTFOLIO, exclude_tags=no_routine)]
+    specs = [PortfolioSpec(MAIN_PORTFOLIO, exclude_tags=EXCLUDED_PATTERNS)]
     specs += [
-        PortfolioSpec(shadow_portfolio(e), experts=frozenset({e}), exclude_tags=no_routine)
+        PortfolioSpec(shadow_portfolio(e), experts=frozenset({e}), exclude_tags=EXCLUDED_PATTERNS)
         for e in names
     ]
     if "insider" in names:
@@ -140,7 +147,7 @@ def default_portfolios(experts: Iterable[str]) -> tuple[PortfolioSpec, ...]:
                 ROUTINE_CONTROL,
                 experts=frozenset({"insider"}),
                 counts_for_verdict=False,
-                include_tags=no_routine,
+                include_tags=frozenset({ROUTINE}),
             )
         )
     return tuple(specs)

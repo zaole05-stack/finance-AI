@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from finance_ai.core import storage
-from finance_ai.core.models import MAIN_PORTFOLIO, ROUTINE, shadow_portfolio
+from finance_ai.core.models import EXCLUDED_PATTERNS, MAIN_PORTFOLIO, Order, shadow_portfolio
 from finance_ai.core.testrun import PortfolioSpec, TestRun
 from finance_ai.decision.agent import (
     Decision,
@@ -26,6 +26,8 @@ from finance_ai.decision.agent import (
     holdings_from_orders,
 )
 from finance_ai.decision.regelwerk import CodeRulesChangedError, changed_rules, code_rules
+from finance_ai.paper_trading.costs import CostModel
+from finance_ai.paper_trading.engine import simulate
 from finance_ai.paper_trading.market_data import CachedPriceSource
 from finance_ai.paper_trading.prices import NoPriceError, PriceSource
 
@@ -41,19 +43,20 @@ def run_decisions(
     experts: Iterable[str],
     rules: DecisionRules = DecisionRules(),
     market_cap: MarketCapLookup | None = None,
+    costs: CostModel = CostModel(),
 ) -> list[Decision]:
     """Entscheidet für alle Portfolios über offene Signale und speichert das Ergebnis.
 
     Portfolios ohne Testlauf (`main`, `shadow:<experte>`). Für einen Testlauf
     `run_test_run` verwenden.
     """
-    # Beschluss 16: Routinekäufe lehnt auch der Lauf ohne Testlauf ab.
-    no_routine = frozenset({ROUTINE})
-    portfolios = [(MAIN_PORTFOLIO, PortfolioSpec(MAIN_PORTFOLIO, exclude_tags=no_routine))]
+    # Beschluss 16 und E3: gilt auch im Lauf ohne Testlauf.
+    portfolios = [(MAIN_PORTFOLIO, PortfolioSpec(MAIN_PORTFOLIO, exclude_tags=EXCLUDED_PATTERNS))]
     for e in experts:
         name = shadow_portfolio(e)
-        portfolios.append((name, PortfolioSpec(name, experts=frozenset({e}), exclude_tags=no_routine)))
-    return _decide_all(conn, at, prices, portfolios, rules, market_cap, since=None)
+        spec = PortfolioSpec(name, experts=frozenset({e}), exclude_tags=EXCLUDED_PATTERNS)
+        portfolios.append((name, spec))
+    return _decide_all(conn, at, prices, portfolios, rules, costs, market_cap, since=None)
 
 
 def run_test_run(
@@ -87,7 +90,8 @@ def run_test_run(
         )
     portfolios = [(run.portfolio(spec), spec) for spec in run.portfolios]
     return _decide_all(
-        conn, at, prices, portfolios, run.settings.rules, market_cap, since=run.started_at
+        conn, at, prices, portfolios, run.settings.rules, run.settings.costs, market_cap,
+        since=run.started_at,
     )
 
 
@@ -97,6 +101,7 @@ def _decide_all(
     prices: PriceSource,
     portfolios: Iterable[tuple[str, PortfolioSpec]],
     rules: DecisionRules,
+    costs: CostModel,
     market_cap: MarketCapLookup | None,
     since: datetime | None,
 ) -> list[Decision]:
@@ -109,7 +114,8 @@ def _decide_all(
         signals = [s for s in pending if reasons[s.id] is None]
         orders = storage.list_orders(conn, portfolio)
         holdings = holdings_from_orders(orders)
-        decision = decide(portfolio, signals, holdings, at, prices, rules, market_cap)
+        equity = _equity(orders, at, prices, rules, costs)
+        decision = decide(portfolio, signals, holdings, at, prices, rules, market_cap, equity)
         filtered = [s for s in pending if reasons[s.id] is not None]
         if filtered:
             decision = replace(
@@ -131,6 +137,19 @@ def _decide_all(
             storage.save_decision(conn, portfolio, at, decision.orders, decision.outcomes)
         decisions.append(decision)
     return decisions
+
+
+def _equity(
+    orders: list[Order], at: datetime, prices: PriceSource, rules: DecisionRules, costs: CostModel
+) -> Decimal:
+    """Depotwert nach Verkauf aller Bestände, Stand `at`.
+
+    Maßgeblich ist das verzögerte Konto: Es bildet die Freigabe durch den Nutzer ab.
+    """
+    if not orders:
+        return rules.start_cash
+    accounts = simulate(orders, prices, rules.start_cash, costs, until=at)
+    return accounts[orders[0].portfolio].delayed.liquidation_value(at, prices)
 
 
 def _once_per_ticker(lookup: MarketCapLookup) -> MarketCapLookup:

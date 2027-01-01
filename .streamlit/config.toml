@@ -1,0 +1,3 @@
+# Nur dieser Rechner. Das Dashboard hat keine Anmeldung.
+[server]
+address = "localhost"

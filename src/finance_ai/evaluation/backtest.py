@@ -19,6 +19,11 @@ Kurs für den Börsenwert ist der damalige Schlusskurs am Meldetag. Der Status
 selbst nutzt spätere Daten (gibt es Kurse bis zum Verkauf?), er dient nur der
 Messung, nicht der Auswahl.
 
+Wie im Testlauf zählen nur opportunistische Käufe (Entscheidung E3). Die
+Einstufung braucht drei Vorjahre, und die Datensätze der SEC beginnen 2006.
+Deshalb beginnt der Backtest 2009. Davor gäbe es keine Käufe, und leere Depots
+lägen in der Krise nur deshalb vor dem ETF.
+
 Börsenwert ohne Yahoo-Kurs: Aktienzahl mal gemeldeter Kaufpreis. So lässt sich
 die Börsenwert-Grenze auch auf die Signale ohne Kurs anwenden. Sonst gingen in
 die Stufe mit −55 % auch Firmen ein, die das Regelwerk gar nicht kaufen würde.
@@ -33,7 +38,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Protocol
 
-from finance_ai.core.models import Signal
+from finance_ai.core.models import EXCLUDED_PATTERNS, Signal
 from finance_ai.data.sec_company import BANKRUPTCY_FORM, TAKEOVER_FORMS, CompanyInfo, MissingPrice
 from finance_ai.data.sec_insider_datasets import DatasetFiling
 from finance_ai.experts import insider
@@ -44,7 +49,7 @@ from finance_ai.paper_trading.daily_prices import (
     check_price,
 )
 
-START = date(2006, 1, 1)
+START = date(2009, 1, 1)
 STRESS_END = date(2011, 6, 30)  # danach Urteilsabschnitt
 END = date(2026, 9, 30)
 # Für den ersten Filter vor dem Laden der Firmendaten: irgendein zulässiger Code.
@@ -121,6 +126,8 @@ class BacktestSignal:
 class SignalSet:
     signals: list[BacktestSignal] = field(default_factory=list)
     no_company: int = 0  # Meldungen, für die die SEC keine Firmendaten liefert
+    excluded_pattern: int = 0  # Routinekäufe und Käufe ohne dreijährige Historie
+    outside_period: int = 0  # Meldungen vor START oder nach END, nicht ausgewertet
 
 
 def section_for(day: date) -> Section | None:
@@ -129,7 +136,12 @@ def section_for(day: date) -> Section | None:
     return Section.STRESS if day <= STRESS_END else Section.VERDICT
 
 
-def insider_signal(filing: DatasetFiling, sic: str | None, created_at: datetime) -> Signal | None:
+def insider_signal(
+    filing: DatasetFiling,
+    sic: str | None,
+    created_at: datetime,
+    pattern_of: insider.Classify | None = None,
+) -> Signal | None:
     return insider.signal_from_form4(
         filing.form4,
         accession=filing.accession,
@@ -137,6 +149,7 @@ def insider_signal(filing: DatasetFiling, sic: str | None, created_at: datetime)
         observed_at=filing.observed_at,
         issuer_sic=sic,
         created_at=created_at,
+        classify=pattern_of,
     )
 
 
@@ -169,11 +182,12 @@ def classify(
     prices: Prices,
     holding: timedelta,
     created_at: datetime,
+    pattern_of: insider.Classify | None = None,
 ) -> BacktestSignal | None:
     section = section_for(filing.filing_date)
     if section is None:
         return None
-    signal = insider_signal(filing, info.sic, created_at)
+    signal = insider_signal(filing, info.sic, created_at, pattern_of)
     if signal is None:
         return None
     outcome = price_outcome(filing, info, prices, holding)
@@ -232,18 +246,25 @@ def build_signals(
     prices: Prices,
     holding: timedelta,
     created_at: datetime,
+    pattern_of: insider.Classify | None = None,
 ) -> SignalSet:
+    """Mit `pattern_of` bleiben nur die Käufe, die auch der Testlauf zulässt."""
     result = SignalSet()
     for filing in filings:
         if section_for(filing.filing_date) is None:
+            result.outside_period += 1
             continue
-        if insider_signal(filing, ANY_OPERATING_SIC, created_at) is None:
+        candidate = insider_signal(filing, ANY_OPERATING_SIC, created_at, pattern_of)
+        if candidate is None:
             continue  # Regeln ohne Branchencode schon nicht erfüllt, Firma nicht laden
+        if candidate.tags & EXCLUDED_PATTERNS:
+            result.excluded_pattern += 1
+            continue
         info = company_for(filing.issuer_cik)
         if info is None:
             result.no_company += 1
             continue
-        signal = classify(filing, info, prices, holding, created_at)
+        signal = classify(filing, info, prices, holding, created_at, pattern_of)
         if signal is not None:
             result.signals.append(signal)
     return result

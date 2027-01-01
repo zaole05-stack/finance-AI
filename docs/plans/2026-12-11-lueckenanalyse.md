@@ -16,7 +16,7 @@ sind überholt. Der heutige Stand je Befund, geprüft gegen `main` (`f049e3c`):
 | 6 | Gemergt: Lücke vor dem Feed aus den Tagesindizes füllen (#55), gescheiterte Abrufe stehen als Fehler im Protokoll (#58). |
 | 7 | Offen, E8 der Entscheidungsvorlage. |
 | 7a | Offen, E7 der Entscheidungsvorlage. |
-| 8 | Backups gemergt (#39). Die übrigen Punkte sind nicht nachgeprüft. |
+| 8 | Backups gemergt (#39). Nachgeprüft am 01.01.2027: `IncompleteRead` ist behandelt, und `build_signals` zählt Meldungen außerhalb des Zeitraums. Neue Befunde stehen in der [Notiz der Nachtschicht](2027-01-01-nachtschicht.md). |
 | E1–E3 | Offen. `ensure` lädt weiter `period="max"`, der Kursspeicher läuft nicht mit WAL. |
 | E4 | Gemergt (#39): 7 Tageskopien, davor eine je Woche. |
 | E5 | Gemergt: Workflow mit `pytest` bei jedem Pull Request (#52, #62). `ruff` fehlt weiter. |
