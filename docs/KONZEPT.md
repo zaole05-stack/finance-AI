@@ -162,6 +162,6 @@ Im Team mündlich abgesprochen, hier schriftlich festgehalten:
 - [x] Standardwerte des Entscheidungs-Agenten (entschieden am 01.01.2027):
       15 Plätze, 30 Tage Haltedauer, Börsenwert bis 2 Mrd. USD, nur
       opportunistische Insider (siehe PLAN.md, M3)
-- [ ] Abbruchregel während des Testlaufs: Umgesetzt ist nur die harte Grenze
-      (mehr als 20 % Verlust). Ein Rückstand zum ETF wird gemeldet, beendet den
-      Lauf aber erst bei der Auswertung nach 6 Monaten.
+- [x] Abbruchregel: Abgeschaltet wird bei 25 % unter der Einzahlung im Konto
+      beim Broker. Testläufe ohne Broker-Konto haben seit dem 01.01.2027 keine
+      Warnung mehr, die alte Grenze von 20 % ist überholt.

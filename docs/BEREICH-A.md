@@ -227,7 +227,7 @@ opportunistische Insider. Der Text darunter ist die Begründung von vorher.
 Von der Haltedauer hängen ab:
 
 - **Anzahl Trades.** Käufe in 6 Monaten ≈ Plätze × (182 Tage / Haltedauer).
-  Heute (10 Plätze, 91 Tage) sind es höchstens etwa 20 je Portfolio. Mit 20
+  Vor dem 2027-01-01 (10 Plätze, 91 Tage) waren es höchstens etwa 20 je Portfolio. Mit 20
   Trades lässt sich kaum belastbar zeigen, dass ein Portfolio den ETF schlägt.
 - **Testdauer.** Ist die Haltedauer länger als 6 Monate, wird im Test keine
   Position verkauft. Dann muss die Zahl der Plätze steigen, der Test länger
@@ -295,8 +295,8 @@ Grundlage für die Frage, ob sich die Plätze füllen.
 Plätze. Welche gekauft werden, entscheidet heute die Reihenfolge in `decide()`:
 zuerst `confidence`, dann Zahl der Signale je Aktie, dann das früheste Signal,
 zuletzt das Kürzel alphabetisch. Mit `confidence` 0,5 für fast alle Signale
-heißt das im Kern: Wer zuerst kommt, wird gekauft. Hinzu kommt der Vorrang der
-obersten Führung über 0,6 (Beschluss 11), der nicht durch Studien gedeckt ist.
+heißt das im Kern: Wer zuerst kommt, wird gekauft. Damals kam der Vorrang der
+obersten Führung über 0,6 dazu (Beschluss 11).
 Die Reihenfolge gehört zum eingefrorenen Regelwerk und muss vor dem Start
 begründet sein, am besten mit einer Studie. **Abstimmung nötig** mit B.
 

@@ -34,7 +34,7 @@ def code_rules() -> dict:
         },
         # Die Logik steht in decision/agent.py und decision/run.py. Ändert sie sich, hier anpassen.
         "Entscheidung": {
-            "Budget": f"Depotwert / Plätze x {agent.COST_BUFFER}",
+            "Budget": f"Depotwert / Plätze x {agent.COST_BUFFER}, höchstens freies Geld / freie Plätze",
             "Depotwert": "verzögertes Konto nach Verkauf aller Bestände",
             "Börsenwert": "Aktienzahl laut SEC x letzter Kurs, Kürzel beim Emittenten geführt",
             "Kein freier Platz": "offen bis zum höchsten Signalalter",

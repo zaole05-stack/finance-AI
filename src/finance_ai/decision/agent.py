@@ -18,7 +18,8 @@ Regeln je Lauf:
    dann nach Anzahl der Signale, dann nach Alter. Gekauft wird, solange
    Plätze frei sind.
 5. Jede Position bekommt denselben Betrag: aktueller Depotwert / Anzahl
-   Plätze, abzüglich 2 % Puffer für Kosten. Gekauft werden ganze Aktien. Den
+   Plätze, höchstens aber das freie Geld / freie Plätze, abzüglich 2 % Puffer
+   für Kosten. Gekauft werden ganze Aktien. Den
    Depotwert reicht der Aufrufer (`equity`), sonst gilt das Startkapital.
 
 Über jedes Signal wird je Portfolio genau einmal entschieden. Abgelehnte
@@ -157,7 +158,6 @@ def decide(
     market_cap: MarketCapLookup | None = None,
     equity: Decimal | None = None,
 ) -> Decision:
-    budget = rules.budget(rules.start_cash if equity is None else equity)
     signals = [s for s in signals if s.created_at <= at]
     by_id = {s.id: s for s in signals}
     orders: list[Order] = []
@@ -183,6 +183,14 @@ def decide(
                 )
             )
             del held[holding.ticker]
+
+    free = rules.max_positions - len(held)
+    budget = rules.position_budget if equity is None else rules.budget(equity)
+    if equity is not None and free > 0:
+        # Nach Kursgewinnen steckt mehr als ein gleicher Teil in den Beständen. Ohne
+        # diese Grenze fehlte für den letzten Platz das Bargeld.
+        cash = equity - sum(_value(h, at, prices) for h in held.values())
+        budget = min(budget, cash / free * COST_BUFFER)
 
     # 2. Bündeln je Ticker
     groups: dict[str, list[Signal]] = defaultdict(list)
@@ -241,7 +249,6 @@ def decide(
             c[0],
         )
     )
-    free = rules.max_positions - len(held)
     for rank, (ticker, group, price) in enumerate(candidates, start=1):
         if free <= 0:
             reason = f"{NO_SLOT} (Rang {rank})"
@@ -262,6 +269,13 @@ def decide(
         free -= 1
 
     return Decision(portfolio, at, orders, outcomes, by_id, deferred)
+
+
+def _value(holding: Holding, at: datetime, prices: PriceSource) -> Decimal:
+    try:
+        return holding.quantity * prices.last_at_or_before(holding.ticker, at)[1]
+    except NoPriceError:
+        return Decimal(0)
 
 
 def _rejection(ticker, group, held, rules, market_cap) -> str | None:

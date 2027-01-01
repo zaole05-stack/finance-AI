@@ -25,8 +25,9 @@ from finance_ai.paper_trading.prices import PriceSource
 
 # Täglich neu laden: Ein neuer Bericht ändert die Aktienzahl, ein Umzug das Kürzel.
 CACHE_AGE = timedelta(days=1)
-# Nur aktuelle Signale: Kürzel werden nach Jahren neu vergeben.
-RECENT = timedelta(days=30)
+# Nur Signale, über die noch entschieden wird (`max_signal_age`, 3 Tage, plus Puffer).
+# Eine ältere Meldung mit falschem Kürzel soll gültige Signale nicht sperren.
+RECENT = timedelta(days=4)
 
 
 def sec_market_cap(

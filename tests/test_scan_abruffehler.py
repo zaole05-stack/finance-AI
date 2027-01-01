@@ -226,19 +226,23 @@ def test_block_by_the_sec_holds_the_period_and_stops_asking():
 
 
 @pytest.mark.parametrize("failing, held", [(4, False), (5, True)])
-def test_some_failures_before_the_first_answer_do_not_hold_the_period(failing, held):
+def test_only_five_failures_in_a_row_hold_the_period(failing, held):
     numbers, feed = many_filings(failing)
     gap = gap_of(FlakyClient([feed], broken={n: timeout() for n in numbers}))
     assert ids(gap.signals) == ([] if held else [ALDX_SIGNAL])
     assert gap.complete_until == (None if held else T0)
 
 
-def test_failures_after_an_answer_do_not_hold_the_period():
-    numbers, _ = many_filings(6)
-    feed = constructed_feed(entry(ALDX, "2026-11-24T09:30:00"),
-                            *(entry(n, "2026-11-24T09:00:00") for n in numbers), BEFORE)
+@pytest.mark.parametrize("before, after, held", [(0, 6, True), (4, 4, False)])
+def test_block_in_the_middle_of_a_scan_holds_the_period_too(before, after, held):
+    """Eine Antwort dazwischen beginnt die Zählung neu, die gelesene Meldung bleibt."""
+    numbers, _ = many_filings(before + after)
+    at = "2026-11-24T09:00:00"
+    feed = constructed_feed(*(entry(n, at) for n in numbers[:before]), entry(ALDX, at),
+                            *(entry(n, at) for n in numbers[before:]), BEFORE)
     gap = gap_of(FlakyClient([feed], broken={n: timeout() for n in numbers}))
-    assert ids(gap.signals) == [ALDX_SIGNAL] and gap.complete_until == T0
+    assert ids(gap.signals) == [ALDX_SIGNAL]
+    assert gap.complete_until == (None if held else T0)
 
 
 def test_failed_download_from_a_daily_index_counts_too():

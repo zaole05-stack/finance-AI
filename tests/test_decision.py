@@ -10,6 +10,7 @@ from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side, Signal, shadow_p
 from finance_ai.decision.agent import (
     NO_PRICE,
     DecisionRules,
+    Holding,
     MarketCapUnavailable,
     decide,
     holdings_from_orders,
@@ -186,6 +187,14 @@ def test_run_gives_every_portfolio_the_same_failed_lookup():
     assert len(decisions) == 2
     assert all(d.orders == [] and d.outcomes == [] for d in decisions)
     assert asked == ["AAA"]
+
+
+def test_after_gains_the_last_slot_gets_only_the_free_cash():
+    """Ein Depot von 13.000 USD, davon 9.000 im Bestand: für den Platz bleiben 4.000, nicht 6.500."""
+    held = {"AAA": Holding("AAA", D("90"), T0 - DAY, ("x",))}
+    source = prices(AAA="100", BBB="10")
+    d = decide(MAIN_PORTFOLIO, [sig("BBB")], held, T0, source, RULES, equity=D("13000"))
+    assert [o.quantity for o in d.orders] == [D("392")]  # 4.000 x 0,98 / 10
 
 
 def test_market_cap_without_price_waits_for_the_price():

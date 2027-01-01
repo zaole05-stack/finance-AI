@@ -42,7 +42,7 @@ verglichen. Sonst wäre der Backtest schon verbraucht. Die Fragen im Wortlaut st
 | E9 Fenster-Regel | **`vor-etf`** · `5pp` · nur Mittelwert | Bei echten 5 Punkten Vorsprung und 15 % Streuung bestehen 47 / 17 / 50 %. Ohne Vorsprung 3,1 / 0,6 / 3,3 %. Tragen wenige Ausreißer alles, bestehen 0,1 / 0 / 59 %. | simuliert |
 | E10 Dünner Handel | Volumengrenze · höhere Kosten fest · **muss auch bei doppelter Slippage bestehen** | Für eine Volumengrenze fand ich keine Quelle. 1 % je Seite liegt über den typischen Kosten bei Novy-Marx und Velikov. | Studie |
 | E11 ETF | **IWM** · IWC · beide | War schon eingestellt. IWC läuft im Backtest als Vergleich mit. | abgewogen |
-| 11 Budget je Platz | Startkapital · **aktueller Depotwert** · freies Bargeld je Platz | In fallenden Kursen fehlt für 26 / 1,5 / 0 % der Käufe das Geld. Bargeld je Platz macht die Positionen ungleich groß. | simuliert |
+| 11 Budget je Platz | Startkapital · **aktueller Depotwert, höchstens das freie Geld je freiem Platz** · nur freies Geld je Platz | In fallenden Kursen fehlt für 26 / 1,5 / 0 % der Käufe das Geld. Bargeld je Platz macht die Positionen ungleich groß. | simuliert |
 | 13 Kürzel passt nicht zur Firma | nur melden · Liste aller Kürzel laden · **Abgleich mit den SEC-Firmendaten** | Die Firmendaten lädt E8 ohnehin. Bei Widerspruch kein Kauf. | abgewogen |
 
 ### Technik und Betrieb
@@ -62,7 +62,7 @@ verglichen. Sonst wäre der Backtest schon verbraucht. Die Fragen im Wortlaut st
 | 14 Kurs aus der Zukunft | 1 · **5** · 15 Sekunden | `26a02e1` |
 | 15 Dashboard im WLAN | offen · Passwort · **nur dieser Rechner** | `26a02e1` |
 | 16 Administratorrechte | lassen · sofort ändern · **nach der Messung** | wartet |
-| 17 SEC sperrt | weiter · nach jedem Fehler stoppen · **nach 5 Fehlern ohne Antwort stoppen** | `39544bb`. Fallen 10 % der Abrufe zufällig aus, trifft das 1 von 100.000 Läufen |
+| 17 SEC sperrt | weiter · nach jedem Fehler stoppen · **nach 5 Fehlern in Folge stoppen** | `39544bb`, nach der Gegenprüfung auf „in Folge“ geändert. Fallen 10 % der Abrufe zufällig aus, trifft das bei 1.000 Meldungen etwa 1 von 100 Läufen, der nächste holt alles nach |
 | 18 Unlesbare Meldung | nur Log · Lauf anhalten · **im Protokoll melden** | `39544bb` |
 | 19 Keine Kurse mehr | nichts · abschreiben · **offene Orders anzeigen** | `32c70ee` |
 | 20 `latency/sightings.py` | sofort · **nach der Messung** · nie | wartet |

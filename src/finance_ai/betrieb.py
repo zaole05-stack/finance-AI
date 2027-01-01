@@ -124,8 +124,7 @@ class IncompleteScan(Exception):
 # einer Sperre der SEC scheitern alle, und die Zeile soll lesbar bleiben.
 NAMED_FAILURES = 5
 
-# Scheitern so viele Meldungen, bevor die erste ankommt, gilt das als Sperre oder Ausfall
-# der SEC: Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
+# Scheitern so viele Abrufe hintereinander, gilt das als Sperre oder Ausfall der SEC: Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
 BLOCKED_AFTER = 5
 
 # So weit vor den letzten Scan liest jeder Scan den Feed noch einmal. Die SEC
@@ -150,7 +149,7 @@ class _WatchedDownloads:
         self._client = client
         self._fetched: set[str] = set()
         self.failed: dict[str, str] = {}  # Nummer der Meldung -> Grund
-        self._errors = 0  # Netzfehler in Folge ab dem Beginn, -1 nach der ersten Antwort
+        self._errors = 0  # Netzfehler in Folge
 
     @property
     def blocked(self) -> bool:
@@ -164,11 +163,10 @@ class _WatchedDownloads:
         try:
             text = self._client.get(url)
         except OSError as error:
-            if self._errors >= 0:
-                self._errors += 1
+            self._errors += 1
             self._missing(accession, str(error))
             raise
-        self._errors = -1
+        self._errors = 0
         if not text:
             self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
         elif not _readable(accession, text):
@@ -530,9 +528,9 @@ def edgar_scan(
     Überlappung kann er auch eine nennen, die der letzte Scan schon gelesen hat. Der
     Zeitraum rückt trotzdem vor. Ihn festzuhalten hieße, in jedem Lauf alles
     seit dem letzten vollständigen Scan neu zu laden, und jeder neue
-    Abruffehler dabei hielte ihn weiter fest. Scheitern dagegen schon die ersten
-    `BLOCKED_AFTER` Abrufe und kam noch keiner durch, ist die SEC gesperrt oder
-    gestört: Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
+    Abruffehler dabei hielte ihn weiter fest. Scheitern dagegen
+    `BLOCKED_AFTER` Abrufe hintereinander, ist die SEC gesperrt oder gestört:
+    Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
 
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
@@ -898,7 +896,7 @@ def history_checked(conn: sqlite3.Connection, run: TestRun, scan: Scan) -> Scan:
     """Scannt erst, wenn die Insider-Historie für die Einstufung vollständig ist.
 
     Ein gespeichertes Signal behält seinen Tag. Fehlen der Historie Tage, wäre
-    ein Routinekäufer für immer `unclassified` und käme ins Hauptportfolio.
+    ein Routinekäufer für immer `unclassified` und fehlte in Haupt- und Kontroll-Portfolio.
     Deshalb wartet der Scan, bis die Lücke geladen ist; der Lauf meldet den
     Fehler, und der nächste Lauf scannt ab derselben Stelle (Beschluss 14).
     Geprüft werden alle Jahre, aus denen der Scan Signale liefern kann.

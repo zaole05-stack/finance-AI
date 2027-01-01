@@ -338,13 +338,16 @@ weiter. Der Backtest mit Minutenkursen ist nicht gebaut.
 
 ### Vor dem Einfrieren des Regelwerks
 
-- [ ] Routine-Regel: nur Käufer mit Vorgeschichte (wie in der Studie von
-      Cohen, Malloy & Pomorski) oder nur Routinekäufer ausschließen?
-      Der Backtest kennt die Routine-Regel noch nicht.
-- [ ] Fenster-Regel: „vor dem ETF“ oder „5 Prozentpunkte vor dem ETF“?
-- [ ] Haltedauer und Zahl der Plätze (heute 91 Tage, 10 Plätze)
-- [ ] Börsenwert: Backtest und Live-Betrieb nutzen verschiedene Quellen
-- [ ] Wie der Backtest Käufe in wenig gehandelten kleinen Werten abrechnet
+Entschieden am 01.01.2027, Gründe in der
+[Nachtschicht](plans/2027-01-01-nachtschicht.md):
+
+- [x] Routine-Regel: nur opportunistische Käufer mit Vorgeschichte, im Betrieb
+      und im Backtest
+- [x] Fenster-Regel: „vor dem ETF“
+- [x] Haltedauer 30 Tage, 15 Plätze
+- [x] Börsenwert: überall SEC-Aktienzahl mal Kurs
+- [x] Wenig gehandelte Werte: „bestanden“ nur, wenn der Backtest auch mit
+      doppelter Slippage besteht
 
 ### Vor dem ersten echten Euro
 

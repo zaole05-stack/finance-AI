@@ -71,7 +71,7 @@ def test_same_company_with_and_without_leading_zeros(conn, tmp_path):
 
 
 def test_old_signals_do_not_count(conn, tmp_path):
-    report(conn, issuer="99", age=timedelta(days=40))
+    report(conn, issuer="99", age=timedelta(days=5))
     report(conn, n=1)
     assert lookup(conn, tmp_path)("DBD") is not None
 

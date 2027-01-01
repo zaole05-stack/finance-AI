@@ -206,8 +206,7 @@ Windows-Aufgabenplanung muss A selbst abschalten.
   Aktienzahl unbekannt oder führt die SEC das Kürzel nicht bei dieser Firma,
   wird das Signal abgelehnt. Die Firmendaten liegen neben der Datenbank in
   `betrieb_firmen/` und werden nach einem Tag neu geladen.
-- Scheitern in einem Scan die ersten 5 Abrufe bei der SEC und kam noch keine
-  Antwort, bricht der Scan ab. Der nächste Lauf beginnt an derselben Stelle.
+- Scheitern in einem Scan 5 Abrufe bei der SEC hintereinander, bricht der Scan ab. Der nächste Lauf beginnt an derselben Stelle.
   Meldungen, die ankommen, sich aber nicht lesen lassen, stehen im Protokoll
   als „nicht lesbar“.
 - Nach einer Pause von mehr als einer Woche `lauf` einmal von Hand starten und
