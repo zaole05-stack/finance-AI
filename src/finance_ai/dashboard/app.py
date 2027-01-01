@@ -62,7 +62,6 @@ def page_overview(view: data.Overview) -> None:
             for r in view.reports
         ],
         hide_index=True,
-        use_container_width=True,
     )
     st.caption(
         "Renditen nach Gebühren, Slippage und Steuern (Liquidationswert). Maßgeblich "
@@ -115,7 +114,6 @@ def page_signals(conn) -> None:
             for s in sorted(signals, key=lambda s: s.observed_at, reverse=True)
         ],
         hide_index=True,
-        use_container_width=True,
         column_config={"Quelle": st.column_config.LinkColumn("Quelle", display_text="öffnen")},
     )
 
@@ -186,7 +184,7 @@ def page_settings(conn, settings: Settings) -> None:
 
 
 def _table(rows: list[dict]) -> None:
-    st.dataframe(rows, hide_index=True, use_container_width=True)
+    st.dataframe(rows, hide_index=True)
 
 
 def page_backtest() -> None:
@@ -250,7 +248,6 @@ def page_backtest() -> None:
         st.dataframe(
             [{**s, "Vorsprung": None if s["Vorsprung"] is None else s["Vorsprung"] * 100} for s in v.signals],
             hide_index=True,
-            use_container_width=True,
             column_config={
                 "Quelle": st.column_config.LinkColumn("Quelle", display_text="öffnen"),
                 "Vorsprung": st.column_config.NumberColumn("Vorsprung (Pp)", format="%+.1f"),
@@ -288,15 +285,15 @@ def page_test_runs(conn, prices, at: datetime) -> None:
     _table([
         {
             "Portfolio": p.key,
-            "Signale": p.signals,
             "Zählt fürs Urteil": "ja" if p.counts_for_verdict else "nein, nur Beobachtung",
-            "Orders": r.orders if r else None,
-            "Offen (verzögert)": r.pending_delayed if r else None,
-            "Abgelehnt (verzögert)": r.rejected_delayed if r else None,
-            "Rendite sofort": pct(r.return_immediate) if r else "–",
             "Rendite verzögert": pct(r.return_delayed) if r else "–",
             "ETF": pct(r.benchmark_return) if r else "–",
             "Vorsprung (verzögert)": pct(r.excess_delayed) if r else "–",
+            "Rendite sofort": pct(r.return_immediate) if r else "–",
+            "Orders": str(r.orders) if r else "–",
+            "Offen (verzögert)": str(r.pending_delayed) if r else "–",
+            "Abgelehnt (verzögert)": str(r.rejected_delayed) if r else "–",
+            "Signale": p.signals,
         }
         for p in v.portfolios
         for r in [p.report]
