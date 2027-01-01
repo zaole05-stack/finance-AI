@@ -8,9 +8,11 @@ import pytest
 from finance_ai.core import storage
 from finance_ai.core.models import MAIN_PORTFOLIO, Side, Signal
 from finance_ai.core.settings import Settings, load_settings, save_settings
+from finance_ai.core.testrun import create_test_run, default_portfolios
 from finance_ai.dashboard import data
 from finance_ai.decision.agent import DecisionRules
-from finance_ai.decision.run import run_decisions
+from finance_ai.decision.regelwerk import code_rules
+from finance_ai.decision.run import run_decisions, run_test_run
 from finance_ai.evaluation.report import evaluate
 from finance_ai.paper_trading.costs import CostModel
 from finance_ai.paper_trading.prices import StaticPriceSource
@@ -81,13 +83,36 @@ def test_overview_numbers_equal_evaluation():
     assert [r.portfolio for r in view.reports] == [MAIN_PORTFOLIO, "shadow:insider", "shadow:politik"]
 
 
-def test_warning_when_stop_rule_applies():
+def test_overview_gives_no_verdict():
+    """AAA halbiert sich. Die Abbruchregel mit 20 % gilt seit dem 25.12.2026 nicht mehr."""
+    view = data.overview(filled_db(), Settings(rules=RULES), PRICES, T0 + 48 * HOUR)
+    assert view.reports and view.warnings == []
+
+
+def test_overview_leaves_test_runs_to_their_own_tab():
     conn = filled_db()
+    run = create_test_run(conn, "lauf", "Lauf", "a", T0 - 2 * HOUR, Settings(rules=RULES),
+                          default_portfolios(["insider"]), code_rules=code_rules())
+    run_test_run(conn, run, T0, PRICES)
+    assert any(name.startswith("lauf/") for name in data.portfolios(conn))
     view = data.overview(conn, Settings(rules=RULES), PRICES, T0 + 48 * HOUR)
-    errors = {w.portfolio for w in view.warnings if w.level == "error"}
-    # AAA halbiert sich: Haupt-Portfolio und Insider-Schatten verlieren über 20 %.
-    assert errors == {MAIN_PORTFOLIO, "shadow:insider"}
-    assert not any(w.portfolio == "shadow:politik" and w.level == "error" for w in view.warnings)
+    assert [r.portfolio for r in view.reports] == [MAIN_PORTFOLIO, "shadow:insider", "shadow:politik"]
+
+
+def test_prices_of_frozen_benchmarks_are_refreshed_from_their_start():
+    conn = filled_db()
+    started = T0 - 30 * 24 * HOUR
+    create_test_run(conn, "lauf", "Lauf", "a", started, Settings(benchmark_ticker="SPY"),
+                    default_portfolios(["insider"]), code_rules={})
+    calls = {}
+
+    class Source:
+        def download(self, ticker, start, end):
+            calls[ticker] = start
+
+    data.refresh_prices(conn, Settings(rules=RULES), Source(), T0)
+    assert set(calls) == {"AAA", "BBB", "IWM", "SPY"}
+    assert calls["SPY"] == started - timedelta(days=1)
 
 
 def test_orders_without_price_yet_are_pending_not_rejected():

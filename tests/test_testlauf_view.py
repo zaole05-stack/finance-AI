@@ -199,3 +199,26 @@ def test_page_shows_the_run_without_a_verdict_for_it(app):
     assert list(shown["Zählt fürs Urteil"]) == ["ja", "ja", "nein, nur Beobachtung"]
     assert "Urteil" not in shown.columns
     assert path.read_bytes() == before  # Anzeigen schreibt nichts
+
+
+@pytest.mark.parametrize("ended, final", [(T0 + HOUR / 2, T0 + HOUR), (T0 + 2 * HOUR, T0 + 2 * HOUR)])
+def test_ended_run_keeps_its_result(ended, final):
+    """Nach der letzten Ausführung schwankt das Ergebnis nicht mehr: AAA fällt erst später."""
+    conn = storage.connect()
+    filled(conn)
+    run = end_test_run(conn, "insider-91d", ended)
+    view = tv.view(conn, run, PRICES, AT)
+    assert view.at == final
+    main = view.portfolios[0].report
+    assert main.orders == 1 and main.pending_delayed == 0
+    assert main == tv.view(conn, run, PRICES, final).portfolios[0].report
+
+
+def test_orders_waiting_a_week_for_a_quote_are_named():
+    conn = storage.connect()
+    run = filled(conn)
+    stale = StaticPriceSource({"AAA": [(T0 - HOUR, "10")], "IWM": [(T0 - HOUR, "100")]})
+    assert tv.view(conn, run, stale, T0 + 6 * 24 * HOUR).without_quote == []
+    assert tv.view(conn, run, stale, T0 + 7 * 24 * HOUR).without_quote == [
+        "AAA (Kauf vom 24.11.2026)", "BBB (Kauf vom 24.11.2026)"]
+    assert tv.view(conn, run, PRICES, T0 + 7 * 24 * HOUR).without_quote == []

@@ -17,7 +17,6 @@ from finance_ai.core.models import Side
 from finance_ai.core.settings import Settings, load_settings, save_settings
 from finance_ai.dashboard import backtest_view, data, testlauf_view
 from finance_ai.decision.agent import DecisionRules
-from finance_ai.evaluation.report import TEST_DURATION
 from finance_ai.paper_trading.costs import CostModel
 from finance_ai.paper_trading.market_data import CachedPriceSource
 
@@ -34,14 +33,12 @@ def page_overview(view: data.Overview) -> None:
     if view.error:
         st.warning(view.error)
     if view.test_start is None:
-        st.info("Noch keine Orders. Der Test beginnt mit der ersten Order.")
+        st.info("Noch keine Orders außerhalb der Testläufe. Testläufe stehen im Tab „Testläufe“.")
         return
     elapsed = (view.at - view.test_start).days
     st.caption(
-        f"Teststart {when(view.test_start)} · Tag {elapsed} von {TEST_DURATION.days} · "
-        f"Stand {when(view.at)}"
+        f"Teststart {when(view.test_start)} · Tag {elapsed} · Stand {when(view.at)}"
     )
-    st.progress(min(elapsed / TEST_DURATION.days, 1.0))
     for w in view.warnings:
         (st.error if w.level == "error" else st.info)(w.text)
     if not view.reports:
@@ -57,15 +54,15 @@ def page_overview(view: data.Overview) -> None:
                 "ETF": pct(r.benchmark_return),
                 "Vorsprung (verzögert)": pct(r.excess_delayed),
                 "Kosten der Freigabe": pct(r.approval_cost),
-                "Urteil": str(r.verdict),
             }
             for r in view.reports
         ],
         hide_index=True,
     )
     st.caption(
+        "Nur Portfolios außerhalb der Testläufe, gerechnet mit den heutigen Einstellungen. "
         "Renditen nach Gebühren, Slippage und Steuern (Liquidationswert). Maßgeblich "
-        "für das Urteil ist die verzögerte Ausführung (1 Stunde Freigabe)."
+        "ist die verzögerte Ausführung (1 Stunde Freigabe)."
     )
 
 
@@ -121,8 +118,8 @@ def page_signals(conn) -> None:
 def page_settings(conn, settings: Settings) -> None:
     rules, costs = settings.rules, settings.costs
     st.caption(
-        "Regeln wirken auf künftige Entscheidungen. Startkapital, Kosten, ETF und "
-        "Teststart ändern auch die Auswertung rückwirkend."
+        "Vorlage für den nächsten Testlauf. Angelegte Testläufe behalten ihre eingefrorenen "
+        "Einstellungen. Die Übersicht rechnet mit den Werten hier, auch rückwirkend."
     )
     with st.form("settings"):
         st.markdown("#### Vergleich")
@@ -279,6 +276,10 @@ def page_test_runs(conn, prices, at: datetime) -> None:
                  + ", ".join(v.changed_rules))
     if v.error:
         st.warning(v.error)
+    if v.without_quote:
+        st.warning("Seit über 7 Tagen ohne Kurs: " + ", ".join(v.without_quote) + ". Bleibt das nach "
+                   "„Kurse aktualisieren“ so, wird die Aktie wohl nicht mehr gehandelt. Die Order "
+                   "bleibt offen, ein Bestand zählt mit dem letzten Kurs.")
 
     st.markdown("#### Portfolios")
     if any(p.report and p.report.benchmark_pending for p in v.portfolios):
