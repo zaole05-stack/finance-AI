@@ -5,6 +5,7 @@ Eigene Datei, damit sie sich nicht mit den offenen Änderungen an test_betrieb.p
 """
 
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal as D
 
@@ -159,3 +160,36 @@ def test_cli_run_classifies_with_the_history_of_its_database(db, tmp_path, monke
                   "lauf", "--testlauf", run.id])
 
     assert seen["tag"] == ROUTINE
+
+
+@pytest.mark.parametrize(
+    ("months", "bought_by", "main_reason", "control_reason"),
+    [
+        ((11, 11, 11), {"kontrolle:routine"}, "Tag-Filter: routine ausgeschlossen", None),
+        ((1, 5, 9), {"main", "shadow:insider"}, None, "Tag-Filter: braucht routine"),
+    ],
+)
+def test_run_sends_routine_buys_only_to_the_control_portfolio(
+    db, months, bought_by, main_reason, control_reason
+):
+    """Vom Feed über die Historie bis zur Order (Beschlüsse 15 bis 17)."""
+    conn, run, backups = db
+    earlier_trades(conn, months)
+    scan = betrieb.edgar_scan(
+        FeedClient(reaching_feed(ALDX_FEED)), betrieb.history_classifier(conn)
+    )
+
+    # Der Scan stempelt mit der echten Uhr, der Testlauf rechnet mit T0.
+    result = once(conn, run, backups,
+                  lambda since, now: [replace(s, created_at=now) for s in scan(since, now)])
+
+    assert result.ok
+
+    orders = {o.portfolio.removeprefix(f"{run.id}/") for o in storage.list_orders(conn)}
+    assert orders == bought_by
+    for key, expected in (("main", main_reason), ("kontrolle:routine", control_reason)):
+        (decision,) = storage.list_decisions(conn, f"{run.id}/{key}")
+        if expected is None:
+            assert decision["order_id"] is not None
+        else:
+            assert (decision["order_id"], decision["reason"]) == (None, expected)

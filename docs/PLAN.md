@@ -102,9 +102,8 @@ kostenlos ist.
 Damals offen, Stand heute:
 - [x] Atom-Feed der SEC statt Tagesindex: Signale nach Minuten statt nach
   einem Tag (PR #12). Der Tagesindex bleibt für Lücken über einen Tag.
-- [ ] Routinemäßige Käufer erkennen (Cohen, Malloy & Pomorski 2012). Regel,
-  Tabelle und Tag-Filter stehen in `core/` und `decision/`, wirken aber noch
-  nicht: Die Historie ist nicht geladen, und kein Signal wird eingestuft
+- [x] Routinemäßige Käufer erkennen (Cohen, Malloy & Pomorski 2012). Regel,
+  Tabelle und Tag-Filter wirken im Lauf, sobald die Historie geladen ist
   ([BEREICH-A.md](BEREICH-A.md), Stand der Umsetzung).
 - [x] Filter auf kleine Firmen nach Börsenwert: in M3 umgesetzt (bis 2 Mrd. USD).
 
@@ -146,8 +145,9 @@ sobald das Budget feststeht.
   friert sie zusammen mit den Regeln im Code ein, `betrieb lauf` entscheidet
   damit. Scan und Entscheidung starten bewusst nicht aus dem Dashboard, sondern
   aus der Aufgabenplanung ([BETRIEB.md](BETRIEB.md)).
-- Offen: Das Dashboard zeigt Testläufe und deren eingefrorene Regeln noch nicht
-  ([BEREICH-A.md](BEREICH-A.md), Offen 7).
+- Erledigt: Der Tab „Testläufe“ zeigt Testläufe, deren eingefrorene Regeln und
+  die Auswertung damit. Offen: Die Übersicht rechnet weiter mit den aktuellen
+  Einstellungen ([BEREICH-A.md](BEREICH-A.md), Offen 7).
 
 ### Backtest des Insider-Experten (Bereich B)
 

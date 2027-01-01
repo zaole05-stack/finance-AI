@@ -15,7 +15,7 @@ import streamlit as st
 from finance_ai.core import storage
 from finance_ai.core.models import Side
 from finance_ai.core.settings import Settings, load_settings, save_settings
-from finance_ai.dashboard import backtest_view, data
+from finance_ai.dashboard import backtest_view, data, testlauf_view
 from finance_ai.decision.agent import DecisionRules
 from finance_ai.evaluation.report import TEST_DURATION
 from finance_ai.paper_trading.costs import CostModel
@@ -264,6 +264,75 @@ def page_backtest() -> None:
     _table(v.runs)
 
 
+def page_test_runs(conn, prices, at: datetime) -> None:
+    runs = {r.id: r for r in testlauf_view.list_runs(conn)}
+    if not runs:
+        st.info("Noch kein Testlauf. Anlegen mit `python -m finance_ai.betrieb testlauf-anlegen` "
+                "(docs/BETRIEB.md).")
+        return
+    chosen = st.selectbox("Testlauf", list(runs), key="testlauf",
+                          format_func=lambda i: f"{runs[i].name} ({i})")
+    v = testlauf_view.view(conn, runs[chosen], prices, at)
+    state = f"beendet {when(v.run.ended_at)}" if v.run.is_ended else "läuft"
+    st.caption(f"Start {when(v.run.started_at)} · {state} · Verantwortlich: {v.run.owner} · "
+               f"Stand {when(v.at)}")
+    if v.changed_rules:
+        st.error("Regeln im Code weichen vom eingefrorenen Stand ab, dieser Testlauf entscheidet "
+                 "nicht mehr: " + ", ".join(v.changed_rules))
+    if v.error:
+        st.warning(v.error)
+
+    st.markdown("#### Portfolios")
+    if any(p.report and p.report.benchmark_pending for p in v.portfolios):
+        st.info("Der ETF hat seit Teststart noch keinen Kurs. Er wird zum ersten Kurs gekauft.")
+    _table([
+        {
+            "Portfolio": p.key,
+            "Signale": p.signals,
+            "Zählt fürs Urteil": "ja" if p.counts_for_verdict else "nein, nur Beobachtung",
+            "Orders": r.orders if r else None,
+            "Offen (verzögert)": r.pending_delayed if r else None,
+            "Abgelehnt (verzögert)": r.rejected_delayed if r else None,
+            "Rendite sofort": pct(r.return_immediate) if r else "–",
+            "Rendite verzögert": pct(r.return_delayed) if r else "–",
+            "ETF": pct(r.benchmark_return) if r else "–",
+            "Vorsprung (verzögert)": pct(r.excess_delayed) if r else "–",
+        }
+        for p in v.portfolios
+        for r in [p.report]
+    ])
+    st.caption("Nur Orders dieses Testlaufs, gerechnet mit seinen eingefrorenen Einstellungen. "
+               "Nach Gebühren, Slippage und Steuern (Liquidationswert). „–“: noch keine Orders "
+               "oder Kurse fehlen.")
+
+    st.markdown("#### Letzte Läufe")
+    if v.operations:
+        _table([
+            {
+                "Start": when(o.started_at),
+                "Neue Signale": o.new_signals,
+                "Orders": o.orders,
+                "Ohne Kurs": ", ".join(o.missing_prices),
+                "Fehler": o.error or "",
+            }
+            for o in v.operations
+        ])
+    else:
+        st.caption("Noch kein Lauf im Protokoll.")
+
+    st.markdown("#### Bug-Fixes")
+    if v.bugfixes:
+        _table([
+            {"Zeitpunkt": when(f.fixed_at), "Regel": f.rule, "Grund": f.reason, "Commit": f.commit}
+            for f in v.bugfixes
+        ])
+    else:
+        st.caption("Keine eingetragen.")
+
+    with st.expander("Eingefrorene Regeln"):
+        _table(v.rules)
+
+
 def main() -> None:
     st.set_page_config(page_title="finance-AI", layout="wide")
     path = data.database_path()
@@ -284,11 +353,13 @@ def main() -> None:
             else:
                 st.success("Kurse aktuell.")
 
-    overview, briefings, signals, backtest, config = st.tabs(
-        ["Übersicht", "Briefings", "Signale", "Backtest", "Einstellungen"]
+    overview, test_runs, briefings, signals, backtest, config = st.tabs(
+        ["Übersicht", "Testläufe", "Briefings", "Signale", "Backtest", "Einstellungen"]
     )
     with overview:
         page_overview(data.overview(conn, settings, prices))
+    with test_runs:
+        page_test_runs(conn, prices, datetime.now(UTC))
     with briefings:
         page_briefings(conn)
     with signals:

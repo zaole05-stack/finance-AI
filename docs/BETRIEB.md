@@ -197,10 +197,10 @@ Windows-Aufgabenplanung muss A selbst abschalten.
   nachladen. `historie-nachladen` nennt sie und wertet den Tag trotzdem als
   geladen, wenn er mindestens sieben Tage zurückliegt und höchstens drei
   Meldungen fehlen. Ihre Trades fehlen dann in der Einstufung.
-- Die Auswertung rechnet noch alle Portfolios eines Testlaufs gleich. Dass das
-  Kontroll-Portfolio nicht fürs Urteil zählt, steht in `run_portfolios`, wird
-  aber noch nicht gelesen (B).
-- Das Dashboard zeigt keine Testläufe. Der Tab „Einstellungen“ ändert nicht die
+- Die Auswertung (`evaluate`) gibt auch dem Kontroll-Portfolio ein Urteil. Dass
+  es nicht fürs Urteil zählt, zeigt nur der Dashboard-Tab „Testläufe“ (B).
+- Testläufe im Tab „Testläufe“ ansehen, nicht in der Übersicht. Der Tab
+  „Einstellungen“ ändert nicht die
   Entscheidungen eines laufenden Testlaufs, wohl aber die Übersicht: Sie rechnet
   mit den aktuellen Einstellungen (ETF, Startkapital, Kosten, Teststart), nicht
   mit den eingefrorenen (BEREICH-A.md, Offen 7).
