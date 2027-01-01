@@ -166,10 +166,6 @@ class _WatchedDownloads:
             self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
         return text
 
-    def unreadable(self, accession: str, error: Exception) -> None:
-        """Abgerufen, aber nicht lesbar, etwa eine Fehlerseite der SEC mit HTTP 200."""
-        self.failed.setdefault(accession, f"nicht lesbar: {error}")
-
     def _missing(self, accession: str, why: str) -> None:
         """Steht eine Meldung im Tagesindex und im Feed, zählt der Abruf, der gelingt."""
         if accession not in self._fetched:
@@ -504,7 +500,7 @@ def edgar_scan(
     der nächste macht dort weiter.
 
     Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
-    5xx nach den Wiederholungen des Clients, 404, leere oder unlesbare Antwort), zählen die
+    5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
     übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
     Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. In der
     Überlappung kann er auch eine nennen, die der letzte Scan schon gelesen hat. Der
@@ -530,8 +526,7 @@ def edgar_scan(
         downloads = _WatchedDownloads(client)
 
         def check(refs) -> list[Signal]:
-            return scan_filings(downloads, refs, classify=classify, on_filing=on_filing,
-                                on_skip=downloads.unreadable)
+            return scan_filings(downloads, refs, classify=classify, on_filing=on_filing)
 
         read_from = since - FEED_OVERLAP
         if test_start is not None:

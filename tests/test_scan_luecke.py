@@ -527,32 +527,6 @@ def test_cli_run_tells_the_scan_when_the_test_run_started(db, tmp_path, monkeypa
     assert seen["test_start"] == run.started_at
 
 
-# --- Meldungen, die ankommen, aber nicht lesbar sind ---------------------------------
-
-
-@pytest.mark.parametrize(("broken", "why"), [
-    ("<html>Request Rate Threshold Exceeded</html>", "nicht lesbar"),
-    (None, "nicht lesbar"),
-])
-def test_filing_that_cannot_be_read_makes_the_scan_incomplete(broken, why):
-    """Sonst gälte der Lauf als gelungen, und niemand erführe von der verlorenen Meldung."""
-    class Unreadable(GapClient):
-        def get(self, url):
-            text = super().get(url)
-            if ALDX not in url:
-                return text
-            return broken or text.replace("ownershipDocument", "otherDocument")
-
-    client = Unreadable([constructed_feed(entry(ALDX, "2026-11-24T08:30:00"),
-                                          entry(DBD, "2026-11-24T07:00:00"))])
-
-    with pytest.raises(betrieb.IncompleteScan, match=f"{ALDX}.*{why}") as gap:
-        betrieb.edgar_scan(client)(START, T0)
-
-    assert gap.value.signals == []
-    assert gap.value.complete_until == T0  # wie beim gescheiterten Abruf
-
-
 # --- Lange Pause: höchstens MAX_INDEX_DAYS Tage je Lauf --------------------------------
 
 

@@ -14,7 +14,6 @@ Branch `claude/nacht-finance-f2c187`, Basis `main` (`fedf204`, mit PR #86). Nich
 | Scan bricht ab | Eine Meldung mit übergroßer Zahl ließ jeden Scan scheitern, Stunde für Stunde. Sie wird jetzt übersprungen. | `1914995` |
 | Dashboard, Meldungstext | Begründungen mit Text aus Meldungen erscheinen nicht mehr als Markdown. Links darin sind dadurch nicht mehr anklickbar. | `1914995` |
 | `.gitignore` | `.env.*` ausgeschlossen, `.env.example` bleibt. | `1914995` |
-| Unlesbare Meldung | Der Lauf galt als gelungen, obwohl eine Meldung fehlte. Jetzt steht sie mit Nummer als Fehler im Protokoll. | `179eed6` |
 | Lange Pause | Ein Scan liest höchstens 7 Tagesindizes nach, der nächste macht weiter. Vorher hätte das Zeitlimit von 30 Minuten jeden Versuch verworfen (Grenze geschätzt, nicht gemessen). | `179eed6` |
 | Gesperrte Datenbank | `betrieb.py` wartet bis zu 60 statt 5 Sekunden. Sonst fehlten Protokoll, Pilot und Lebenszeichen. | `179eed6` |
 | Tab „Testläufe“ | Beendete Läufe zeigen den Stand am Ende. Fehlt ein Kurs, fehlt nur das betroffene Portfolio. | `179eed6` |
@@ -86,10 +85,14 @@ heißt: von den Prüfern mit ausgedachten Daten ohne Netz reproduziert.
 17. **SEC sperrt alle Abrufe (403):** Der Zeitraum rückt trotzdem vor, alle Meldungen der
     Stunde fehlen. So steht es im Docstring. *Empfehlung:* stehen bleiben, wenn mindestens
     5 Abrufe und alle davon scheitern.
-18. **Aktie ohne weitere Kurse** (Delisting): Der Verkauf bleibt offen, der Wert eingefroren,
+18. **Unlesbare Meldungen:** Kommt eine Meldung an, lässt sich aber nicht lesen, etwa weil die
+    SEC eine Fehlerseite schickt, steht sie nur als Warnung im Log. Der Lauf gilt als
+    gelungen. So legt es `test_scan_abruffehler.py` fest. Ich hatte das in `179eed6`
+    geändert und danach zurückgenommen. *Empfehlung:* wie einen gescheiterten Abruf melden.
+19. **Aktie ohne weitere Kurse** (Delisting): Der Verkauf bleibt offen, der Wert eingefroren,
     die Rendite zu hoch. *Empfehlung:* im Bericht melden, was länger als 5 Handelstage
     offen ist. Eine Abschreibung wäre eine neue Bewertungsregel.
-19. **`latency/sightings.py`** fängt bei übergroßen Zahlen weiter nur `ValueError`.
+20. **`latency/sightings.py`** fängt bei übergroßen Zahlen weiter nur `ValueError`.
     *Empfehlung:* nach der Messung angleichen.
 
 ## Prüfungen
