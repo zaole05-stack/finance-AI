@@ -4,7 +4,7 @@ from decimal import Decimal as D
 import pytest
 
 from finance_ai.core import storage
-from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side, Signal
+from finance_ai.core.models import MAIN_PORTFOLIO, Side, Signal
 from finance_ai.core.settings import Settings, load_settings, save_settings
 from finance_ai.dashboard import data
 from finance_ai.decision.agent import DecisionRules

@@ -210,7 +210,7 @@ def count(
     `owners` nennt je Meldung die Owner-CIKs der Führungskräfte.
     """
     if last > END:
-        # build_signals ließe spätere Meldungen ohne Hinweis weg.
+        # build_signals zählt spätere Meldungen nur und wertet sie nicht aus.
         raise ValueError(f"Der Backtest endet am {END:%d.%m.%Y}, der Zeitraum reicht darüber hinaus")
     total = 0
     eligible = []

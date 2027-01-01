@@ -467,7 +467,9 @@ def main(argv: list[str] | None = None) -> None:
             signal_set = bt.build_signals(
                 filings, company_for, bt.StorePrices(store), r.rules.holding_period, datetime.now(UTC)
             )
-            log.info("%d Signale, %d ohne Firmendaten", len(signal_set.signals), signal_set.no_company)
+            log.info("%d Signale, %d ohne Firmendaten, %d Meldungen außerhalb von %s bis %s",
+                     len(signal_set.signals), signal_set.no_company, signal_set.outside_period,
+                     bt.START, bt.END)
             for etf in (r.benchmark, r.second_benchmark):
                 if not store.ensure(etf):
                     raise SystemExit(f"Keine Kurse für den ETF {etf}")

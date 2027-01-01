@@ -147,7 +147,16 @@ def test_build_signals_skips_unknown_companies_and_counts_them():
     filings = [filing(cik="1", n=1), filing(cik="2", n=2)]
     result = bt.build_signals(filings, {"1": company("1")}.get, FakePrices(), HOLD, NOW)
     assert [s.signal.id for s in result.signals] == ["insider:0000000000-15-000001"]
-    assert result.no_company == 1
+    assert (result.no_company, result.outside_period) == (1, 0)
+
+
+def test_build_signals_counts_filings_outside_the_backtest_period():
+    filings = [
+        filing(cik="1", n=n, day=day)
+        for n, day in enumerate([date(2005, 12, 30), bt.END, date(2026, 10, 1)], 1)
+    ]
+    result = bt.build_signals(filings, {"1": company("1")}.get, FakePrices(), HOLD, NOW)
+    assert (len(result.signals), result.outside_period) == (1, 2)
 
 
 def test_signal_knows_later_bankruptcy_and_takeover_for_the_report():

@@ -11,7 +11,6 @@ from finance_ai.core.settings import DEFAULT_BENCHMARK
 from finance_ai.data.sec_edgar import EASTERN
 from finance_ai.daytrader import buch
 from finance_ai.daytrader.bewertung import bewerten, schatten_ertrag
-from finance_ai.paper_trading.market_data import Bar
 
 ENTSCHIEDEN = T0 + timedelta(seconds=20)
 TAG = date(2027, 1, 6)

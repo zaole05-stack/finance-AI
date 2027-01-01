@@ -18,7 +18,7 @@ from finance_ai.broker.api import ZERO
 from finance_ai.broker.journal import JournalEntry, OrderJournal
 from finance_ai.core.insider_history import NEW_YORK
 from finance_ai.core.models import Side
-from finance_ai.core.storage import from_db_time, get_order, get_signal, to_db_time
+from finance_ai.core.storage import get_order, get_signal, to_db_time
 from finance_ai.core.testrun import TestRun
 from finance_ai.meldungen import MAIL, geld, melden, offene, prozent
 from finance_ai.paper_trading.prices import NoPriceError, PriceSource

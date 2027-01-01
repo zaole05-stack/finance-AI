@@ -121,6 +121,7 @@ class BacktestSignal:
 class SignalSet:
     signals: list[BacktestSignal] = field(default_factory=list)
     no_company: int = 0  # Meldungen, für die die SEC keine Firmendaten liefert
+    outside_period: int = 0  # Meldungen vor START oder nach END, nicht ausgewertet
 
 
 def section_for(day: date) -> Section | None:
@@ -236,6 +237,7 @@ def build_signals(
     result = SignalSet()
     for filing in filings:
         if section_for(filing.filing_date) is None:
+            result.outside_period += 1
             continue
         if insider_signal(filing, ANY_OPERATING_SIC, created_at) is None:
             continue  # Regeln ohne Branchencode schon nicht erfüllt, Firma nicht laden
