@@ -102,7 +102,8 @@ heißt: von den Prüfern mit ausgedachten Daten ohne Netz reproduziert.
     nicht gemessen. Eine Begrenzung auf 7 Tage je Lauf habe ich gebaut und zurückgenommen:
     Signale wurden dadurch zu alt, und über den Jahreswechsel bekamen sie falsche Tags.
     *Empfehlung:* Nach einer Pause von mehr als einer Woche `lauf` einmal von Hand starten,
-    dort gilt das Zeitlimit nicht.
+    dort gilt das Zeitlimit nicht. Die stündliche Aufgabe solange anhalten, sonst laufen
+    beide gleichzeitig.
 23. **„Kurse aktualisieren“ im Dashboard** lädt den ETF aus den heutigen Einstellungen, nicht den
     eingefrorenen eines Testlaufs (stand schon so auf `main`). Der stündliche Lauf lädt den
     richtigen. *Empfehlung:* angleichen, sobald beide sich unterscheiden.
@@ -116,7 +117,10 @@ unter Volllast („91 s statt 128 s“). Allein wiederholt: bestanden.
 Zwischenlauf auf `179eed6`: 2 durchgefallen, beide in `test_scan_abruffehler.py`, durch meine
 Änderung an unlesbaren Meldungen. Zurückgenommen in `5e0f663`, siehe Frage 18.
 
-Endlauf auf `5e0f663`, alle 73 Testdateien: 1940 bestanden, 0 durchgefallen, 12 abgewählt (`network`).
+Eine zweite Gegenprüfung fand Fehler in der 7-Tage-Grenze und im Stichtag aus `179eed6`.
+Beides ist in `a085779` zurückgenommen, siehe Fragen 21 und 22.
+
+Endlauf auf `a085779`, alle 73 Testdateien: 1935 bestanden, 0 durchgefallen, 12 abgewählt (`network`).
 
 - ruff mit `E9,F` ohne F811 (Fixtures): sauber.
 - gitleaks über alle Commits des Branches: keine Funde.
