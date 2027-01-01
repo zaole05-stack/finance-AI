@@ -7,8 +7,13 @@ Stand: 2026-12-16, E2 und E12 geändert am 25.12. · von A (@zaole05-stack) · a
 System zum ersten Mal selbst Orders auf.
 
 **Nachtrag vom 25.12.2026:** A führt das Projekt vorerst allein und hat E1 und
-E2 entschieden, beide wie vorgeschlagen. E3 bis E13 sind weiter offen. Der Text
+E2 entschieden, beide wie vorgeschlagen. E3 bis E13 waren da noch offen. Der Text
 unten ist der Stand vor dieser Entscheidung.
+
+**Nachtrag vom 01.01.2027:** E3 bis E13 sind im Auftrag von A entschieden, alle wie
+vorgeschlagen. Nur E10 hatte keinen Vorschlag: Es gibt keine Volumengrenze, dafür muss der
+Backtest auch mit doppelter Slippage bestehen. E12 bleibt eine offene Aufgabe für B. Belege:
+[Nachtschicht](2027-01-01-nachtschicht.md).
 
 ## Warum diese Vorlage
 
@@ -40,17 +45,17 @@ und eine Frist. Die Quellen sind verlinkt, damit niemand suchen muss.
 |---|---|---|---|---|
 | **E1** | Papiertest über 6 Monate oder Backtest mit Test auf dem Paper-Konto? | Backtest und Paper-Konto, wie in WEG beschrieben | alle | **beschlossen 25.12.** |
 | **E2** | Welcher Broker? | Interactive Brokers (geändert am 25.12.) | alle | **beschlossen 25.12.** |
-| **E3** | Routine-Regel: nur Insider mit dreijähriger Historie oder nur Routinekäufer ausschließen? | wie in der Studie: nur Insider mit Historie, opportunistische behalten | B | 15.01. |
-| **E4** | Haltedauer | 30 Tage statt 91 | B, alle | 15.01. |
-| **E5** | Plätze und Startkapital im Backtest | 15 Plätze, 15.000 USD | B | 15.01. |
-| **E6** | Reihenfolge der Kandidaten | Vorrang der Führung (0,6) streichen, sonst bleibt alles | B | 15.01. |
-| **E7** | „Kein freier Platz“: endgültig oder 3 Tage offen? | 3 Tage offen, wie im Backtest | B | 15.01. |
-| **E8** | Quelle für den Börsenwert | SEC-Rechnung wie im Backtest, unbekannt heißt ablehnen | B | 15.01. |
-| **E9** | Fenster-Regel im Backtest-Urteil | `vor-etf` | B | 15.01. |
-| **E10** | Abrechnung wenig gehandelter Werte im Backtest | B macht einen Vorschlag mit Quelle | B | 15.01. |
-| **E11** | Vergleichs-ETF | IWM | alle | 15.01. |
-| **E12** | PRs, die ohne Review gemergt sind | B prüft die PRs mit Dateien von B nach (#44, #49, #51, #53, #55, #68, #72) und #45, bestätigt Entscheidung 6 aus #54 | B | 15.01. |
-| **E13** | Auswertung der Beobachtungs-Portfolios und Testläufe im Dashboard | bis nach dem Piloten verschieben | B | 15.01. |
+| **E3** | Routine-Regel: nur Insider mit dreijähriger Historie oder nur Routinekäufer ausschließen? | wie in der Studie: nur Insider mit Historie, opportunistische behalten | B | **entschieden 01.01.** |
+| **E4** | Haltedauer | 30 Tage statt 91 | B, alle | **entschieden 01.01.** |
+| **E5** | Plätze und Startkapital im Backtest | 15 Plätze, 15.000 USD | B | **entschieden 01.01.** |
+| **E6** | Reihenfolge der Kandidaten | Vorrang der Führung (0,6) streichen, sonst bleibt alles | B | **entschieden 01.01.** |
+| **E7** | „Kein freier Platz“: endgültig oder 3 Tage offen? | 3 Tage offen, wie im Backtest | B | **entschieden 01.01.** |
+| **E8** | Quelle für den Börsenwert | SEC-Rechnung wie im Backtest, unbekannt heißt ablehnen | B | **entschieden 01.01.** |
+| **E9** | Fenster-Regel im Backtest-Urteil | `vor-etf` | B | **entschieden 01.01.** |
+| **E10** | Abrechnung wenig gehandelter Werte im Backtest | B macht einen Vorschlag mit Quelle | B | **entschieden 01.01.** |
+| **E11** | Vergleichs-ETF | IWM | alle | **entschieden 01.01.** |
+| **E12** | PRs, die ohne Review gemergt sind | B prüft die PRs mit Dateien von B nach (#44, #49, #51, #53, #55, #68, #72) und #45, bestätigt Entscheidung 6 aus #54 | B | **entschieden 01.01.** |
+| **E13** | Auswertung der Beobachtungs-Portfolios und Testläufe im Dashboard | bis nach dem Piloten verschieben | B | **entschieden 01.01.** |
 
 Die Punkte E3 bis E11 gehören zum Regelwerk. Es wird eingefroren, bevor der
 Backtest läuft, und gilt danach unverändert im Betrieb. Wer eine Regel erst

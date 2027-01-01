@@ -8,16 +8,16 @@ import pytest
 from finance_ai.core import storage
 from finance_ai.core.models import MAIN_PORTFOLIO, Order, Side, Signal, shadow_portfolio
 from finance_ai.decision.agent import (
+    NO_PRICE,
     DecisionRules,
     MarketCapUnavailable,
     decide,
     holdings_from_orders,
-    yahoo_market_cap,
 )
 from finance_ai.decision.run import run_decisions
 from finance_ai.evaluation.report import Verdict, evaluate, verdict
 from finance_ai.paper_trading.costs import CostModel
-from finance_ai.paper_trading.prices import StaticPriceSource
+from finance_ai.paper_trading.prices import NoPriceError, StaticPriceSource
 
 DAY = timedelta(days=1)
 T0 = datetime(2026, 11, 24, 15, tzinfo=UTC)
@@ -188,78 +188,13 @@ def test_run_gives_every_portfolio_the_same_failed_lookup():
     assert asked == ["AAA"]
 
 
-def _yahoo(monkeypatch, **answers):
-    """Ersatz für yfinance.Ticker: je Ticker Antworten in Reihenfolge, Ausnahmen werden geworfen.
+def test_market_cap_without_price_waits_for_the_price():
+    def no_price(ticker):
+        raise NoPriceError("noch kein Kurs")
 
-    Die letzte Antwort eines Tickers gilt für alle weiteren Abrufe.
-    """
-    import yfinance
-
-    asked = []
-    hidden = []
-
-    class Ticker:
-        def __init__(self, ticker):
-            self.ticker = ticker
-
-        @property
-        def fast_info(self):
-            asked.append(self.ticker)
-            hidden.append(yfinance.config.debug.hide_exceptions)
-            queue = answers[self.ticker]
-            answer = queue.pop(0) if len(queue) > 1 else queue[0]
-            if isinstance(answer, Exception):
-                raise answer
-            return {"marketCap": answer}
-
-    monkeypatch.setattr("yfinance.Ticker", Ticker)
-    return asked, hidden
-
-
-REFERENCE = "AAPL"
-DOWN = ConnectionError("keine Verbindung")
-
-
-def test_yahoo_outage_is_not_an_unknown_market_cap(monkeypatch):
-    _yahoo(monkeypatch, AAA=[DOWN], **{REFERENCE: [DOWN]})
-    with pytest.raises(MarketCapUnavailable, match="ConnectionError"):
-        yahoo_market_cap("AAA")
-
-
-def test_yahoo_without_reference_value_counts_as_outage(monkeypatch):
-    _yahoo(monkeypatch, AAA=[KeyError("currentTradingPeriod")], **{REFERENCE: [None]})
-    with pytest.raises(MarketCapUnavailable, match="KeyError"):
-        yahoo_market_cap("AAA")
-
-
-def test_ticker_that_always_fails_is_unknown_when_yahoo_works(monkeypatch):
-    """TSMWF und CYBN werfen bei gesundem Yahoo immer. Das ist keine Störung."""
-    asked, _ = _yahoo(monkeypatch, TSMWF=[KeyError("currentTradingPeriod")],
-                      **{REFERENCE: [3e12]})
-    assert yahoo_market_cap("TSMWF") is None
-    assert asked == ["TSMWF", REFERENCE, "TSMWF"]
-
-
-def test_single_failed_call_is_asked_again(monkeypatch):
-    _yahoo(monkeypatch, AAA=[TimeoutError("timed out"), 5e8], **{REFERENCE: [3e12]})
-    assert yahoo_market_cap("AAA") == D("500000000.0")
-
-
-@pytest.mark.parametrize("answer", [None, float("nan"), 0])
-def test_yahoo_without_a_value_is_an_unknown_market_cap(monkeypatch, answer):
-    asked, _ = _yahoo(monkeypatch, AAA=[answer])
-    assert yahoo_market_cap("AAA") is None
-    assert asked == ["AAA"]
-
-
-def test_yahoo_lookup_does_not_let_yfinance_swallow_errors(monkeypatch):
-    """Sonst sieht ein gescheiterter Abruf der Aktienzahl aus wie „unbekannt“."""
-    import yfinance
-
-    _, hidden = _yahoo(monkeypatch, AAA=[5e8])
-    yahoo_market_cap("AAA")
-    assert hidden == [False]
-    assert yfinance.config.debug.hide_exceptions is True
+    d = decide(MAIN_PORTFOLIO, [sig("AAA")], {}, T0, PRICES, DecisionRules(), no_price)
+    assert d.orders == [] and d.outcomes == []
+    assert d.deferred == [("insider:AAA:0", NO_PRICE)]
 
 
 def test_holding_period_sells_and_frees_slot():

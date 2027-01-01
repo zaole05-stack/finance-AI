@@ -155,12 +155,13 @@ Im Team mündlich abgesprochen, hier schriftlich festgehalten:
 - [ ] Beobachtungsliste für Social Media: Wer kommt drauf, und mit welcher
       Begründung? Marktrelevanz von Barron Trump ist unbelegt.
 - [ ] Zugang zu Social Media ohne API (X und Truth Social)
-- [ ] Welcher Small-Cap-ETF konkret der Vergleichsmaßstab ist
+- [x] Vergleichsmaßstab ist der Small-Cap-ETF IWM (entschieden am 01.01.2027)
 - [ ] Devisen-Experte (D): Welche Paare, welche freie Kursquelle, welcher
       Vergleichsmaßstab und welche Kosten? Ohne Maßstab lässt sich nicht
       sagen, ob er etwas bringt.
-- [ ] Standardwerte des Entscheidungs-Agenten bestätigen: 10 Plätze,
-      91 Tage Haltedauer, Börsenwert bis 2 Mrd. USD (siehe PLAN.md, M3)
+- [x] Standardwerte des Entscheidungs-Agenten (entschieden am 01.01.2027):
+      15 Plätze, 30 Tage Haltedauer, Börsenwert bis 2 Mrd. USD, nur
+      opportunistische Insider (siehe PLAN.md, M3)
 - [ ] Abbruchregel während des Testlaufs: Umgesetzt ist nur die harte Grenze
       (mehr als 20 % Verlust). Ein Rückstand zum ETF wird gemeldet, beendet den
       Lauf aber erst bei der Auswertung nach 6 Monaten.

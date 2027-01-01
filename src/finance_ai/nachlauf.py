@@ -22,7 +22,7 @@ Der Weg einer Meldung, in der Reihenfolge der Filter:
 4. Börsenwert am Meldetag bekannt und höchstens `max_market_cap` der
    Entscheidungsregeln. Er wird wie im Backtest aus damals öffentlichen Daten
    berechnet (Aktienzahl der SEC × Schlusskurs, ersatzweise × gemeldeter
-   Kaufpreis). Der laufende Betrieb fragt dagegen den heutigen Wert bei Yahoo ab.
+   Kaufpreis). Der laufende Betrieb rechnet genauso, mit dem letzten Kurs.
 5. Einstufung als Routine, opportunistisch oder nicht einstufbar
    (core/insider_history.py). Das Haupt-Portfolio nimmt nur opportunistische.
 

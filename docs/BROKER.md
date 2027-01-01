@@ -191,7 +191,7 @@ Alpaca begrenzt die Zahl der Abfragen.
 können nebeneinander stehen. „Bestand fehlt“ steht auch als Störung im `status`.
 
 Alle anderen Verkäufe laufen trotz Sperre weiter. Der Tagesverlust (100 USD) ist keine Sperre,
-er stoppt Käufe nur bis zum nächsten Tag.
+er stoppt Käufe nur bis zum nächsten Tag. Verluste aus Teilverkäufen zählen sofort anteilig mit.
 
 Beide Verlustgrenzen stoppen nur neue Käufe, sie begrenzen den Verlust nicht. Zehn offene
 Positionen können an einem Tag mehr verlieren, denn einen Stop-Loss gibt es nicht.

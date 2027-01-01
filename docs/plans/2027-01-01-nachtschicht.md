@@ -7,7 +7,7 @@ Branch `claude/nacht-finance-f2c187`, Basis `main` (`fedf204`, mit PR #86). Nich
 | Punkt | Ergebnis | Commit |
 |---|---|---|
 | Routine-Ausschluss | War schon verdrahtet, die Doku war veraltet. Neuer Test vom Feed über Historie und Tag bis zur Order: Routinekäufe gehen nur ins Kontroll-Portfolio. `BEREICH-A.md`, `PLAN.md` und `BETRIEB.md` berichtigt. | `927bd48` |
-| Testläufe im Dashboard (Offen 7) | Neuer Tab „Testläufe“: eingefrorene Regeln, Abweichungen im Code, Portfolios mit den eingefrorenen Einstellungen ausgewertet, letzte Läufe, Bug-Fixes. Ohne Urteil, siehe Frage 2. Im Browser gegen eine Testdatenbank geprüft, Anzeigen ändert die Datei nicht. | `927bd48`, `f15a5ac` |
+| Testläufe im Dashboard (Offen 7) | Neuer Tab „Testläufe“: eingefrorene Regeln, Abweichungen im Code, Portfolios mit den eingefrorenen Einstellungen ausgewertet, letzte Läufe, Bug-Fixes. Ohne Urteil, siehe Entscheidung 2. Im Browser gegen eine Testdatenbank geprüft, Anzeigen ändert die Datei nicht. | `927bd48`, `f15a5ac` |
 | Streamlit | Abgekündigtes `use_container_width` entfernt. Ohne Versionsobergrenze hätte ein Update das Dashboard brechen können. | `f15a5ac` |
 | Lückenanalyse, Befund 8 | `build_signals` zählt Meldungen außerhalb des Backtest-Zeitraums und schreibt die Zahl ins Protokoll. Die Auswertung bleibt gleich. `IncompleteRead` war schon behandelt. | `71086a1` |
 | ruff | 6 ungenutzte Importe entfernt. | `71086a1` |
@@ -20,93 +20,77 @@ Branch `claude/nacht-finance-f2c187`, Basis `main` (`fedf204`, mit PR #86). Nich
 Jede Korrektur ab `1914995` außer `.gitignore` hat einen Test, und die Tests zum
 Scan und zum Dashboard fielen vorher durch.
 
-## Fragen an Ole
+## Entscheidungen vom 01.01.2027
 
-1. **Tab „Testläufe“ trotz E13?** E13 der Entscheidungsvorlage schlägt vor, die
-   Anzeige bis nach dem Piloten zu verschieben. Der Auftrag nannte sie als Kandidat.
-   *Empfehlung:* behalten, sie liest nur. Daran hängt: ob der Tab gemergt wird.
-2. **`verdict()` in `evaluation/report.py`** rechnet noch mit 6 Monaten und 20 %
-   Verlustgrenze. Seit dem 25.12. gelten Backtest und 25 % unter Einzahlung
-   (KONZEPT.md). *Empfehlung:* Spalte „Urteil“ aus der Übersicht nehmen.
-   Daran hängt: Die Übersicht zeigt sonst ein überholtes Urteil.
-3. **Übersicht und Tab „Einstellungen“** nutzen die heutigen Einstellungen, auch für
-   Portfolios aus Testläufen. *Empfehlung:* Testlauf-Portfolios in der Übersicht
-   ausblenden und „Einstellungen“ als Vorlage für neue Testläufe beschriften.
-4. **Ende eines Testlaufs** setzt nur `testlauf-beenden`, nie die Zeit.
-   *Empfehlung:* so lassen, bis feststeht, wofür der Papiertest noch da ist.
-5. **Kursabrufe E1 und E2** (nur neue Balken laden, WAL): nicht umgesetzt. Nach einem
-   Aktiensplit stünden alte, nicht bereinigte neben neuen Kursen. *Empfehlung:* nur
-   umsetzen, wenn die Laufzeit stört, dann mit Neuladen nach jedem Split.
-6. **ruff in der CI:** Mit Standardregeln 813 Funde, meist Importreihenfolge.
-   *Empfehlung:* nur `E9,F` prüfen, `F811` in `tests/` ausnehmen (Fixtures).
-7. **Branch `feat/testlauf-historie-pruefen`** (`bbe186f`) ist nicht gemergt. `main`
-   hat dafür inzwischen `startklar` und `history_checked`.
-   *Empfehlung:* ansehen und löschen, wenn nichts fehlt.
-8. **Jahreswechsel:** Seit heute braucht die Einstufung die Jahre 2024 bis 2026. Fehlen
-   Tage aus 2026, wartet der Scan eines laufenden Testlaufs mit Fehlermeldung.
-   *Empfehlung:* vor dem nächsten Lauf `startklar` ausführen und die genannten Tage mit
-   `historie-nachladen` laden. Nicht geprüft, weil echte Datenbanken tabu waren.
-9. **E3 bis E11** der Entscheidungsvorlage (Routine-Regel, Haltedauer, Plätze,
-    Reihenfolge, Börsenwert, ETF) sind weiter offen, Frist 15.01.2027. Die Vorschläge
-    stehen dort. Ohne sie gibt es kein eingefrorenes Regelwerk für den Backtest.
+Ole hat die offenen Fragen nachts an Claude gegeben: je drei Möglichkeiten prüfen, die
+beste nehmen. **Simuliert** heißt: eigene Rechnung mit Zufallskursen, keine echten Renditen.
+**Gezählt** heißt: am Code oder an vorhandenen Daten gemessen. **Abgewogen** heißt: nur
+durchdacht, nichts gemessen. Die Handelsregeln wurden bewusst nicht an echten Renditen
+verglichen. Sonst wäre der Backtest schon verbraucht. Die Fragen im Wortlaut stehen in
+`git show a8cf290:docs/plans/2027-01-01-nachtschicht.md`.
 
-### Neu aus der Lückenanalyse und der Sicherheitsprüfung
+### Handelsregeln (E3 bis E11, Fragen 9, 11, 13)
 
-Gefunden von zwei lesenden Prüfern, die Codestellen sind nachgelesen. „Nachgestellt“
-heißt: von den Prüfern mit ausgedachten Daten ohne Netz reproduziert.
+| Frage | Drei Möglichkeiten (gewählt ist fett) | Warum | Art |
+|---|---|---|---|
+| E3 Insider | **nur opportunistische** · ohne Routine · alle | Der Vorteil ist nur für opportunistische belegt. Kostet viel: Im Nachlauf waren 87 % der Signale nicht einstufbar, übrig blieben knapp 5 je Woche. | Studie, gezählt |
+| E4 Haltedauer | **30** · 60 · 91 Tage | Cohen u. a. messen einen Monat. Für länger haben wir keinen Beleg. | Studie |
+| E5 Plätze | 10 · **15** · 20 | Bei 3,7 Käufen je Woche: abgelehnt 36 / 16 / 5 %, investiert 83 / 77 / 66 %. 15 liegt dazwischen. | simuliert |
+| E6 Reihenfolge | Führung zuerst · **kein Vorrang** · eigene Regel | Kein Beleg für den Vorrang, die Studie spricht eher dagegen. | Studie |
+| E7 Kein Platz frei | ablehnen · **3 Tage warten** · 7 Tage warten | Abgelehnt 22 / 16 / 11 %. 7 Tage wären besser gefüllt, aber Signale gelten nur 3 Tage, und der Backtest wartet genauso. | simuliert |
+| E8 Börsenwert | Yahoo · **Rechnung mit SEC-Aktienzahl** · Yahoo als Ersatz | Nur so testet der Backtest dieselbe Regel. Kostet rund ein Fünftel der Signale. | gezählt |
+| E9 Fenster-Regel | **`vor-etf`** · `5pp` · nur Mittelwert | Bei echten 5 Punkten Vorsprung und 15 % Streuung bestehen 47 / 17 / 50 %. Ohne Vorsprung 3,1 / 0,6 / 3,3 %. Tragen wenige Ausreißer alles, bestehen 0,1 / 0 / 59 %. | simuliert |
+| E10 Dünner Handel | Volumengrenze · höhere Kosten fest · **muss auch bei doppelter Slippage bestehen** | Für eine Volumengrenze fand ich keine Quelle. 1 % je Seite liegt über den typischen Kosten bei Novy-Marx und Velikov. | Studie |
+| E11 ETF | **IWM** · IWC · beide | War schon eingestellt. IWC läuft im Backtest als Vergleich mit. | abgewogen |
+| 11 Budget je Platz | Startkapital · **aktueller Depotwert** · freies Bargeld je Platz | In fallenden Kursen fehlt für 26 / 1,5 / 0 % der Käufe das Geld. Bargeld je Platz macht die Positionen ungleich groß. | simuliert |
+| 13 Kürzel passt nicht zur Firma | nur melden · Liste aller Kürzel laden · **Abgleich mit den SEC-Firmendaten** | Die Firmendaten lädt E8 ohnehin. Bei Widerspruch kein Kauf. | abgewogen |
 
-10. **Börsenkürzel im Live-Betrieb:** Der Backtest übersetzt `BF.B`, `NYSE: ABC` und
-    `ABC, ABCW` in die Yahoo-Schreibweise (`ticker_candidates`), der stündliche Lauf nicht.
-    Solche Signale verfallen ohne Kurs, der Backtest handelt sie (nachgestellt, nicht gegen
-    Yahoo geprüft). *Empfehlung:* vor dem ersten gewerteten Lauf angleichen. Daran hängt:
-    Es ändert, was gekauft wird, und `signal_from_filing` läuft auch in der Latenz-Messung.
-11. **Positionsbudget aus dem Startkapital:** Nach Verlusten fehlt Bargeld, Käufe werden
-    abgelehnt und blockieren den Platz bis zum Ende der Haltedauer. Bei −10 % je Runde
-    kamen in Runde 4 noch 7 von 10 Käufen zustande (nachgestellt). *Empfehlung:* Budget aus
-    dem aktuellen Depotwert. Handelsregel, also mit E5 entscheiden.
-12. **Verluste aus Teilverkäufen** zählen beim Daytrader erst, wenn der ganze Trade
-    abgeschlossen ist (`daytrader/paper.py`, `verlust`). Die Grenzen von 100 und 500 USD
-    greifen dann zu spät (nachgestellt). *Empfehlung:* verkaufte Stück sofort mitzählen.
-    Sicherheitsgrenze, deshalb nicht geändert.
-13. **Kürzel passt nicht zur Firma:** Das Kürzel aus der Meldung wird nie gegen die CIK des
-    Emittenten geprüft. Ein Tippfehler kauft eine fremde Aktie (nachgestellt).
-    *Empfehlung:* Abgleich mit der Liste der SEC vor der Order, bei Widerspruch kein Kauf.
-14. **Kurs aus der Zukunft gilt als frisch,** wenn die Uhr des Rechners nachgeht
-    (`daytrader/paper.py`, `broker/alpaca.py`). *Empfehlung:* auch Kurse ablehnen, die mehr
-    als 5 Sekunden in der Zukunft liegen. Sicherheitsgrenze.
-15. **Dashboard im Netzwerk:** Streamlit lauscht ohne `server.address` auf allen
-    Schnittstellen, ohne Anmeldung. Im selben WLAN könnte jemand Einstellungen ändern, falls
-    die Firewall es zulässt. *Empfehlung:* `.streamlit/config.toml` mit
-    `address = "localhost"`. Sicherheitseinstellung, deshalb deine Freigabe.
-16. **Latenz-Aufgabe mit Administratorrechten** startet Skripte aus dem Benutzerordner. Jedes
-    Programm, das dort schreiben darf, bekäme so erhöhte Rechte. *Empfehlung:* nach der Messung nur
-    `w32tm /resync` erhöht ausführen.
-17. **SEC sperrt alle Abrufe (403):** Der Zeitraum rückt trotzdem vor, alle Meldungen der
-    Stunde fehlen. So steht es im Docstring. *Empfehlung:* stehen bleiben, wenn mindestens
-    5 Abrufe und alle davon scheitern.
-18. **Unlesbare Meldungen:** Kommt eine Meldung an, lässt sich aber nicht lesen, etwa weil die
-    SEC eine Fehlerseite schickt, steht sie nur als Warnung im Log. Der Lauf gilt als
-    gelungen. So legt es `test_scan_abruffehler.py` fest. Ich hatte das in `179eed6`
-    geändert und danach zurückgenommen. *Empfehlung:* wie einen gescheiterten Abruf melden.
-19. **Aktie ohne weitere Kurse** (Delisting): Der Verkauf bleibt offen, der Wert eingefroren,
-    die Rendite zu hoch. *Empfehlung:* im Bericht melden, was länger als 5 Handelstage
-    offen ist. Eine Abschreibung wäre eine neue Bewertungsregel.
-20. **`latency/sightings.py`** fängt bei übergroßen Zahlen weiter nur `ValueError`.
-    *Empfehlung:* nach der Messung angleichen.
-21. **Stichtag bei beendeten Testläufen:** Der Tab zeigt sie mit heutigen Kursen, das Ergebnis
-    bewegt sich also nach dem Ende weiter. Genau zum Ende gerechnet, fehlten dagegen die
-    letzten Orders, weil sie erst mit dem nächsten Kursbalken zählen. *Empfehlung:* Stichtag
-    ist der erste Balken, mit dem alle Orders ausgeführt sind. Daran hängt das Endergebnis.
-22. **Scan nach langer Pause:** Er holt alle Tage in einem Lauf nach. Dauert das länger als die
-    30 Minuten der Aufgabenplanung, beginnt der nächste Lauf von vorn. Ob das vorkommt, ist
-    nicht gemessen. Eine Begrenzung auf 7 Tage je Lauf habe ich gebaut und zurückgenommen:
-    Signale wurden dadurch zu alt, und über den Jahreswechsel bekamen sie falsche Tags.
-    *Empfehlung:* Nach einer Pause von mehr als einer Woche `lauf` einmal von Hand starten,
-    dort gilt das Zeitlimit nicht. Die stündliche Aufgabe solange anhalten, sonst laufen
-    beide gleichzeitig.
-23. **„Kurse aktualisieren“ im Dashboard** lädt den ETF aus den heutigen Einstellungen, nicht den
-    eingefrorenen eines Testlaufs (stand schon so auf `main`). Der stündliche Lauf lädt den
-    richtigen. *Empfehlung:* angleichen, sobald beide sich unterscheiden.
+### Technik und Betrieb
+
+| Frage | Drei Möglichkeiten (gewählt ist fett) | Stand |
+|---|---|---|
+| 1 Tab „Testläufe“, E13 | entfernen · verstecken · **behalten** | bleibt, er liest nur |
+| 2 Altes Urteil | lassen · neu rechnen · **aus der Übersicht nehmen** | `32c70ee` |
+| 3 Übersicht | lassen · umrechnen · **Testläufe ausblenden** | `32c70ee` |
+| 4 Ende eines Testlaufs | nach Zeit · Erinnerung · **nur per Befehl** | unverändert |
+| 5 Kursabrufe | nur neue Balken · WAL · **nicht umbauen** | unverändert, Splits wären sonst falsch |
+| 6 ruff in der CI | `E9` (0 Funde) · **`E9,F`** (57, alle F811 in Tests, dort ausgenommen) · `E4,E7,E9,F` (64) | `26a02e1` |
+| 7 Branch `feat/testlauf-historie-pruefen` | mergen · behalten · **löschen** | wartet auf Oles Ja zum Löschen |
+| 8 Jahreswechsel | automatisch laden · Warnung · **von Hand** | Ole: `startklar`, dann `historie-nachladen` |
+| 10 Börsenkürzel | sofort · **nach der Messung** · nie | wartet, der Code läuft in der Messung mit |
+| 12 Teilverkäufe | am Ende · **sofort anteilig** · Kaufstopp bei jedem Verlust | `26a02e1` |
+| 14 Kurs aus der Zukunft | 1 · **5** · 15 Sekunden | `26a02e1` |
+| 15 Dashboard im WLAN | offen · Passwort · **nur dieser Rechner** | `26a02e1` |
+| 16 Administratorrechte | lassen · sofort ändern · **nach der Messung** | wartet |
+| 17 SEC sperrt | weiter · nach jedem Fehler stoppen · **nach 5 Fehlern ohne Antwort stoppen** | `39544bb`. Fallen 10 % der Abrufe zufällig aus, trifft das 1 von 100.000 Läufen |
+| 18 Unlesbare Meldung | nur Log · Lauf anhalten · **im Protokoll melden** | `39544bb` |
+| 19 Keine Kurse mehr | nichts · abschreiben · **offene Orders anzeigen** | `32c70ee` |
+| 20 `latency/sightings.py` | sofort · **nach der Messung** · nie | wartet |
+| 21 Stichtag | heute · genau am Ende · **erster Kurs, mit dem alle Orders ausgeführt sind** | `32c70ee` |
+| 22 Lange Pause | 7 Tage je Lauf · längeres Zeitlimit · **einmal von Hand** | steht in `BETRIEB.md` |
+| 23 Kurse aktualisieren | lassen · nur eingefrorener ETF · **beide ETFs laden** | `32c70ee` |
+
+Bei 1 bis 5, 7, 8, 10 bis 16 und 18 bis 23 sind die verworfenen Möglichkeiten nur abgewogen,
+nicht gebaut (11 ist simuliert). Ausnahmen: Bei 21 und 22 war je eine andere Lösung gebaut und
+ist durch die Gegenprüfung gefallen.
+
+### Was das nach dem Merge bedeutet
+
+- Laufende Testläufe nehmen danach keine Entscheidungen mehr an, weil ihr eingefrorenes
+  Regelwerk nicht mehr zum Code passt. Also einen neuen Testlauf anlegen.
+- In der echten Datenbank gespeicherte Einstellungen gehen vor. Vor dem neuen Testlauf im Tab
+  „Einstellungen“ prüfen: 15 Plätze, 15.000 USD, 30 Tage. Ich habe die Datenbank nicht geöffnet.
+- Backtest: Aufruf jetzt mit `--fenster-regel vor-etf`. Der Stresstest beginnt erst 2009, weil
+  die Einstufung drei Vorjahre braucht. Das Jahr 2008 fehlt ihm dadurch.
+
+### Quellen
+
+- Cohen, Malloy, Pomorski: gelesen ist diese Nacht nur die
+  [Zusammenfassung der Autoren](https://corpgov.law.harvard.edu/2012/02/03/decoding-inside-information/),
+  das Arbeitspapier ist in [BEREICH-A](../BEREICH-A.md) Offen 1 ausgewertet.
+- Novy-Marx, Velikov: [Autorenkopie](https://mysimon.rochester.edu/novy-marx/research/ToAatTC.pdf),
+  auszugsweise gelesen.
+- Signalmenge: [Nachlauf](2026-12-11-nachlauf-signalmenge.md).
 
 ## Prüfungen
 
@@ -115,10 +99,10 @@ Durchgefallen war `test_latency_day_script.py::test_day_keeps_restarting_poll_un
 unter Volllast („91 s statt 128 s“). Allein wiederholt: bestanden.
 
 Zwischenlauf auf `179eed6`: 2 durchgefallen, beide in `test_scan_abruffehler.py`, durch meine
-Änderung an unlesbaren Meldungen. Zurückgenommen in `5e0f663`, siehe Frage 18.
+Änderung an unlesbaren Meldungen. Zurückgenommen in `5e0f663`, siehe Entscheidung 18.
 
 Eine zweite Gegenprüfung fand Fehler in der 7-Tage-Grenze und im Stichtag aus `179eed6`.
-Beides ist in `a085779` zurückgenommen, siehe Fragen 21 und 22.
+Beides ist in `a085779` zurückgenommen, siehe Entscheidungen 21 und 22.
 
 Endlauf auf `a085779`, alle 73 Testdateien: 1935 bestanden, 3 durchgefallen, 12 abgewählt (`network`).
 Durchgefallen sind Latenztests, bei hoher Last auf dem Rechner (CPU kurz danach bei 100 %):

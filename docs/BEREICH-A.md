@@ -21,8 +21,9 @@ sie nachträglich anzusehen. Was dabei auffällt, kommt als eigener PR.
 | 5–6 Betrieb auf dem Laptop, Nachholen „jetzt“ | ja | `betrieb.py lauf`, [BETRIEB.md](BETRIEB.md) |
 | 7 Migrationen | ja | `core/storage.py` (`MIGRATIONS`, `PRAGMA user_version`) |
 | 8 Backups | ja, OneDrive-Probelauf fehlt | `core/backup.py`, `betrieb.py backup-pruefen` |
-| 9–10 Notenschlüssel `confidence`, 0,5 als Standard | nein, Abstimmung offen | `experts/insider.py` setzt weiter 0,6 für die oberste Führung (B) |
-| 11 Oberste Führung als eigene Regel | nein | siehe Beschluss 11 |
+| 9 Notenschlüssel `confidence` | nein | kommt erst mit belegten Kriterien |
+| 10 `confidence` 0,5 für alle | ja | `experts/insider.py` (`CONFIDENCE`) |
+| 11 Oberste Führung | Vorrang gestrichen | siehe Beschluss 11 |
 | 12 `tags` am `Signal` | ja | `core/models.py`. `experts/insider.py` setzt das Handelsmuster, `top_executive` noch nicht |
 | 13 Tabelle der Insider-Historie | ja | `insider_trades` (Migration 4), `core/insider_history.py` |
 | 14 Historie vor dem Start laden | Befehle da, Laden gehört vor jeden Start | `betrieb.py historie-laden`, `historie-nachladen`, Prüfung mit `startklar` |
@@ -31,7 +32,7 @@ sie nachträglich anzusehen. Was dabei auffällt, kommt als eigener PR.
 
 Folge (Stand 2027-01-01): Der Routine-Ausschluss **wirkt im Lauf**. `betrieb lauf`
 stuft jedes Insider-Signal beim Scan ein, Haupt- und Schattenportfolio lehnen
-`routine` ab, das Kontroll-Portfolio kauft nur diese
+`routine` und `unclassified` ab, das Kontroll-Portfolio kauft nur diese
 (`test_run_sends_routine_buys_only_to_the_control_portfolio`). Voraussetzung ist
 die geladene Historie. Fehlen ihr Tage, meldet der Lauf einen Fehler und scannt
 erst, wenn sie nachgeladen sind (`history_checked`).
@@ -95,18 +96,14 @@ erst, wenn sie nachgeladen sind (`history_checked`).
     Signale, also „keine Information“. Positionen bekommen damit gleich viel
     Geld. Eine Gewichtung nach Potenzial kommt erst, wenn die Werte kalibriert
     sind.
-    *Stand im Code:* `experts/insider.py` setzt für die oberste Führung noch
-    0,6 (`TOP_EXECUTIVE_CONFIDENCE`), sonst 0,5.
+    *Umgesetzt am 2027-01-01:* `CONFIDENCE = 0.5` in `experts/insider.py`.
 11. **Die Bevorzugung der obersten Führung (CEO, CFO …) wird eine eigene Regel
     im Entscheidungs-Agenten** statt eines höheren `confidence`-Werts.
     **Vorbehalt, inzwischen bestätigt:** Cohen, Malloy & Pomorski (2012) finden
     die besten Informationen bei *nicht leitenden* opportunistischen Insidern
     (geprüft am Arbeitspapier, siehe Offen 1). Die Bevorzugung ist damit nicht
     durch Studien gedeckt.
-    *Stand im Code:* Eine eigene Regel gibt es nicht. Die Bevorzugung wirkt
-    trotzdem, und zwar über den Umweg aus Beschluss 10: `decide()` reiht
-    Kandidaten zuerst nach `confidence`, und 0,6 schlägt 0,5. Ob die
-    Bevorzugung bleibt, gehört zu Offen 4.
+    **Ersetzt am 2027-01-01 (E6):** Die Bevorzugung ist ganz gestrichen.
 12. **`Signal` bekommt `tags: frozenset[str]`.** Die erlaubten Tags legt A in
     `core/` fest. Ein unbekannter Tag löst beim Erzeugen des Signals einen
     Fehler aus. Ein Signal trägt höchstens einen der drei Tags zum
@@ -154,11 +151,12 @@ erst, wenn sie nachgeladen sind (`history_checked`).
 
     | Portfolio | Experten | Tags | Zählt für das Urteil? |
     |---|---|---|---|
-    | Haupt | alle | ohne `routine` | ja |
-    | Schatten Insider | insider | ohne `routine` | ja |
+    | Haupt | alle | ohne `routine` und `unclassified` | ja |
+    | Schatten Insider | insider | ohne `routine` und `unclassified` | ja |
     | Kontrolle Routine | insider | nur `routine` | nein, nur Beobachtung |
 
-    `"unclassified"` läuft im Haupt-Portfolio mit.
+    Seit dem 2027-01-01 (E3) läuft `unclassified` nicht mehr mit: Die Studie sagt
+    über diese Insider nichts.
     *Umgesetzt:* `core/testrun.default_portfolios`, Spalte
     `counts_for_verdict` in `run_portfolios`. Der Dashboard-Tab „Testläufe“
     kennzeichnet sie, `evaluate` liest die Spalte noch nicht (Offen 10).
@@ -186,6 +184,9 @@ das, was darunter steht. Die Nummern der weggefallenen Punkte (5, 6, 9) bleiben
 frei, damit Verweise aus anderen Dokumenten stimmen.
 
 ### 1. Haltedauer und Kriterien
+
+**Entschieden am 2027-01-01** im Auftrag von A: 30 Tage Haltedauer, nur
+opportunistische Insider. Der Text darunter ist die Begründung von vorher.
 
 **Geprüft:**
 
@@ -235,6 +236,9 @@ Von der Haltedauer hängen ab:
 
 ### 2. Plätze und Startkapital – nach Punkt 1
 
+**Entschieden am 2027-01-01:** 15 Plätze, 15.000 USD, Budget je Platz aus dem
+aktuellen Depotwert. Simulation in der [Nachtschicht](plans/2027-01-01-nachtschicht.md).
+
 Wenn die Haltedauer lang wird, sind mehr Plätze der Hebel für mehr Trades.
 Bei 10.000 Startkapital und 50 Plätzen wären es rund 196 USD je Position. Die
 feste Gebühr von 1 USD (`paper_trading/costs.py`) kostet dann für Kauf und
@@ -262,6 +266,9 @@ auf mehreren Laptops: Das ist einfacher, und kein Lauf misst die
 Zuverlässigkeit seines Geräts statt der Strategie. **Abstimmung nötig.**
 
 ### 4. Signalmenge und Vergabe der Plätze
+
+**Entschieden am 2027-01-01:** Kein Vorrang der Führung mehr. Ist kein Platz frei,
+bleibt ein Signal bis zu 3 Tage offen, wie im Backtest.
 
 Früher stand hier der Zweck des EDGAR-Nachlaufs: eine Zählung, ob sich die
 Plätze überhaupt füllen. Diese Frage beantwortet schon der Datencheck von B
@@ -304,12 +311,9 @@ eingefrorenen Regeln, Abweichungen im Code, die Portfolios mit eingefrorenen
 Einstellungen ausgewertet, die letzten Läufe und die Bug-Fixes. Ein Urteil zeigt
 er nicht, weil `verdict()` noch der überholten Regel folgt (Offen 11).
 
-Offen bleibt die Übersicht: Sie rechnet mit den aktuellen Einstellungen (ETF,
-Startkapital, Kosten, Teststart), nicht mit denen des Testlaufs. Wer im Tab
-„Einstellungen“ etwas ändert, ändert also nicht die Entscheidungen, wohl aber
-die angezeigte Auswertung des laufenden Tests. Vorschlag: Die Übersicht wertet
-einen Testlauf mit seinen eingefrorenen Einstellungen aus. Der Tab
-„Einstellungen“ heißt „Vorlage für den nächsten Testlauf“.
+**Erledigt am 2027-01-01:** Die Übersicht zeigt keine Testläufe mehr und kein
+Urteil nach der alten Regel. Der Tab „Einstellungen“ sagt, dass er nur für neue
+Testläufe gilt.
 **Abstimmung nötig** mit B (`dashboard/`).
 
 ### 8. Backup wiederherstellen
@@ -374,12 +378,9 @@ ergänzend gebaut (Offen 4, Nachtrag 14.12.). Es bleibt:
 
 1. **Historie vor dem Start laden (Beschluss 14):** Der Befehl ist da
    (`betrieb historie-laden`). Er gehört vor jeden Start, `startklar` prüft es.
-2. **Abstimmung mit B**, gesammelt: Tags statt 0,6 (Beschluss 12), Umgang mit
-   Insidern ohne Historie (Offen 1), Reihenfolge der Kandidaten (Offen 4),
-   Auswertung der Beobachtungs-Portfolios (Offen 10), Übersicht und Tab
-   „Einstellungen“ im Dashboard (Offen 7) und das nachträgliche Review der PRs
+2. **Abstimmung mit B**, gesammelt: Auswertung der Beobachtungs-Portfolios
+   (Offen 10, erst nach dem Piloten) und das nachträgliche Review der PRs
    #14–#17, #22, #23 und #26.
 3. **Einstufung im Lauf:** erledigt (Beschluss 15).
-4. **Regelwerk:** Haltedauer und Plätze festlegen (Offen 1 und 2). Offen 11 und
-   der Broker (Offen 12) sind seit dem 25.12.2026 beschlossen.
+4. **Regelwerk:** seit dem 2027-01-01 entschieden (E3 bis E11).
 5. **Vor dem Start:** Probelauf mit der OneDrive-Kopie (Offen 8).

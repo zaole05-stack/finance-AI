@@ -200,10 +200,16 @@ Windows-Aufgabenplanung muss A selbst abschalten.
 - Die Auswertung (`evaluate`) gibt auch dem Kontroll-Portfolio ein Urteil. Dass
   es nicht fürs Urteil zählt, zeigt nur der Dashboard-Tab „Testläufe“ (B).
 - Testläufe im Tab „Testläufe“ ansehen, nicht in der Übersicht. Der Tab
-  „Einstellungen“ ändert nicht die
-  Entscheidungen eines laufenden Testlaufs, wohl aber die Übersicht: Sie rechnet
-  mit den aktuellen Einstellungen (ETF, Startkapital, Kosten, Teststart), nicht
-  mit den eingefrorenen (BEREICH-A.md, Offen 7).
-- Der Börsenwert kommt live aktuell von Yahoo, im Backtest aus SEC-Aktienzahl
-  mal Kurs. Das ist nicht dieselbe Regel.
+  „Einstellungen“ gilt nur für neue
+  Testläufe und für die Übersicht, in der keine Testläufe mehr stehen.
+- Der Börsenwert ist live und im Backtest die SEC-Aktienzahl mal Kurs. Ist die
+  Aktienzahl unbekannt oder führt die SEC das Kürzel nicht bei dieser Firma,
+  wird das Signal abgelehnt. Die Firmendaten liegen neben der Datenbank in
+  `betrieb_firmen/` und werden nach einem Tag neu geladen.
+- Scheitern in einem Scan die ersten 5 Abrufe bei der SEC und kam noch keine
+  Antwort, bricht der Scan ab. Der nächste Lauf beginnt an derselben Stelle.
+  Meldungen, die ankommen, sich aber nicht lesen lassen, stehen im Protokoll
+  als „nicht lesbar“.
+- Nach einer Pause von mehr als einer Woche `lauf` einmal von Hand starten und
+  die stündliche Aufgabe solange anhalten. Der Lauf von Hand hat kein Zeitlimit.
 - Das Ende des Testlaufs setzt niemand automatisch.

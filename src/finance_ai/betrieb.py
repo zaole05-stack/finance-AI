@@ -936,19 +936,21 @@ def next_year_gaps(conn: sqlite3.Connection, run: TestRun, now: datetime) -> str
 def _run(conn: sqlite3.Connection, args, backup_dir: Path, clock: Clock) -> int:
     from finance_ai.config import sec_user_agent
     from finance_ai.data.sec_edgar import EdgarClient
-    from finance_ai.decision.agent import yahoo_market_cap
+    from finance_ai.decision.market_cap import sec_market_cap
     from finance_ai.pilot.lauf import nach_dem_lauf
     from finance_ai.regime.check import check_im_lauf
 
     run = _require_run(conn, args.testlauf)
     prices = CachedPriceSource(conn, adjust=True)
+    client = EdgarClient(sec_user_agent())
+    companies = _paths(args)[0].parent / "betrieb_firmen"
     result = run_once(
         conn, run,
         history_checked(conn, run, edgar_scan(
-            EdgarClient(sec_user_agent()), history_classifier(conn), history_recorder(conn),
+            client, history_classifier(conn), history_recorder(conn),
             test_start=run.started_at,
         )),
-        prices, yahoo_market_cap, backup_dir,
+        prices, sec_market_cap(conn, client, prices, companies), backup_dir,
     )
     print(_line(result, run))
     pilot = nach_dem_lauf(conn, run, prices, clock())

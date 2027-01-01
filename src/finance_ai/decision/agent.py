@@ -25,12 +25,13 @@ Regeln je Lauf:
 Signale werden mit Grund gespeichert und später nicht erneut geprüft.
 Drei Ausnahmen: Ist der Abruf des Börsenwerts gestört
 (`MarketCapUnavailable`), liegt für die Aktie noch kein Kurs vor oder ist kein
-Platz frei, gibt es kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut, bis
-es zu alt ist. Yahoo liefert für einzelne Ticker zeitweise nichts. Das soll
-keine endgültige Ablehnung sein. Auf einen freien Platz wartet auch der Backtest:
-Er legt jeden Tag alle Signale der letzten Tage neu vor. Beim Warten zählt das Alter jedes einzelnen
-Signals, nicht das des jüngsten zum Ticker. Sonst blieben alte Signale offen,
-solange neue dazukommen, und zählten später bei der Reihung mit.
+Platz frei, gibt es kein Ergebnis. Das Signal bleibt offen, der nächste Lauf
+prüft es erneut, bis es zu alt ist. Yahoo liefert für einzelne Ticker zeitweise
+nichts. Das soll keine endgültige Ablehnung sein. Auf einen freien Platz wartet
+auch der Backtest: Er legt jeden Tag alle Signale der letzten Tage neu vor. Beim
+Warten zählt das Alter jedes einzelnen Signals, nicht das des jüngsten zum
+Ticker. Sonst blieben alte Signale offen, solange neue dazukommen, und zählten
+später bei der Reihung mit.
 
 Der Grund „… bis dahin kein Kurs“ heißt: Bis zum Zeitpunkt der Entscheidung
 lag kein Kurs im Speicher. Er steht auch bei Signalen, die schon beim ersten
@@ -211,6 +212,9 @@ def decide(
             except MarketCapUnavailable as error:
                 wait(group, f"{NO_MARKET_CAP} ({error})", expired)
                 continue
+            except NoPriceError:  # Der Börsenwert braucht denselben Kurs wie der Kauf.
+                wait(group, NO_PRICE, f"{expired}, bis dahin kein Kurs")
+                continue
         if reason is None:
             try:
                 price = prices.last_at_or_before(ticker, at)[1]
@@ -317,60 +321,3 @@ def write_briefing(decision: Decision) -> str:
         for reason, tickers in sorted(waiting.items()):
             lines.append(f"- {reason}: {', '.join(sorted(set(tickers)))}")
     return "\n".join(lines) + "\n"
-
-
-REFERENCE_TICKER = "AAPL"  # hat bei Yahoo immer einen Börsenwert
-
-
-def yahoo_market_cap(ticker: str) -> Decimal | None:
-    """Aktueller Börsenwert laut Yahoo Finance (Netzwerkzugriff), None wenn unbekannt.
-
-    Eine Ausnahme allein sagt nicht, ob Yahoo gestört ist: Bei manchen Tickern
-    wirft yfinance immer (gesehen bei TSMWF und CYBN), und eine Störung kann
-    dieselbe Ausnahme liefern. Deshalb entscheidet ein zweiter Abruf für
-    `REFERENCE_TICKER`. Scheitert auch der, ist Yahoo gestört:
-    `MarketCapUnavailable`. Antwortet er, wird der Ticker einmal nachgefragt.
-    Scheitert er wieder, liegt es am Ticker, der Börsenwert ist unbekannt.
-    """
-    try:
-        value = _yahoo_cap(ticker)
-    except Exception as error:  # noqa: BLE001 – yfinance wirft sehr verschiedene Ausnahmen
-        if not _yahoo_answers():
-            raise MarketCapUnavailable(type(error).__name__) from error
-        try:
-            value = _yahoo_cap(ticker)
-        except Exception:  # noqa: BLE001
-            return None
-    return _positive(value)
-
-
-def _yahoo_cap(ticker: str):
-    """Der Abruf selbst. yfinance soll Fehler dabei melden und nicht schlucken.
-
-    In der Voreinstellung wird aus einem gescheiterten Abruf der Aktienzahl
-    still ein Börsenwert None, also „unbekannt“.
-    """
-    import yfinance as yf
-
-    debug = getattr(getattr(yf, "config", None), "debug", None)
-    hidden = getattr(debug, "hide_exceptions", None)
-    if hidden is not None:
-        debug.hide_exceptions = False
-    try:
-        return yf.Ticker(ticker).fast_info["marketCap"]
-    finally:
-        if hidden is not None:
-            debug.hide_exceptions = hidden
-
-
-def _yahoo_answers() -> bool:
-    try:
-        return _positive(_yahoo_cap(REFERENCE_TICKER)) is not None
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _positive(value) -> Decimal | None:
-    if value is None or value != value or value <= 0:  # None, NaN, 0
-        return None
-    return Decimal(str(value))

@@ -98,8 +98,8 @@ hat keine eigenen Stellschrauben.
   Kürzel bei der SEC (`company_tickers.json`). Erst danach gilt ein Signal als
   „kein Kurs“.
 - **Kosten:** das `CostModel` aus dem Regelwerk, zusätzlich eine Rechnung mit
-  doppelter Slippage. Sie fließt nicht ins Urteil, sie zeigt nur, wie
-  empfindlich das Ergebnis auf Kosten reagiert.
+  doppelter Slippage. „Bestanden“ gilt nur, wenn auch diese Rechnung besteht,
+  sonst lautet das Urteil „knapp“ (entschieden am 01.01.2027, E10).
 
 ### Zeitraum
 
@@ -108,8 +108,12 @@ gesperrten Teil. Maßgeblich für die Zuordnung ist der Signaltag.
 
 | Abschnitt | Zeitraum | Regeln | Zählt fürs Urteil |
 |---|---|---|---|
-| **Stresstest Finanzkrise** | 1.1.2006 bis 30.6.2011 | alle Insider-Regeln, **ohne Börsenwert-Grenze** | nein |
+| **Stresstest Finanzkrise** | 1.1.2009 bis 30.6.2011 | alle Insider-Regeln, **ohne Börsenwert-Grenze** | nein |
 | **Urteil** | 1.7.2011 bis 30.9.2026 | das vollständige Regelwerk | ja |
+
+**Warum erst ab 2009** (geändert am 01.01.2027): Gekauft werden nur
+opportunistische Insider. Die Einstufung braucht drei Vorjahre, und die
+Datensätze der SEC beginnen 2006. Damit fehlt dem Stresstest das Jahr 2008.
 
 **Warum getrennt:** Die SEC liefert die Aktienzahl in auswertbarer Form (XBRL)
 erst ab 2010 für große und ab Mitte 2011 für kleine Firmen. Davor lässt sich
@@ -240,7 +244,7 @@ fehlschlägt, dann die kleinste Umsetzung, dann aufräumen.
       `raw_close` (Split-Bereinigung zurückgerechnet), ohne Kurs den
       gemeldeten Kaufpreis.
 - [x] XBRL-Aktienzahlen gibt es erst ab 2010 (große) bzw. Mitte 2011 (kleine
-      Firmen). Entschieden: 2006 bis Mitte 2011 läuft als Stresstest ohne
+      Firmen). Entschieden: 2009 bis Mitte 2011 läuft als Stresstest ohne
       Börsenwert-Grenze und zählt nicht fürs Urteil (siehe „Zeitraum“).
 
 ### 4. Tageskurse
@@ -350,7 +354,7 @@ Der volle Lauf ist noch nicht gestartet.
       - Aus dem Code liest der Lauf dazu die Insider-Regeln, den Zeitraum und
         die mittlere Stufe.
       - Die Lesart von Kriterium 1 (`--fenster-regel`) ist Pflicht und steckt
-        im Fingerabdruck.
+        im Fingerabdruck. Entschieden am 01.01.2027: `vor-etf` (E9).
 - [x] Ein zweiter Lauf verlangt `--rerun "<Begründung>"` und verweigert sich,
       wenn der Fingerabdruck abweicht. Die Sperre greift, bevor Daten geladen
       werden.

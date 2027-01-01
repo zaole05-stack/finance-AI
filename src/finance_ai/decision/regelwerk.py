@@ -36,6 +36,7 @@ def code_rules() -> dict:
         "Entscheidung": {
             "Budget": f"Depotwert / Plätze x {agent.COST_BUFFER}",
             "Depotwert": "verzögertes Konto nach Verkauf aller Bestände",
+            "Börsenwert": "Aktienzahl laut SEC x letzter Kurs, Kürzel beim Emittenten geführt",
             "Kein freier Platz": "offen bis zum höchsten Signalalter",
         },
         "Routine": {
