@@ -33,8 +33,8 @@ Folge (Stand 2027-01-01): Der Routine-Ausschluss **wirkt im Lauf**. `betrieb lau
 stuft jedes Insider-Signal beim Scan ein, Haupt- und Schattenportfolio lehnen
 `routine` ab, das Kontroll-Portfolio kauft nur diese
 (`test_run_sends_routine_buys_only_to_the_control_portfolio`). Voraussetzung ist
-die geladene Historie. Fehlen Quartale, heißt es `unclassified`, und das läuft im
-Haupt-Portfolio mit. `startklar` prüft das.
+die geladene Historie. Fehlen ihr Tage, meldet der Lauf einen Fehler und scannt
+erst, wenn sie nachgeladen sind (`history_checked`).
 
 ## Beschlossen
 
