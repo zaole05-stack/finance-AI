@@ -11,6 +11,16 @@ Branch `claude/nacht-finance-f2c187`, Basis `main` (`fedf204`, mit PR #86). Nich
 | Streamlit | Abgekündigtes `use_container_width` entfernt. Ohne Versionsobergrenze hätte ein Update das Dashboard brechen können. | `f15a5ac` |
 | Lückenanalyse, Befund 8 | `build_signals` zählt Meldungen außerhalb des Backtest-Zeitraums und schreibt die Zahl ins Protokoll. Die Auswertung bleibt gleich. `IncompleteRead` war schon behandelt. | `71086a1` |
 | ruff | 6 ungenutzte Importe entfernt. | `71086a1` |
+| Scan bricht ab | Eine Meldung mit übergroßer Zahl ließ jeden Scan scheitern, Stunde für Stunde. Sie wird jetzt übersprungen. | `1914995` |
+| Dashboard, Meldungstext | Begründungen mit Text aus Meldungen erscheinen nicht mehr als Markdown. Links darin sind dadurch nicht mehr anklickbar. | `1914995` |
+| `.gitignore` | `.env.*` ausgeschlossen, `.env.example` bleibt. | `1914995` |
+| Unlesbare Meldung | Der Lauf galt als gelungen, obwohl eine Meldung fehlte. Jetzt steht sie mit Nummer als Fehler im Protokoll. | `179eed6` |
+| Lange Pause | Ein Scan liest höchstens 7 Tagesindizes nach, der nächste macht weiter. Vorher hätte das Zeitlimit von 30 Minuten jeden Versuch verworfen (Grenze geschätzt, nicht gemessen). | `179eed6` |
+| Gesperrte Datenbank | `betrieb.py` wartet bis zu 60 statt 5 Sekunden. Sonst fehlten Protokoll, Pilot und Lebenszeichen. | `179eed6` |
+| Tab „Testläufe“ | Beendete Läufe zeigen den Stand am Ende. Fehlt ein Kurs, fehlt nur das betroffene Portfolio. | `179eed6` |
+
+Jede Korrektur ab `1914995` außer `.gitignore` hat einen Test, und die Tests zum
+Scan und zum Dashboard fielen vorher durch.
 
 ## Fragen an Ole
 
@@ -24,25 +34,63 @@ Branch `claude/nacht-finance-f2c187`, Basis `main` (`fedf204`, mit PR #86). Nich
 3. **Übersicht und Tab „Einstellungen“** nutzen die heutigen Einstellungen, auch für
    Portfolios aus Testläufen. *Empfehlung:* Testlauf-Portfolios in der Übersicht
    ausblenden und „Einstellungen“ als Vorlage für neue Testläufe beschriften.
-4. **Stichtag bei beendeten Testläufen:** Der Tab bewertet immer zum heutigen Kurs.
-   *Empfehlung:* bei beendeten Läufen das Ende als Stichtag nehmen.
-5. **Ende eines Testlaufs** setzt nur `testlauf-beenden`, nie die Zeit.
+4. **Ende eines Testlaufs** setzt nur `testlauf-beenden`, nie die Zeit.
    *Empfehlung:* so lassen, bis feststeht, wofür der Papiertest noch da ist.
-6. **Kursabrufe E1 und E2** (nur neue Balken laden, WAL): nicht umgesetzt. Nach einem
+5. **Kursabrufe E1 und E2** (nur neue Balken laden, WAL): nicht umgesetzt. Nach einem
    Aktiensplit stünden alte, nicht bereinigte neben neuen Kursen. *Empfehlung:* nur
    umsetzen, wenn die Laufzeit stört, dann mit Neuladen nach jedem Split.
-7. **ruff in der CI:** Mit Standardregeln 813 Funde, meist Importreihenfolge.
+6. **ruff in der CI:** Mit Standardregeln 813 Funde, meist Importreihenfolge.
    *Empfehlung:* nur `E9,F` prüfen, `F811` in `tests/` ausnehmen (Fixtures).
-8. **Branch `feat/testlauf-historie-pruefen`** (`bbe186f`) ist nicht gemergt. `main`
+7. **Branch `feat/testlauf-historie-pruefen`** (`bbe186f`) ist nicht gemergt. `main`
    hat dafür inzwischen `startklar` und `history_checked`.
    *Empfehlung:* ansehen und löschen, wenn nichts fehlt.
-9. **Jahreswechsel:** Seit heute braucht die Einstufung die Jahre 2024 bis 2026. Fehlen
+8. **Jahreswechsel:** Seit heute braucht die Einstufung die Jahre 2024 bis 2026. Fehlen
    Tage aus 2026, wartet der Scan eines laufenden Testlaufs mit Fehlermeldung.
    *Empfehlung:* vor dem nächsten Lauf `startklar` ausführen und die genannten Tage mit
    `historie-nachladen` laden. Nicht geprüft, weil echte Datenbanken tabu waren.
-10. **E3 bis E11** der Entscheidungsvorlage (Routine-Regel, Haltedauer, Plätze,
+9. **E3 bis E11** der Entscheidungsvorlage (Routine-Regel, Haltedauer, Plätze,
     Reihenfolge, Börsenwert, ETF) sind weiter offen, Frist 15.01.2027. Die Vorschläge
     stehen dort. Ohne sie gibt es kein eingefrorenes Regelwerk für den Backtest.
+
+### Neu aus der Lückenanalyse und der Sicherheitsprüfung
+
+Gefunden von zwei lesenden Prüfern, die Codestellen sind nachgelesen. „Nachgestellt“
+heißt: von den Prüfern mit ausgedachten Daten ohne Netz reproduziert.
+
+10. **Börsenkürzel im Live-Betrieb:** Der Backtest übersetzt `BF.B`, `NYSE: ABC` und
+    `ABC, ABCW` in die Yahoo-Schreibweise (`ticker_candidates`), der stündliche Lauf nicht.
+    Solche Signale verfallen ohne Kurs, der Backtest handelt sie (nachgestellt, nicht gegen
+    Yahoo geprüft). *Empfehlung:* vor dem ersten gewerteten Lauf angleichen. Daran hängt:
+    Es ändert, was gekauft wird, und `signal_from_filing` läuft auch in der Latenz-Messung.
+11. **Positionsbudget aus dem Startkapital:** Nach Verlusten fehlt Bargeld, Käufe werden
+    abgelehnt und blockieren den Platz bis zum Ende der Haltedauer. Bei −10 % je Runde
+    kamen in Runde 4 noch 7 von 10 Käufen zustande (nachgestellt). *Empfehlung:* Budget aus
+    dem aktuellen Depotwert. Handelsregel, also mit E5 entscheiden.
+12. **Verluste aus Teilverkäufen** zählen beim Daytrader erst, wenn der ganze Trade
+    abgeschlossen ist (`daytrader/paper.py`, `verlust`). Die Grenzen von 100 und 500 USD
+    greifen dann zu spät (nachgestellt). *Empfehlung:* verkaufte Stück sofort mitzählen.
+    Sicherheitsgrenze, deshalb nicht geändert.
+13. **Kürzel passt nicht zur Firma:** Das Kürzel aus der Meldung wird nie gegen die CIK des
+    Emittenten geprüft. Ein Tippfehler kauft eine fremde Aktie (nachgestellt).
+    *Empfehlung:* Abgleich mit der Liste der SEC vor der Order, bei Widerspruch kein Kauf.
+14. **Kurs aus der Zukunft gilt als frisch,** wenn die Uhr des Rechners nachgeht
+    (`daytrader/paper.py`, `broker/alpaca.py`). *Empfehlung:* auch Kurse ablehnen, die mehr
+    als 5 Sekunden in der Zukunft liegen. Sicherheitsgrenze.
+15. **Dashboard im Netzwerk:** Streamlit lauscht ohne `server.address` auf allen
+    Schnittstellen, ohne Anmeldung. Im selben WLAN könnte jemand Einstellungen ändern, falls
+    die Firewall es zulässt. *Empfehlung:* `.streamlit/config.toml` mit
+    `address = "localhost"`. Sicherheitseinstellung, deshalb deine Freigabe.
+16. **Latenz-Aufgabe mit Administratorrechten** startet Skripte aus dem Benutzerordner. Jedes
+    Programm, das dort schreiben darf, bekäme so erhöhte Rechte. *Empfehlung:* nach der Messung nur
+    `w32tm /resync` erhöht ausführen.
+17. **SEC sperrt alle Abrufe (403):** Der Zeitraum rückt trotzdem vor, alle Meldungen der
+    Stunde fehlen. So steht es im Docstring. *Empfehlung:* stehen bleiben, wenn mindestens
+    5 Abrufe und alle davon scheitern.
+18. **Aktie ohne weitere Kurse** (Delisting): Der Verkauf bleibt offen, der Wert eingefroren,
+    die Rendite zu hoch. *Empfehlung:* im Bericht melden, was länger als 5 Handelstage
+    offen ist. Eine Abschreibung wäre eine neue Bewertungsregel.
+19. **`latency/sightings.py`** fängt bei übergroßen Zahlen weiter nur `ValueError`.
+    *Empfehlung:* nach der Messung angleichen.
 
 ## Prüfungen
 
