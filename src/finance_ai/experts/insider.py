@@ -18,12 +18,8 @@ Regeln für ein Signal:
   eine BDC, deshalb fällt die Meldung dann ebenfalls weg.
 - Ein Signal je Meldung. Mehrere Käufe derselben Meldung werden summiert.
 
-Konfidenz als Rangfolge, nicht als Wahrscheinlichkeit: Käufe der obersten
-Führung (CEO, CFO, President, Chair, COO) 0,6, übrige Officers und Directors
-0,5. Grundlage ist die Informations-Hierarchie, nach der die oberste Führung
-am besten informiert ist (Seyhun 1986, Journal of Financial Economics). Die
-Werte sind gesetzt, nicht geschätzt. Die Schattenbewertung soll sie später
-bestätigen oder verwerfen.
+Konfidenz: einheitlich 0,5 (Beschluss 10 und Entscheidung E6). Ein Vorrang der
+obersten Führung bei knappen Plätzen ist durch keine geprüfte Studie gedeckt.
 
 Zwei Wege zu den Meldungen: `scan_recent` liest den Atom-Feed und liefert
 Signale Minuten nach der Meldung. `scan_day` liest den Tagesindex und holt
@@ -34,8 +30,7 @@ Historie je Person, also eine Datenbank. Der Experte bleibt ohne Datenbank und
 bekommt sie als Funktion gereicht (`classify`). Ist sie gesetzt, trägt jedes
 Signal genau einen der Tags `routine`, `opportunistic` oder `unclassified`.
 Eingestuft wird die Person, die die Zusammenfassung nennt: der erste Officer
-oder Director der Meldung, in der Reihenfolge der Meldung. Die Konfidenz
-schaut dagegen auf alle. Ohne `classify` bleibt das Signal ohne diesen Tag.
+oder Director der Meldung, in der Reihenfolge der Meldung. Ohne `classify` bleibt das Signal ohne diesen Tag.
 Abgelehnt werden Routinekäufe erst vom Entscheidungs-Agenten. Dort sitzt auch
 der Filter auf kleine Firmen, weil er einen aktuellen Börsenwert braucht.
 
@@ -64,12 +59,9 @@ from finance_ai.data.sec_edgar import (
 
 EXPERT = "insider"
 DEFAULT_MIN_VALUE = Decimal("25000")
-TOP_EXECUTIVE_CONFIDENCE = 0.6
-DEFAULT_CONFIDENCE = 0.5
+CONFIDENCE = 0.5
 # Branchencodes ohne operatives Geschäft: Fonds, SPACs, Royalty Trusts, REITs.
 EXCLUDED_SIC = frozenset({"6722", "6726", "6770", "6792", "6795", "6798", "6799"})
-TOP_TITLES = ("ceo", "chief executive", "cfo", "chief financial", "president",
-               "chair", "coo", "chief operating")
 
 log = logging.getLogger(__name__)
 Clock = Callable[[], datetime]
@@ -159,7 +151,7 @@ def signal_from_form4(
                          max(t.day for t in buys)),
         observed_at=observed_at,
         created_at=created_at,
-        confidence=_confidence(insiders),
+        confidence=CONFIDENCE,
         tags=_trade_pattern(accession, insiders[0], doc.issuer_cik, observed_at, classify),
     )
 
@@ -184,14 +176,6 @@ def _trade_pattern(
 def _is_cik(text: str) -> bool:
     """Höchstens zehn Ziffern, wie EDGAR sie vergibt. Alles andere wird nicht nachgeschlagen."""
     return text.isascii() and text.isdigit() and len(text) <= 10
-
-
-def _confidence(insiders) -> float:
-    titles = " ".join(o.officer_title.lower() for o in insiders if o.is_officer)
-    # "president" steckt auch in "Vice President". Das ist keine oberste Führung.
-    titles = titles.replace("vice president", "")
-    top = any(word in titles for word in TOP_TITLES)
-    return TOP_EXECUTIVE_CONFIDENCE if top else DEFAULT_CONFIDENCE
 
 
 def scan_day(

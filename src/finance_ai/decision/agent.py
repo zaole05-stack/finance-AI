@@ -17,16 +17,18 @@ Regeln je Lauf:
 4. Die übrigen Kandidaten werden gereiht: zuerst nach höchster Konfidenz,
    dann nach Anzahl der Signale, dann nach Alter. Gekauft wird, solange
    Plätze frei sind.
-5. Jede Position bekommt denselben Betrag: Startkapital / Anzahl Plätze,
-   abzüglich 2 % Puffer für Kosten. Gekauft werden ganze Aktien.
+5. Jede Position bekommt denselben Betrag: aktueller Depotwert / Anzahl
+   Plätze, abzüglich 2 % Puffer für Kosten. Gekauft werden ganze Aktien. Den
+   Depotwert reicht der Aufrufer (`equity`), sonst gilt das Startkapital.
 
 Über jedes Signal wird je Portfolio genau einmal entschieden. Abgelehnte
 Signale werden mit Grund gespeichert und später nicht erneut geprüft.
-Zwei Ausnahmen: Ist der Abruf des Börsenwerts gestört
-(`MarketCapUnavailable`) oder liegt für die Aktie noch kein Kurs vor, gibt es
-kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut, bis
+Drei Ausnahmen: Ist der Abruf des Börsenwerts gestört
+(`MarketCapUnavailable`), liegt für die Aktie noch kein Kurs vor oder ist kein
+Platz frei, gibt es kein Ergebnis. Das Signal bleibt offen, der nächste Lauf prüft es erneut, bis
 es zu alt ist. Yahoo liefert für einzelne Ticker zeitweise nichts. Das soll
-keine endgültige Ablehnung sein. Beim Warten zählt das Alter jedes einzelnen
+keine endgültige Ablehnung sein. Auf einen freien Platz wartet auch der Backtest:
+Er legt jeden Tag alle Signale der letzten Tage neu vor. Beim Warten zählt das Alter jedes einzelnen
 Signals, nicht das des jüngsten zum Ticker. Sonst blieben alte Signale offen,
 solange neue dazukommen, und zählten später bei der Reihung mit.
 
@@ -37,8 +39,8 @@ Lauf zu alt waren.
 Der Depotbestand ergibt sich aus den bisherigen Orders, nicht aus den
 Ausführungen. Wird eine Kauforder in der Simulation abgelehnt (z. B. zu wenig
 Bargeld), zählt die Aktie trotzdem als gehalten. Die spätere Verkaufsorder
-wird dann ebenfalls abgelehnt. So lange belegt sie einen Platz. Weil das Budget
-aus dem Startkapital kommt, passiert das nach Verlusten öfter.
+wird dann ebenfalls abgelehnt. So lange belegt sie einen Platz. Damit das nach
+Verlusten nicht öfter passiert, richtet sich das Budget nach dem Depotwert.
 """
 
 from __future__ import annotations
@@ -57,6 +59,8 @@ COST_BUFFER = Decimal("0.98")
 
 
 NO_PRICE = "kein aktueller Kurs"
+NO_MARKET_CAP = "Börsenwert nicht abrufbar"
+NO_SLOT = "kein freier Platz"
 
 
 class MarketCapUnavailable(Exception):
@@ -65,9 +69,9 @@ class MarketCapUnavailable(Exception):
 
 @dataclass(frozen=True, slots=True)
 class DecisionRules:
-    start_cash: Decimal = Decimal("10000")
-    max_positions: int = 10
-    holding_period: timedelta = timedelta(days=91)
+    start_cash: Decimal = Decimal("15000")
+    max_positions: int = 15
+    holding_period: timedelta = timedelta(days=30)
     max_signal_age: timedelta = timedelta(days=3)
     min_confidence: float = 0.5
     # Russell-2000-Bereich. None schaltet den Filter ab.
@@ -81,7 +85,11 @@ class DecisionRules:
 
     @property
     def position_budget(self) -> Decimal:
-        return self.start_cash / self.max_positions * COST_BUFFER
+        return self.budget(self.start_cash)
+
+    def budget(self, equity: Decimal) -> Decimal:
+        """Betrag je Position bei einem Depotwert von `equity`."""
+        return equity / self.max_positions * COST_BUFFER
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +154,9 @@ def decide(
     prices: PriceSource,
     rules: DecisionRules = DecisionRules(),
     market_cap: MarketCapLookup | None = None,
+    equity: Decimal | None = None,
 ) -> Decision:
+    budget = rules.budget(rules.start_cash if equity is None else equity)
     signals = [s for s in signals if s.created_at <= at]
     by_id = {s.id: s for s in signals}
     orders: list[Order] = []
@@ -199,7 +209,7 @@ def decide(
             try:
                 reason = _rejection(ticker, group, held, rules, market_cap)
             except MarketCapUnavailable as error:
-                wait(group, f"Börsenwert nicht abrufbar ({error})", expired)
+                wait(group, f"{NO_MARKET_CAP} ({error})", expired)
                 continue
         if reason is None:
             try:
@@ -211,7 +221,7 @@ def decide(
         elif reason is None and price is None:
             wait(group, NO_PRICE, f"{expired}, bis dahin kein Kurs")
             continue
-        if reason is None and (rules.position_budget / price) < 1:
+        if reason is None and (budget / price) < 1:
             reason = f"Kurs {price} USD zu hoch für das Budget je Position"
         if reason is not None:
             outcomes.extend((s.id, None, reason) for s in group)
@@ -230,9 +240,10 @@ def decide(
     free = rules.max_positions - len(held)
     for rank, (ticker, group, price) in enumerate(candidates, start=1):
         if free <= 0:
-            outcomes.extend((s.id, None, f"kein freier Platz (Rang {rank})") for s in group)
+            reason = f"{NO_SLOT} (Rang {rank})"
+            wait(group, reason, reason)
             continue
-        quantity = (rules.position_budget / price).to_integral_value(rounding=ROUND_DOWN)
+        quantity = (budget / price).to_integral_value(rounding=ROUND_DOWN)
         order = Order(
             portfolio=portfolio,
             ticker=ticker,

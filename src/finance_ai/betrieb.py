@@ -89,7 +89,7 @@ from finance_ai.core.testrun import (
     get_test_run,
     list_test_runs,
 )
-from finance_ai.decision.agent import NO_PRICE, MarketCapLookup, holdings_from_orders
+from finance_ai.decision.agent import NO_MARKET_CAP, MarketCapLookup, holdings_from_orders
 from finance_ai.decision.regelwerk import code_rules, fingerprint
 from finance_ai.decision.run import download_recent_prices, run_test_run
 from finance_ai.experts.insider import Classify, OnFiling
@@ -350,7 +350,7 @@ def run_once(
                 orders = sum(len(d.orders) for d in decisions)
                 unavailable = sorted({
                     d.signals[sid].ticker
-                    for d in decisions for sid, reason in d.deferred if reason != NO_PRICE
+                    for d in decisions for sid, reason in d.deferred if reason.startswith(NO_MARKET_CAP)
                 })
                 if unavailable:
                     errors.append(

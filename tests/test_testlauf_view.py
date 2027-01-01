@@ -74,7 +74,8 @@ def test_observation_portfolio_is_marked_and_portfolios_without_orders_stay_visi
         ("main", True, None), ("shadow:insider", True, None), ("kontrolle:routine", False, None),
     ]
     assert [r.signals for r in rows] == [
-        "alle Experten, ohne routine", "insider, ohne routine", "insider, nur routine",
+        "alle Experten, ohne routine, unclassified", "insider, ohne routine, unclassified",
+        "insider, nur routine",
     ]
 
 

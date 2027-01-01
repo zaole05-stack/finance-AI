@@ -56,7 +56,8 @@ def test_ranking_and_position_size():
     assert d.orders[0].quantity == D("245")  # 10000 / 2 * 0.98 / 20
     assert d.orders[1].signal_ids == ("insider:CCC:0", "politik:CCC:0")
     reasons = {sid: reason for sid, _, reason in d.outcomes}
-    assert reasons["insider:AAA:0"] == "kein freier Platz (Rang 3)"
+    assert "insider:AAA:0" not in reasons  # wartet auf einen freien Platz
+    assert d.deferred == [("insider:AAA:0", "kein freier Platz (Rang 3)")]
     assert reasons["politik:CCC:0"] == "gekauft (Rang 2)"
 
 
@@ -403,7 +404,53 @@ def test_held_positions_take_up_slots():
     d = decide(MAIN_PORTFOLIO, [sig("AAA", conf=0.6), sig("BBB")], holdings_from_orders([buy]), T0, PRICES, RULES)
     # Zwei Plätze, einer ist belegt.
     assert [o.ticker for o in d.orders] == ["AAA"]
-    assert ("insider:BBB:0", None, "kein freier Platz (Rang 2)") in d.outcomes
+    assert d.deferred == [("insider:BBB:0", "kein freier Platz (Rang 2)")]
+
+
+def test_signal_without_slot_waits_until_it_is_too_old():
+    """Der Backtest legt Signale täglich neu vor. Der Betrieb muss dasselbe tun."""
+    conn = storage.connect()
+    storage.save_new_signals(conn, [sig("AAA", conf=0.6), sig("BBB")])
+    rules = replace(RULES, max_positions=1, holding_period=2 * DAY)
+
+    def main(at):
+        return run_decisions(conn, at, PRICES, [], rules)[0]
+
+    assert [(o.side, o.ticker) for o in main(T0).orders] == [(Side.BUY, "AAA")]
+    assert main(T0 + DAY).orders == []
+    later = main(T0 + 2 * DAY)
+    assert [(o.side, o.ticker) for o in later.orders] == [(Side.SELL, "AAA"), (Side.BUY, "BBB")]
+
+
+def test_signal_without_slot_is_rejected_for_good_when_too_old():
+    buy = Order(MAIN_PORTFOLIO, "AAA", Side.BUY, D("1"), T0 - DAY, ("alt",), "Kauf")
+    old = sig("BBB", observed=T0 - RULES.max_signal_age - timedelta(hours=1))
+    rules = replace(RULES, max_positions=1)
+    d = decide(MAIN_PORTFOLIO, [old], holdings_from_orders([buy]), T0, PRICES, rules)
+    assert d.deferred == [] and [o[0] for o in d.outcomes] == [old.id]
+
+
+def test_budget_follows_the_account_value():
+    d = decide(MAIN_PORTFOLIO, [sig("BBB")], {}, T0, PRICES, RULES, equity=D("5000"))
+    assert d.orders[0].quantity == D("122")  # 5000 / 2 * 0.98 / 20 = 122,5
+
+
+def test_run_takes_the_budget_from_the_delayed_account_after_a_loss():
+    conn = storage.connect()
+    storage.save_new_signals(conn, [sig("AAA")])
+    halved = StaticPriceSource({
+        "AAA": [(T0 - DAY, D("10")), (T0, D("10")), (T0 + timedelta(hours=1), D("10")), (T0 + DAY, D("5"))],
+        "BBB": [(T0 - DAY, D("20"))],
+    })
+    run_decisions(conn, T0, halved, [], RULES)
+    seen = T0 + timedelta(hours=20)
+    signal = replace(sig("BBB"), observed_at=seen, created_at=seen)
+    storage.save_new_signals(conn, [signal])
+
+    (order,) = run_decisions(conn, T0 + DAY, halved, [], RULES)[0].orders
+
+    # 490 Stück zu 10 USD, jetzt 5 USD: Vom Startkapital ist gut ein Viertel weg (ohne Kosten 7550).
+    assert D("170") <= order.quantity <= D("184")
 
 
 @pytest.mark.parametrize("price", ["3000", "4900"])

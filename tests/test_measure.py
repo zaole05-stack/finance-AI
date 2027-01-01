@@ -206,7 +206,7 @@ def test_bootstrap_without_variation_is_a_point():
 
 def test_window_starts_are_monthly_and_stay_inside_the_section():
     stress = m.window_starts(Section.STRESS)
-    assert stress[0] == date(2006, 1, 1)
+    assert stress[0] == date(2009, 1, 1)
     assert stress[-1] == date(2010, 12, 1)  # endet 1.6.2011, vor dem 30.6.2011
     verdict = m.window_starts(Section.VERDICT)
     assert verdict[0] == date(2011, 7, 1)

@@ -64,13 +64,16 @@ def test_known_tags():
 
 
 def test_routine_is_rejected_with_reason_in_legacy_run(conn):
-    storage.save_new_signals(conn, [tagged("AAA", ROUTINE), tagged("BBB", UNCLASSIFIED)])
+    storage.save_new_signals(
+        conn, [tagged("AAA", ROUTINE), tagged("BBB", OPPORTUNISTIC), tagged("CCC", UNCLASSIFIED)],
+    )
 
     (main, shadow) = run_decisions(conn, T0, PRICES, ["insider"], RULES)
 
     assert [o.ticker for o in main.orders] == ["BBB"]
     assert reasons(conn, "main")["insider:AAA:0"] == "Tag-Filter: routine ausgeschlossen"
     assert reasons(conn, "shadow:insider")["insider:AAA:0"] == "Tag-Filter: routine ausgeschlossen"
+    assert reasons(conn, "main")["insider:CCC:0"] == "Tag-Filter: unclassified ausgeschlossen"
     assert "insider:AAA:0" in main.signals  # auch im Briefing sichtbar
 
 
@@ -94,7 +97,7 @@ def test_portfolios_of_decision_17(conn):
     bought = {p: sorted(o.ticker for o in d.orders) for p, d in decisions.items()}
     assert bought == {
         "r/main": ["AAA", "BBB"],  # AAA nur wegen des Politik-Signals
-        "r/shadow:insider": ["BBB", "CCC"],
+        "r/shadow:insider": ["BBB"],  # CCC ohne Historie (Entscheidung E3)
         "r/shadow:politik": ["AAA"],
         "r/kontrolle:routine": ["AAA"],
     }

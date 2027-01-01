@@ -15,7 +15,7 @@ Lauf angegeben werden und steckt im Fingerabdruck. So lässt sie sich nach dem
 Ergebnis nicht mehr wählen.
 
 Aufruf (rechnet auf echten Daten, erst nach dem Einfrieren des Regelwerks):
-    python -m finance_ai.evaluation.backtest run --fenster-regel 5pp
+    python -m finance_ai.evaluation.backtest run --fenster-regel vor-etf
 """
 
 from __future__ import annotations
@@ -32,8 +32,11 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 
+from finance_ai.core.insider_history import ROUTINE_YEARS, classify_owner, loaded_quarters
+from finance_ai.core.models import EXCLUDED_PATTERNS
 from finance_ai.core.settings import Settings
 from finance_ai.decision.agent import DecisionRules
+from finance_ai.decision.regelwerk import code_rules
 from finance_ai.evaluation import backtest as bt
 from finance_ai.evaluation import measure as m
 from finance_ai.experts import insider
@@ -69,7 +72,8 @@ class Regelwerk:
     # Änderung im Code nicht als Neulauf durchgeht.
     min_value: Decimal = insider.DEFAULT_MIN_VALUE
     excluded_sic: frozenset[str] = insider.EXCLUDED_SIC
-    confidence: tuple[float, float] = (insider.DEFAULT_CONFIDENCE, insider.TOP_EXECUTIVE_CONFIDENCE)
+    confidence: float = insider.CONFIDENCE
+    code: dict = field(default_factory=code_rules)
     start: date = bt.START
     stress_end: date = bt.STRESS_END
     end: date = bt.END
@@ -94,7 +98,11 @@ class Regelwerk:
             "Fenster_Regel": self.window_rule.value,
             "Mindestbetrag": str(self.min_value),
             "ausgeschlossene_SIC": sorted(self.excluded_sic),
-            "Konfidenz": list(self.confidence),
+            "Konfidenz": self.confidence,
+            "Ausgeschlossene_Käufe": sorted(EXCLUDED_PATTERNS),
+            "Routine": self.code["Routine"],
+            "Entscheidung": self.code["Entscheidung"],
+            "Bestanden_nur_mit_doppelter_Slippage": True,
             "Zeitraum": [self.start.isoformat(), self.stress_end.isoformat(), self.end.isoformat()],
             "mittlere_Stufe": [list(x) for x in self.realistic_tier],
         }
@@ -288,21 +296,27 @@ def compute(
         per_tier[tier.value] = verdict(summary, mean, low, r.window_rule).value
         if tier is m.Tier.REALISTIC:
             deciding, trace = key[bt.Section.VERDICT.value], tier_trace
+    stress_out, stress_key, _ = _measure(
+        signals, prices, r, m.Tier.REALISTIC, r.benchmark, m.double_slippage(r.costs), starts, draws
+    )
+    stress = verdict(*stress_key[bt.Section.VERDICT.value], r.window_rule)
     extra = {
-        "doppelte Slippage": _measure(
-            signals, prices, r, m.Tier.REALISTIC, r.benchmark, m.double_slippage(r.costs), starts, draws
-        )[0][bt.Section.VERDICT.value],
+        "doppelte Slippage": stress_out[bt.Section.VERDICT.value],
         f"Zweit-ETF {r.second_benchmark}": _measure(
             signals, prices, r, m.Tier.REALISTIC, r.second_benchmark, r.costs, starts, draws
         )[0][bt.Section.VERDICT.value],
     }
     summary, mean, low = deciding
     result = verdict(summary, mean, low, r.window_rule)
+    if result is BacktestVerdict.PASSED and stress is not BacktestVerdict.PASSED:
+        # Entscheidung E10: Bei kleinen Werten sind 0,5 % je Order eher knapp gerechnet.
+        result = BacktestVerdict.CLOSE
     details = {
         "Hinweis": YAHOO_NOTE,
         "Signale": {status.value: sum(s.status is status for s in signals) for status in bt.SignalStatus},
         "Abdeckung": coverage(signals, r),
         "Urteil je Stufe": per_tier,
+        "Urteil bei doppelter Slippage": stress.value,
         "Stufen": tiers,
         "Zusatz": extra,
         # Nur die entscheidende Stufe, für Diagramm und Liste im Dashboard.
@@ -395,13 +409,26 @@ def run(
 
 
 def _quarters(r: Regelwerk) -> set[str]:
-    """Quartale, die den Zeitraum berühren."""
-    return {
+    """Quartale, die den Zeitraum berühren, und die Vorjahre für die Einstufung."""
+    history = {f"{y}q{q}" for y in range(r.start.year - ROUTINE_YEARS, r.start.year) for q in range(1, 5)}
+    return history | {
         f"{y}q{q}"
         for y in range(r.start.year, r.end.year + 1)
         for q in range(1, 5)
         if date(y, 3 * q - 2, 1) <= r.end and m.add_months(date(y, 3 * q - 2, 1), 3) > r.start
     }
+
+
+def load_history(conn: sqlite3.Connection, paths: Sequence[Path], now: datetime) -> None:
+    """Lädt die Trades der Quartale, die `conn` noch nicht kennt (`<Quartal>_form345.zip`)."""
+    from finance_ai.data.sec_insider_history import load_quarter
+
+    known = loaded_quarters(conn)
+    for path in paths:
+        quarter = path.name.split("_")[0]
+        if quarter not in known:
+            load_quarter(conn, quarter, path, now)
+            log.info("Historie %s geladen", quarter)
 
 
 REPORT_PATH = Path("docs") / "BACKTEST.md"
@@ -461,15 +488,24 @@ def main(argv: list[str] | None = None) -> None:
                 companies[cik] = load_company(client, cik, args.data / "raw" / "companies")
             return companies[cik]
 
-        paths = download_quarters(client, args.data / "raw", only=_quarters(r))
+        quarters = _quarters(r)
+        paths = download_quarters(client, args.data / "raw", only=quarters)
+        if len(paths) != len(quarters):
+            raise SystemExit("Nicht alle Quartale sind bei der SEC veröffentlicht.")
+        # Eigene Datei: Die Haupt-Datenbank bleibt unberührt.
+        history = storage.connect(args.data / "backtest_historie.sqlite")
+        load_history(history, paths, datetime.now(UTC))
         filings = (f for path in paths for f in read_quarter(path))
         with DailyPriceStore(args.data / "prices_daily.sqlite") as store:
             signal_set = bt.build_signals(
-                filings, company_for, bt.StorePrices(store), r.rules.holding_period, datetime.now(UTC)
+                filings, company_for, bt.StorePrices(store), r.rules.holding_period, datetime.now(UTC),
+                lambda owner, issuer, at: classify_owner(history, owner, issuer, at),
             )
-            log.info("%d Signale, %d ohne Firmendaten, %d Meldungen außerhalb von %s bis %s",
-                     len(signal_set.signals), signal_set.no_company, signal_set.outside_period,
-                     bt.START, bt.END)
+            history.close()
+            log.info("%d Signale, %d nicht opportunistisch, %d ohne Firmendaten, "
+                     "%d Meldungen außerhalb von %s bis %s",
+                     len(signal_set.signals), signal_set.excluded_pattern, signal_set.no_company,
+                     signal_set.outside_period, bt.START, bt.END)
             for etf in (r.benchmark, r.second_benchmark):
                 if not store.ensure(etf):
                     raise SystemExit(f"Keine Kurse für den ETF {etf}")

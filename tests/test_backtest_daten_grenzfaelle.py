@@ -19,8 +19,8 @@ ROW = {
 
 
 def test_first_day_of_the_period_counts():
-    assert bt.section_for(date(2006, 1, 1)) is bt.Section.STRESS
-    assert bt.section_for(date(2005, 12, 31)) is None
+    assert bt.section_for(date(2009, 1, 1)) is bt.Section.STRESS
+    assert bt.section_for(date(2008, 12, 31)) is None
 
 
 @pytest.mark.parametrize(

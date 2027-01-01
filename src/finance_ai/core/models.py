@@ -24,6 +24,9 @@ OPPORTUNISTIC = "opportunistic"
 UNCLASSIFIED = "unclassified"
 # Muster des Käufers nach Cohen, Malloy & Pomorski (2012). Höchstens einer je Signal.
 TRADE_PATTERN_TAGS = frozenset({ROUTINE, OPPORTUNISTIC, UNCLASSIFIED})
+# Handelsmuster, die das Haupt-Portfolio nicht kauft (Entscheidung E3): Nur für
+# opportunistische Käufe gibt es einen Studienbeleg.
+EXCLUDED_PATTERNS = frozenset({ROUTINE, UNCLASSIFIED})
 TAGS = frozenset({TOP_EXECUTIVE}) | TRADE_PATTERN_TAGS
 
 

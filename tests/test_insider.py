@@ -764,14 +764,6 @@ def test_live_current_feed():
     assert all(e.ref.accession for e in page.entries)
 
 
-def test_confidence_ranks_top_executives_higher():
-    from finance_ai.data.form4 import Owner
-
-    def owner(title, officer=True, director=False):
-        return Owner("X", director, officer, False, title)
-
-    assert insider.signal_from_filing(filing(ALDX), LATER).confidence == 0.6
-    assert insider._confidence([owner("Chief Financial Officer")]) == 0.6
-    assert insider._confidence([owner("Chairman of the Board")]) == 0.6
-    assert insider._confidence([owner("Executive Vice President, Sales")]) == 0.5
-    assert insider._confidence([owner("", officer=False, director=True)]) == 0.5
+def test_confidence_is_the_same_for_every_insider():
+    """Entscheidung E6: kein Vorrang der obersten Führung."""
+    assert insider.signal_from_filing(filing(ALDX), LATER).confidence == 0.5

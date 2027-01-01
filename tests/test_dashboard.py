@@ -148,7 +148,7 @@ def test_runs_show_orders_and_rejections():
     (run,) = data.runs(conn, MAIN_PORTFOLIO)
     assert run.decided_at == T0
     assert [o.ticker for o in run.orders] == ["AAA"]
-    assert [r["ticker"] for r in run.rejected["kein freier Platz"]] == ["BBB"]
+    assert run.rejected == {}  # BBB wartet auf einen freien Platz
     assert data.portfolios(conn) == [MAIN_PORTFOLIO, "shadow:insider", "shadow:politik"]
 
 

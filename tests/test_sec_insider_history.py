@@ -16,6 +16,7 @@ from finance_ai.core.insider_history import classify_owner, loaded_quarters, own
 from finance_ai.core.models import ROUTINE
 from finance_ai.data import sec_insider_history as history
 from finance_ai.data.sec_edgar import EASTERN
+from finance_ai.evaluation.backtest_runs import load_history
 
 EXCERPT = Path(__file__).parent / "fixtures" / "insider_datasets"
 DBD = "0001368469-26-000010"
@@ -182,6 +183,7 @@ def test_load_quarter_saves_trades_and_remembers_the_quarter(tmp_path):
 def test_loaded_history_classifies_an_owner(tmp_path):
     """Drei Jahre, jedes Mal im August gehandelt: Routine im vierten Jahr."""
     conn = storage.connect()
+    paths = []
     for year in (2023, 2024, 2025):
         rows = [trans_row(f"0001214659-{year % 100}-000001", year, f"15-AUG-{year}", "P")]
         submissions = (EXCERPT / "SUBMISSION.tsv").read_text(encoding="utf-8")
@@ -193,9 +195,14 @@ def test_loaded_history_classifies_an_owner(tmp_path):
             archive.writestr("REPORTINGOWNER.tsv", owners.replace(GPUS, rows[0].split("\t")[0]))
             header = (EXCERPT / "NONDERIV_TRANS.tsv").read_text(encoding="utf-8").splitlines()[0]
             archive.writestr("NONDERIV_TRANS.tsv", header + "\n" + rows[0] + "\n")
-        history.load_quarter(conn, f"{year}q3", path, NOW)
+        paths.append(path)
+    load_history(conn, paths, NOW)
 
+    assert loaded_quarters(conn) == {"2023q3", "2024q3", "2025q3"}
     assert classify_owner(conn, AULT, "896493", NOW) == ROUTINE
+    for path in paths:
+        path.unlink()
+    load_history(conn, paths, NOW)  # bekannte Quartale liest der Backtest nicht erneut
 
 
 def test_invalid_quarter_name_is_refused(tmp_path):

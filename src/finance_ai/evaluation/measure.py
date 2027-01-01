@@ -379,7 +379,8 @@ def run_window(
         caps = {sig.ticker: cap for sig, cap in visible}
         lookup = caps.get if section is Section.VERDICT else None
         holdings: dict[str, Holding] = holdings_from_orders(filled)
-        decision = decide(PORTFOLIO, [sig for sig, _ in visible], holdings, at, tier_prices, rules, lookup)
+        decision = decide(PORTFOLIO, [sig for sig, _ in visible], holdings, at, tier_prices, rules, lookup,
+                          account.liquidation_value(at, tier_prices))
         for order in decision.orders:
             orders.append(order)
             if account.execute(order, at, tier_prices) is not None:

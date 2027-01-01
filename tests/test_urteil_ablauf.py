@@ -110,7 +110,9 @@ def test_coverage_uses_the_limits_of_the_rules_inclusively():
     ],
 )
 def test_backtest_loads_exactly_the_quarters_it_touches(start, end, quarters):
-    assert runs._quarters(replace(regelwerk(), start=start, end=end)) == quarters
+    # Dazu immer die drei Vorjahre, aus denen Routinekäufer erkannt werden.
+    history = {f"{y}q{q}" for y in range(start.year - 3, start.year) for q in range(1, 5)}
+    assert runs._quarters(replace(regelwerk(), start=start, end=end)) == history | quarters
 
 
 def test_rules_without_size_limit_have_their_own_fingerprint():
