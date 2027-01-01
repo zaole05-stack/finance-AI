@@ -124,6 +124,10 @@ class IncompleteScan(Exception):
 # einer Sperre der SEC scheitern alle, und die Zeile soll lesbar bleiben.
 NAMED_FAILURES = 5
 
+# Scheitern so viele Meldungen, bevor die erste ankommt, gilt das als Sperre oder Ausfall
+# der SEC: Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
+BLOCKED_AFTER = 5
+
 # So weit vor den letzten Scan liest jeder Scan den Feed noch einmal. Die SEC
 # zeigt eine Meldung erst nach ihrem Zeitstempel: Am 18.12.2026 fehlte eine von
 # 21:32:56 Uhr New York in einem späteren Abruf. Ohne Überlappung ginge sie verloren.
@@ -137,28 +141,41 @@ LOCK_WAIT_MS = 60_000
 class _WatchedDownloads:
     """Reicht Abrufe von Meldungen an den Client weiter und merkt sich die gescheiterten.
 
-    Der Experte überspringt eine Meldung, deren Abruf scheitert, mit einer
-    Warnung, und eine, die es nicht gibt, ganz still. Ohne diese Liste erführe
-    der Lauf nie, dass ihm eine fehlt.
+    Der Experte überspringt eine Meldung, deren Abruf scheitert oder die er nicht
+    lesen kann, mit einer Warnung, und eine, die es nicht gibt, ganz still. Ohne
+    diese Liste erführe der Lauf nie, dass ihm eine fehlt.
     """
 
     def __init__(self, client) -> None:
         self._client = client
         self._fetched: set[str] = set()
         self.failed: dict[str, str] = {}  # Nummer der Meldung -> Grund
+        self._errors = 0  # Netzfehler in Folge ab dem Beginn, -1 nach der ersten Antwort
+
+    @property
+    def blocked(self) -> bool:
+        return self._errors >= BLOCKED_AFTER
 
     def get(self, url: str) -> str | None:
         accession = url.rsplit("/", 1)[-1].removesuffix(".txt")
+        if self.blocked:
+            self._missing(accession, "nicht mehr versucht")
+            raise OSError("nicht mehr versucht, die SEC antwortet nicht")
         try:
             text = self._client.get(url)
         except OSError as error:
+            if self._errors >= 0:
+                self._errors += 1
             self._missing(accession, str(error))
             raise
-        if text:
+        self._errors = -1
+        if not text:
+            self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
+        elif not _readable(accession, text):
+            self._missing(accession, "nicht lesbar")
+        else:
             self._fetched.add(accession)
             self.failed.pop(accession, None)
-        else:
-            self._missing(accession, "nicht gefunden, HTTP 404" if text is None else "leere Antwort")
         return text
 
     def _missing(self, accession: str, why: str) -> None:
@@ -175,6 +192,21 @@ class _WatchedDownloads:
             f"{count} Meldungen ist gescheitert, sie fehlen"
         )
         return f"Der Abruf von {which}: {', '.join(named[:NAMED_FAILURES])}{more}."
+
+
+def _readable(accession: str, text: str) -> bool:
+    """Kann der Experte die Meldung lesen? Was er nach der Branche ohnehin weglässt, zählt als gelesen."""
+    from finance_ai.data.form4 import parse_form4
+    from finance_ai.data.sec_edgar import FilingRef, parse_submission
+    from finance_ai.experts.insider import EXCLUDED_SIC
+
+    try:
+        filing = parse_submission(FilingRef(accession, "", ""), text)
+        if filing.issuer_sic is not None and filing.issuer_sic not in EXCLUDED_SIC:
+            parse_form4(filing.xml)
+    except (ValueError, ArithmeticError):
+        return False
+    return True
 
 
 Clock = Callable[[], datetime]
@@ -492,13 +524,15 @@ def edgar_scan(
     für immer.
 
     Scheitert der Abruf einer einzelnen Meldung (Netzfehler, HTTP 403, 429 oder
-    5xx nach den Wiederholungen des Clients, 404, leere Antwort), zählen die
-    übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
+    5xx nach den Wiederholungen des Clients, 404, leere Antwort) oder lässt sie
+    sich nicht lesen, zählen die übrigen trotzdem. Die Meldung fehlt dann, und der Scan ist unvollständig:
     Der Fehler nennt ihre Nummer, damit sich die Verluste zählen lassen. In der
     Überlappung kann er auch eine nennen, die der letzte Scan schon gelesen hat. Der
     Zeitraum rückt trotzdem vor. Ihn festzuhalten hieße, in jedem Lauf alles
     seit dem letzten vollständigen Scan neu zu laden, und jeder neue
-    Abruffehler dabei hielte ihn weiter fest.
+    Abruffehler dabei hielte ihn weiter fest. Scheitern dagegen schon die ersten
+    `BLOCKED_AFTER` Abrufe und kam noch keiner durch, ist die SEC gesperrt oder
+    gestört: Der Scan fragt nicht weiter, und der Zeitraum bleibt stehen.
 
     Mit `classify` trägt jedes Signal einen Tag für das Handelsmuster. Scheitert
     die Einstufung, scheitert der ganze Scan und wird im nächsten Lauf
@@ -548,9 +582,11 @@ def edgar_scan(
         if downloads.failed:
             reasons.append(downloads.reason())
         if reasons:
-            raise IncompleteScan(
-                signals, " ".join(reasons), complete_until=done if open_gap else now
-            )
+            until = done if open_gap else now
+            if downloads.blocked:
+                reasons.append("Die SEC antwortet nicht. Der nächste Lauf holt den Zeitraum nach.")
+                until = None
+            raise IncompleteScan(signals, " ".join(reasons), complete_until=until)
         return signals
 
     return scan

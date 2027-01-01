@@ -6,7 +6,8 @@ Wiederholungen weiterreicht. Zeiten sind in New York angegeben.
 
 Der Scan-Zeitraum rückt trotzdem vor. Ihn festzuhalten wäre teurer als der
 Verlust: Jeder Lauf lüde dann alles seit dem letzten vollständigen Scan neu, und
-jeder neue Abruffehler dabei hielte den Zeitraum weiter fest.
+jeder neue Abruffehler dabei hielte den Zeitraum weiter fest. Ausnahme: Kommt gar
+nichts durch, ist die SEC gesperrt, und der Zeitraum bleibt stehen.
 """
 
 import urllib.error
@@ -110,7 +111,7 @@ def test_incomplete_scan_names_at_most_five_filings():
 
     assert "Der Abruf von 7 Meldungen ist gescheitert, sie fehlen: " in str(gap)
     assert numbers[4] in str(gap) and numbers[5] not in str(gap)
-    assert str(gap).endswith("und 2 weitere.")
+    assert "und 2 weitere." in str(gap)
 
 
 def test_filing_in_the_index_and_in_the_feed_counts_once():
@@ -194,11 +195,50 @@ def test_filing_with_an_empty_answer_leaves_the_scan_incomplete():
     assert f"{CBK} (leere Antwort)" in str(gap)
 
 
-def test_filing_that_cannot_be_read_is_none_of_the_scans_business():
-    """Text ist da, aber kaputt: Das meldet der Experte selbst, als Warnung."""
+def test_filing_that_cannot_be_read_counts_as_missing():
+    """Ändert die SEC ihr Format, soll das im Protokoll stehen, nicht nur als Warnung."""
     client = FlakyClient([two_filings()], texts={CBK: "<SEC-DOCUMENT>kaputt"})
 
-    assert ids(scan_of(client)) == [ALDX_SIGNAL]
+    gap = gap_of(client)
+
+    assert ids(gap.signals) == [ALDX_SIGNAL] and gap.complete_until == T0
+    assert f"{CBK} (nicht lesbar)" in str(gap)
+
+
+def many_filings(count):
+    numbers = [f"0000000000-26-00000{i}" for i in range(count)]
+    return numbers, constructed_feed(
+        *(entry(n, "2026-11-24T09:00:00") for n in numbers), entry(ALDX, "2026-11-24T08:30:00"), BEFORE)
+
+
+def test_block_by_the_sec_holds_the_period_and_stops_asking():
+    """Sonst wären alle Meldungen dieser Zeit verloren, und jeder Abruf verlängerte die Sperre."""
+    numbers, feed = many_filings(7)
+    client = FlakyClient([feed], broken={n: http_error(403) for n in (*numbers, ALDX)})
+    asked = []
+    original = client.get
+    client.get = lambda url: asked.append(url) or original(url)
+
+    gap = gap_of(client)
+
+    assert gap.signals == [] and gap.complete_until is None
+    assert sum("0000000000-26-" in url for url in asked) == betrieb.BLOCKED_AFTER
+
+
+@pytest.mark.parametrize("failing, held", [(4, False), (5, True)])
+def test_some_failures_before_the_first_answer_do_not_hold_the_period(failing, held):
+    numbers, feed = many_filings(failing)
+    gap = gap_of(FlakyClient([feed], broken={n: timeout() for n in numbers}))
+    assert ids(gap.signals) == ([] if held else [ALDX_SIGNAL])
+    assert gap.complete_until == (None if held else T0)
+
+
+def test_failures_after_an_answer_do_not_hold_the_period():
+    numbers, _ = many_filings(6)
+    feed = constructed_feed(entry(ALDX, "2026-11-24T09:30:00"),
+                            *(entry(n, "2026-11-24T09:00:00") for n in numbers), BEFORE)
+    gap = gap_of(FlakyClient([feed], broken={n: timeout() for n in numbers}))
+    assert ids(gap.signals) == [ALDX_SIGNAL] and gap.complete_until == T0
 
 
 def test_failed_download_from_a_daily_index_counts_too():
